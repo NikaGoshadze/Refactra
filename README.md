@@ -569,6 +569,10 @@ The owner pays for model usage, so three settings cap spending. Days and months 
 
 The production error lists the setting names that need attention and never their values. The worker exits with code 2, so `run-worker.ps1` does not restart it. `GET /api/v1/capabilities` reports the environment. Compose passes the setting to the API and the worker.
 
+## Deployment
+
+Refactra runs on one Linux server: PostgreSQL, the API, the website and Caddy (automatic HTTPS) in Docker, and the worker on the host so it can sandbox each run's tests under gVisor. [deploy/README.md](deploy/README.md) covers server setup, settings, the GitHub App's production URLs, updates, nightly backups and restores.
+
 ## Checks
 
 GitHub Actions ([ci.yml](.github/workflows/ci.yml)) runs on every pull request and push to `main`. The backend job runs Ruff and the full pytest suite against a PostgreSQL 17 service. That suite also runs `run-worker.ps1` under PowerShell 7 with a fake `uv`, checking clean stop, restart with a doubling delay and stop on a configuration error. These tests skip only outside CI when `pwsh` is missing. The web job runs lint, build, typecheck and the Playwright specs that use the isolated proxy fixture. A docker job starts the Compose stack and checks readiness and the worker heartbeat. It then runs the Docker-gated validation tests against the built `refactra-backend:local` image, failing if any of them is skipped, and finishes with the full-stack `mock-run.spec.ts` browser test.

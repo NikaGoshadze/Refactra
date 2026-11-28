@@ -1,0 +1,23 @@
+# Caddy obtains and renews the HTTPS certificate for the domain automatically.
+{$REFACTRA_DOMAIN} {
+	encode zstd gzip
+
+	# GitHub App webhooks go straight to the API, which checks the HMAC signature and size.
+	handle /api/v1/github/webhook {
+		reverse_proxy api:8000
+	}
+
+	# Everything else, including /api/v1/*, goes through the website's own API proxy.
+	handle {
+		reverse_proxy web:3000
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		# Only a default: sign-in routes send their own stricter no-referrer policy.
+		?Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}

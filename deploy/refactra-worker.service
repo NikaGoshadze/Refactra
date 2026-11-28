@@ -1,0 +1,35 @@
+# The Refactra worker: plans, generates and validates changes and publishes approved ones.
+# It runs on the host so it can start each run's tests in containers under gVisor (runsc).
+# Install: sudo cp deploy/refactra-worker.service /etc/systemd/system/ && sudo systemctl enable --now refactra-worker
+[Unit]
+Description=Refactra worker
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+User=refactra
+Group=refactra
+# The docker group lets the worker start sandboxed test containers.
+SupplementaryGroups=docker
+WorkingDirectory=/opt/refactra
+EnvironmentFile=/etc/refactra/refactra.env
+# Without --candidate-source the worker reads each run's pinned commit from GitHub.
+# The environment is synced at deploy time (deploy/README.md), so start-up never changes it.
+ExecStart=/usr/local/bin/uv run --project /opt/refactra/services/backend --no-sync python -m refactra.worker --repository-workflow --candidate-artifacts /var/lib/refactra/artifacts
+# Exit code 2 means invalid settings, which a restart cannot fix.
+Restart=on-failure
+RestartSec=10
+RestartPreventExitStatus=2
+StateDirectory=refactra
+# Hardening that still allows Docker access and the artifact directory.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+ReadWritePaths=/var/lib/refactra
+Environment=UV_CACHE_DIR=/var/lib/refactra/uv-cache
+
+[Install]
+WantedBy=multi-user.target
