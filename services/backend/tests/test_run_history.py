@@ -56,6 +56,20 @@ def test_each_run_shows_its_furthest_stage(session_factory, proposal):
                 run_id=broken.id, kind=GENERATE_CANDIDATE, status="FAILED", dedupe_key=str(uuid4())
             )
         )
+    no_plan, _, _ = prepare(session_factory, task_text="no plan")
+    with session_factory.begin() as session:
+        # The run stays NEEDS_HUMAN_REVIEW; only the failed plan command shows the stop.
+        session.add(
+            RunCommand(
+                run_id=no_plan.id, kind="GENERATE_PLAN", status="FAILED", dedupe_key=str(uuid4())
+            )
+        )
+        # An earlier failed attempt does not hide a plan that was saved afterwards.
+        session.add(
+            RunCommand(
+                run_id=planned.id, kind="GENERATE_PLAN", status="FAILED", dedupe_key=str(uuid4())
+            )
+        )
     publishing, _, _ = prepare(session_factory, task_text="publishing")
     add_event(session_factory, publishing.id, PUBLICATION_APPROVED, {})
     published, _, _ = prepare(session_factory, task_text="published")
@@ -71,6 +85,7 @@ def test_each_run_shows_its_furthest_stage(session_factory, proposal):
     assert [item.task_summary for item in page.runs] == [
         "published",
         "publishing",
+        "no plan",
         "broken",
         "stopped",
         "fresh",
@@ -81,6 +96,7 @@ def test_each_run_shows_its_furthest_stage(session_factory, proposal):
         "fresh": "analyzing",
         "stopped": "failed",
         "broken": "failed",
+        "no plan": "failed",
         "publishing": "publishing",
         "published": "published",
     }
@@ -89,6 +105,9 @@ def test_each_run_shows_its_furthest_stage(session_factory, proposal):
         "url": "https://github.com/fixture/repo/pull/5",
     }
     assert found["broken"].stop_reason == "The worker could not generate the candidate patch."
+    assert (
+        found["no plan"].stop_reason == "The worker could not generate a plan. Start the run again."
+    )
     assert found["stopped"].stop_reason and found["fresh"].stop_reason is None
     assert found["planned"].plan_revisions == 1 and found["fresh"].plan_revisions == 0
     # The analysis call was reserved and settled, so the planned run has a cost.
