@@ -35,6 +35,22 @@ class CandidateCommitError(ValueError):
     """An operator-safe reason the local commit could not be prepared."""
 
 
+def _github_remote(run: Run) -> tuple[str, str]:
+    """The run repository's HTTPS remote and a read token, after rechecking the run's access."""
+    # Imported here: run access depends on modules that import this one.
+    from refactra.github_app import GitHubAppError
+    from refactra.repository_revision import resolve_revision
+    from refactra.run_access import authorize_run_repository
+
+    try:
+        app, reader = authorize_run_repository(run)
+        # The canonical name from GitHub; Git requests here never follow redirects.
+        full_name = resolve_revision(reader, transport=app.transport).full_name
+    except (GitHubAppError, OSError, ValueError) as error:
+        raise CandidateCommitError("GitHub did not allow reading the pinned revision.") from error
+    return f"https://github.com/{full_name}.git", reader.value
+
+
 def _git(
     repository: Path,
     *args: str,
@@ -89,8 +105,17 @@ def _git(
 
 
 def prepare_candidate_commit(
-    session_factory, run_id: UUID, revision: int, source: Path, output: Path, *, save_target=False
+    session_factory,
+    run_id: UUID,
+    revision: int,
+    source: Path | None,
+    output: Path,
+    *,
+    save_target=False,
 ) -> dict:
+    """Build the commit from a saved candidate. The pinned base commit comes from `source`, a
+    trusted local clone, or, when it is None, from GitHub with a short-lived read token for the
+    run's repository, so any installed repository works without a clone on the worker."""
     with session_factory() as session:
         run = session.get(Run, run_id)
         result = session.scalar(
@@ -133,33 +158,39 @@ def prepare_candidate_commit(
             },
         }
         date = f"@{int(result.created_at.timestamp())} +0000"
+        run_snapshot = run
+        session.expunge(run)
 
-    source = source.resolve(strict=True)
+    if source is not None:
+        source = source.resolve(strict=True)
     reuse_output = save_target and output.is_dir()
     if (
-        not source.is_dir()
+        (source is not None and not source.is_dir())
         or not output.parent.is_dir()
         or (output.exists() and not reuse_output)
         or output.is_symlink()
-        or output.resolve().is_relative_to(source)
+        or (source is not None and output.resolve().is_relative_to(source))
     ):
         raise CandidateCommitError("Provide a local Git repository and a new output directory.")
+    remote = None if source is not None else _github_remote(run_snapshot)
     base = content.repository.base_sha
     with TemporaryDirectory(prefix="refactra-commit-", dir=output.parent) as temporary:
         staging = Path(temporary) / "artifact"
         staging.mkdir()
         git = partial(_git, staging / "repository.git")
         git("init", "--bare", "--template=", "--object-format=sha1")
-        git(
+        fetch = (
             "fetch",
             "--depth=1",
             "--no-write-fetch-head",
             "--no-tags",
             "--no-recurse-submodules",
-            "--",
-            str(source),
-            base,
         )
+        if remote is None:
+            git(*fetch, "--", str(source), base)
+        else:
+            url, token = remote
+            git(*fetch, "--", url, base, https_auth=(url, token))
         if git("cat-file", "-t", base).strip() != b"commit":
             raise CandidateCommitError("The pinned revision is not a Git commit.")
 

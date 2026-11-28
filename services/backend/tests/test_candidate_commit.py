@@ -1012,3 +1012,106 @@ def check_draft_publication(
             select(RunEvent).where(RunEvent.event_type == draft.PUBLICATION_PR_OPENED)
         ).all()
         assert [event.payload for event in events] == [published]
+
+
+def test_without_a_local_clone_the_pinned_commit_comes_from_github(
+    tmp_path, session_factory, proposal, monkeypatch, pinned_source
+):
+    import refactra.candidate_commit as commit
+
+    source, base = pinned_source
+    run, _, context = prepare(session_factory, base_sha=base)
+    with session_factory.begin() as session:
+        save_analysis_context(session, context)
+        enqueue_repository_analysis(session, run.id)
+    analyze_fixture_run(session_factory)
+    proposal["changes"] += [
+        {"path": "tests/test_cart.py", "action": "CREATE", "intent": "Add test module."},
+    ]
+    with session_factory.begin() as session:
+        plan = save_refactoring_plan(session, run.id, proposal, expected_revision=0)
+        approve_refactoring_plan(
+            session,
+            run.id,
+            plan_id=plan.id,
+            revision=1,
+            sha256=plan.sha256,
+            actor_id=run.requested_by,
+        )
+        candidate = CandidatePatch(
+            base_sha=base,
+            plan_sha256=plan.sha256,
+            edits=[
+                {"path": "src/cart.py", "action": "MODIFY", "content": "def cart(): return 2\n"},
+                {"path": "tests/test_cart.py", "action": "CREATE", "content": ""},
+            ],
+        )
+        diff = (
+            b"--- a/src/cart.py\n+++ b/src/cart.py\n@@ -1 +1 @@\n"
+            b"-def cart(): return 1\n+def cart(): return 2\n"
+            b"--- /dev/null\n+++ b/tests/test_cart.py\n"
+        )
+        check = ValidationResult(
+            "python.pytest",
+            ["tests/test_cart.py"],
+            True,
+            "PASSED",
+            0,
+            50,
+            "3 passed",
+            None,
+            "fixture",
+        )
+        patch_check = passing_patch(*(item.path for item in candidate.edits))
+        save_validated_candidate(session, run.id, candidate, diff, [check, patch_check])
+
+    remote = "https://github.com/fixture/example.git"
+    monkeypatch.setattr(commit, "_github_remote", lambda checked: (remote, "fixture-read-token"))
+    fetches = []
+    real_git = commit._git
+
+    def git(repository, *args, https_auth=None, **kwargs):
+        if args and args[0] == "fetch" and https_auth:
+            # Stand in for GitHub: serve the same pinned commit from the local fixture clone.
+            fetches.append((args[-2], https_auth))
+            args = (*args[:-2], str(source), args[-1])
+            https_auth = None
+        return real_git(repository, *args, https_auth=https_auth, **kwargs)
+
+    monkeypatch.setattr(commit, "_git", git)
+    remote_receipt = prepare_candidate_commit(session_factory, run.id, 1, None, tmp_path / "remote")
+    assert fetches == [(remote, (remote, "fixture-read-token"))]
+    local_receipt = prepare_candidate_commit(session_factory, run.id, 1, source, tmp_path / "local")
+    # The same pinned base and candidate give the same commit either way.
+    assert remote_receipt["commit_sha"] == local_receipt["commit_sha"]
+
+
+def test_github_refusing_the_pinned_revision_is_an_operator_safe_error(monkeypatch):
+    import refactra.candidate_commit as commit
+    import refactra.repository_revision as revision
+    import refactra.run_access as run_access
+    from refactra.github_app import GitHubAppError
+
+    def refuse(_run):
+        raise GitHubAppError("private upstream detail")
+
+    monkeypatch.setattr(run_access, "authorize_run_repository", refuse)
+    with pytest.raises(CandidateCommitError) as error:
+        commit._github_remote(SimpleNamespace())
+    assert "private upstream detail" not in str(error.value)
+
+    token = SimpleNamespace(value="fixture-read-token")
+    monkeypatch.setattr(
+        run_access,
+        "authorize_run_repository",
+        lambda _run: (SimpleNamespace(transport=None), token),
+    )
+    monkeypatch.setattr(
+        revision,
+        "resolve_revision",
+        lambda reader, transport: SimpleNamespace(full_name="Owner/Renamed"),
+    )
+    assert commit._github_remote(SimpleNamespace()) == (
+        "https://github.com/Owner/Renamed.git",
+        "fixture-read-token",
+    )
