@@ -76,13 +76,15 @@ def browser(database, session_factory, monkeypatch, tmp_path):
         if request.url.path.endswith("/installation"):
             # The App's installation lookup; also kept out of `calls`.
             assert request.headers["Authorization"].startswith("Bearer ey")
-            if request.url.path != "/repositories/42/installation":
+            mode.setdefault("app_calls", []).append("installation")
+            if request.url.path != "/repositories/42/installation" or mode.get("app_removed"):
                 return httpx.Response(404, json={"message": "Not Found"})
             return httpx.Response(200, json={"id": mode.get("installation", 7)})
         if request.method == "POST" and request.url.path == "/app/installations/7/access_tokens":
             # GitHub's installation token endpoint; kept out of `calls` to count API reads only.
             body = json.loads(request.content)
             assert body["repository_ids"] == [42]
+            mode.setdefault("app_calls", []).append("token")
             return httpx.Response(
                 201,
                 json={
@@ -100,6 +102,9 @@ def browser(database, session_factory, monkeypatch, tmp_path):
                 return httpx.Response(503)
             return httpx.Response(200, stream=httpx.ByteStream(ARCHIVE))
         assert request.headers["Authorization"] == "Bearer fixture-secret-token"
+        if mode.get("app_removed"):
+            # Like GitHub after an uninstall: the old token no longer reaches the repository.
+            return httpx.Response(404, json={"message": "Not Found"})
         if mode.get("upstream_failure"):
             return httpx.Response(503, text="sensitive upstream body")
         if request.url.path == "/repositories/42":
@@ -216,6 +221,27 @@ def test_polling_reuses_a_recent_check_but_writes_and_sign_out_do_not(browser, s
         revoke_session(session, token)
     assert client.get(url).status_code == 401
     assert calls.count(permission) == 2
+
+
+def test_picking_reuses_the_installation_and_token_but_rechecks_permission(browser):
+    client, calls, mode, _ = browser
+    permission = "/repos/fixture/example/collaborators/current-login/permission"
+    for _ in range(3):
+        assert client.get("/api/v1/repositories/42").status_code == 200
+    # One App lookup and one token for three picks; the user's permission is checked each time.
+    assert mode["app_calls"] == ["installation", "token"]
+    assert calls.count(permission) == 3
+
+
+def test_a_removed_app_is_reported_even_after_a_cached_lookup(browser):
+    client, calls, mode, _ = browser
+    assert client.get("/api/v1/repositories/42").status_code == 200
+    mode["app_removed"] = True
+    refused = client.get("/api/v1/repositories/42")
+    assert refused.status_code == 403
+    assert refused.json()["error"]["code"] == "app_not_installed"
+    # The stale answer was dropped and GitHub asked afresh.
+    assert mode["app_calls"] == ["installation", "token", "installation"]
 
 
 def test_a_picked_repository_lists_its_branches_across_pages(browser):
