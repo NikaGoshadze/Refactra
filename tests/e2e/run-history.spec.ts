@@ -79,10 +79,10 @@ test("History restores bookmark filters and clears them without carrying over th
   await expect(page.getByRole("button", { name: "Failed", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => calls.at(-1)?.get("status")).toBe("failed");
   await expect(page.getByRole("article")).toHaveCount(1);
-  await page.screenshot({ path: testInfo.outputPath("history-filters-desktop.png"), fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath("history-filters-desktop.png"), fullPage: true, animations: "disabled" });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath("history-filters-mobile.png"), fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath("history-filters-mobile.png"), fullPage: true, animations: "disabled" });
 
   await page.getByRole("button", { name: "Load more" }).click();
   await expect.poll(() => calls.at(-1)?.get("cursor")).toBe("next-page");
@@ -114,6 +114,7 @@ test("switching History categories keeps the previous results visible until the 
   try {
     await expect(history.getByRole("article")).toHaveCount(2);
     const results = history.getByRole("list");
+    await results.evaluate(async (list) => { await Promise.all(list.getAnimations().map((animation) => animation.finished)); });
     const top = (await results.boundingBox())?.y;
     await categories.getByRole("button", { name: "Needs you" }).click();
     await expect(categories.getByRole("button", { name: "Needs you" })).toHaveAttribute("aria-pressed", "true");
@@ -129,6 +130,7 @@ test("switching History categories keeps the previous results visible until the 
 
     const empty = history.getByText("No runs match these filters.");
     await expect(empty).toBeVisible();
+    await expect(empty).toHaveCSS("animation-name", "appear");
     await categories.getByRole("button", { name: "Published" }).click();
     await expect(empty).toBeVisible();
     await expect(history.locator(".history-skeleton")).toHaveCount(0);
@@ -136,6 +138,10 @@ test("switching History categories keeps the previous results visible until the 
 
     await expect(history.getByRole("article")).toHaveCount(1);
     await expect(history.getByText("Updating results…")).toHaveCount(0);
+    await expect(results).toHaveCSS("animation-name", "appear");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(results).toHaveCSS("animation-name", "none");
+    await expect(categories.getByRole("button", { name: "Published" })).toHaveCSS("transition-duration", "0s");
   } finally {
     needsYou.resolve();
     published.resolve();

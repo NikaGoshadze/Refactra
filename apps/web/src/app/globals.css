@@ -125,11 +125,13 @@ input::placeholder, textarea::placeholder { color: var(--subtle); }
 .history-filters select { padding: 6px 9px; max-width: 100%; font-size: 13px; }
 .history-status-filter { display: flex; flex-wrap: wrap; gap: 4px; }
 .history-status-filter button, .history-clear { padding: 5px 9px; border: 1px solid transparent; border-radius: var(--radius); color: var(--muted); font-size: 12px; }
+.history-status-filter button { transition: background-color .3s, border-color .3s, color .3s; }
 .history-status-filter button[aria-pressed="true"], .history-status-filter button:hover, .history-clear:hover {
   background: var(--surface-hover); border-color: var(--border); color: var(--fg);
 }
 .history-clear { color: var(--link); }
 .history-clear:disabled { visibility: hidden; }
+.history-results { --appear-opacity: .8; --appear-offset: 3px; }
 .history-list { list-style: none; margin: 18px 0; padding: 0; display: grid; gap: 12px; }
 .history-list article { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; background: var(--canvas); }
 .history-repository { margin: 0; font-size: 12px; color: var(--muted); font-family: var(--font-mono); }
@@ -445,7 +447,7 @@ button:has(.spinner), .signin-button:has(.spinner) { display: inline-flex; align
 /* Things that arrive slide up into place; saved ticks pop. */
 .appear { animation: appear .35s ease-out both; }
 .pop { animation: pop .45s cubic-bezier(.2, 1.4, .4, 1) both; }
-@keyframes appear { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes appear { from { opacity: var(--appear-opacity, 0); transform: translateY(var(--appear-offset, 6px)); } to { opacity: 1; transform: none; } }
 @keyframes pop { 0% { transform: scale(0); } 100% { transform: scale(1); } }
 .saved-note { display: flex; align-items: center; gap: 8px; margin: 12px 0; color: var(--fg); font-size: 13px; }
 .saved-note svg { color: var(--success); flex-shrink: 0; }
@@ -515,6 +517,7 @@ button:has(.spinner), .signin-button:has(.spinner) { display: inline-flex; align
   .spinner, .appear, .pop, .stage-done .stage-icon, .step-current .step-marker, .meter-track span,
   .skeleton-composer span, .skeleton-meters span, .avatar-skeleton, .live-dot { animation: none; }
   .nav-loading { animation: none; width: 85%; }
+  .history-status-filter button { transition: none; }
 }
 
 /* Pages whose first card follows the account menu keep a gap below the header. */

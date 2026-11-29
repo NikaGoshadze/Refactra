@@ -205,6 +205,7 @@ function HistoryList() {
   }
 
   const refreshing = loading && loadedFilters !== null && pagination === null;
+  const resultsKey = JSON.stringify(loadedFilters);
   return (
     <section className="repository-card" aria-labelledby="history-title">
       <div className="history-heading">
@@ -221,12 +222,12 @@ function HistoryList() {
         <p className="sr-only" role="status">Loading your runs…</p>
         <div className="skeleton-list history-skeleton" aria-hidden="true"><span /><span /><span /></div>
       </>}
-      {loadedFilters && runs.length === 0 && <p role="status" aria-busy={refreshing}>
+      {loadedFilters && runs.length === 0 && <p key={`empty-${resultsKey}`} className="history-results appear" role="status" aria-busy={refreshing}>
         {Object.values(loadedFilters).some(Boolean)
           ? "No runs match these filters."
           : <>No runs yet. <Link href="/">Start one in the workspace.</Link></>}
       </p>}
-      {runs.length > 0 && <ol className="history-list" aria-busy={loading}>
+      {runs.length > 0 && <ol key={`runs-${resultsKey}`} className="history-list history-results appear" aria-busy={loading}>
         {runs.map((run) => <li key={run.run_id}>
           <article className="history-row" aria-label={`Run ${run.run_id}`}>
             <span className="history-icon"><StageIcon stage={run.stage} /></span>
