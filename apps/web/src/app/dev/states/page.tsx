@@ -1,4 +1,8 @@
+import { CheckCircleFillIcon, GitPullRequestDraftIcon, MarkGithubIcon } from "@primer/octicons-react";
 import { DiffView } from "@/components/diff-view";
+import { ActionLabel, FilePath, RichText, SimpleMarkdown } from "@/components/rich-text";
+import { IdChip, Spinner, StageList, Working } from "@/components/working";
+import { WorkspaceSteps } from "@/components/workspace-steps";
 import { notFound } from "next/navigation";
 
 const review = [
@@ -23,6 +27,25 @@ const review = [
 
 const asset = "Replace binary file docs/logo.png\nBefore SHA-256 " + "a".repeat(64) + "\nAfter SHA-256 " + "b".repeat(64);
 
+const STAGES = [
+  { key: "queued", label: "Verify the plan approval" },
+  { key: "generating", label: "Generate the change" },
+  { key: "validating", label: "Run the checks in the sandbox" },
+  { key: "preparing", label: "Prepare the commit for review" },
+];
+
+const PR_BODY = [
+  "## What changed",
+  "Moved the summary printing into `summary_lines` in `pizza_app/chat_summary.py`.",
+  "",
+  "## Files touched",
+  "- `pizza_app/main.py`: calls the helper",
+  "- `pizza_app/test_chat_summary.py`: three new tests",
+  "",
+  "---",
+  "Prepared by Refactra from approved commit `cb2d9ebeb2ab00cdd2e21362e25fedb2dffca3a2`.",
+].join("\n");
+
 export default function StatesPage() {
   if (process.env.NODE_ENV !== "development") notFound();
 
@@ -31,6 +54,57 @@ export default function StatesPage() {
       <h1>Screen states</h1>
       <p className="intro-copy">Sample data for reviewing the interface locally.</p>
     </header>
+    <section className="repository-card" aria-labelledby="steps-preview">
+      <h2 id="steps-preview">Workspace steps</h2>
+      {[0, 1, 2, 3].map((step) => <WorkspaceSteps key={step} current={step} />)}
+    </section>
+    <section className="repository-card" aria-labelledby="waiting-preview">
+      <h2 id="waiting-preview">Waiting states</h2>
+      <Working title="Preparing your plan" detail="Reading the repository and choosing what to change. This can take a minute or two." />
+      <StageList steps={STAGES} current="validating" />
+      <div className="skeleton-list" aria-hidden="true"><span /><span /></div>
+      <p className="gallery-row">
+        <button type="button" className="repository-check"><Spinner />Recording approval…</button>
+        <button type="button" className="primary-button generate-button"><Spinner />Generating plan…</button>
+      </p>
+    </section>
+    <section className="repository-card" aria-labelledby="chips-preview">
+      <h2 id="chips-preview">Labels and identifiers</h2>
+      <p className="gallery-row">
+        <IdChip label="Run" value="f1e4060f-675a-5447-994d-feb81e472b18" length={8} />
+        <IdChip label="Commit" value="ca1cf1e718133be8a229522f6a435c26a4756a86" />
+        <span className="label label-success">Published</span>
+        <span className="label label-attention">Plan ready for review</span>
+        <span className="label label-danger">Failed</span>
+        <span className="label">Private</span>
+        <ActionLabel action="CREATE" /><ActionLabel action="MODIFY" /><ActionLabel action="DELETE" />
+        <span className="ref-chip">AC1</span>
+      </p>
+      <p><FilePath path="pizza_app/chat_summary.py" /></p>
+      <p className="plan-summary"><RichText text="Refactor `pizza_app/chat_commands.py` so `is_summary_command` keeps returning `True` for pizza_app/main.py callers." /></p>
+    </section>
+    <section className="repository-card saved-plan" aria-labelledby="markdown-preview">
+      <h2 id="markdown-preview">Pull request description</h2>
+      <div className="pr-body"><SimpleMarkdown text={PR_BODY} /></div>
+    </section>
+    <section className="repository-card" aria-labelledby="outcome-preview">
+      <h2 id="outcome-preview">Outcomes</h2>
+      <div className="success-card">
+        <span className="success-icon" aria-hidden="true"><CheckCircleFillIcon size={24} /></span>
+        <div>
+          <p><strong>Draft PR opened.</strong></p>
+          <p className="success-detail"><GitPullRequestDraftIcon size={16} aria-hidden="true" />Review and merge it on GitHub whenever you are ready.</p>
+        </div>
+        <a className="primary-link" href="#outcome-preview">View draft PR #46 on GitHub</a>
+      </div>
+      <div className="install-card">
+        <MarkGithubIcon size={32} aria-hidden="true" />
+        <h3>Install Refactra on a repository</h3>
+        <p>Refactra only sees the repositories you choose on GitHub. Pick at least one you can write to, then come back here.</p>
+        <a className="primary-link" href="#outcome-preview">Install on GitHub</a>
+      </div>
+      <p className="error-box">The worker could not generate a plan. Start the run again.</p>
+    </section>
     <section className="repository-card" aria-labelledby="diff-preview">
       <h2 id="diff-preview">Candidate diff</h2>
       <DiffView diff={review} />

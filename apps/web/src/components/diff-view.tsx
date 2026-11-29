@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { FilePath } from "@/components/rich-text";
 import type { HighlightedLines } from "@/lib/diff-highlighting";
 
 export type CodeLine = { kind: "add" | "del" | "context"; text: string; old?: number; new?: number };
@@ -127,7 +128,7 @@ export function DiffView({ diff }: { diff: string }) {
     </div>
     {files.map((file, index) => <section key={index} className="patch-file">
       <header className="patch-heading">
-        <code>{file.path}</code>
+        <FilePath path={file.path} />
         <span className="patch-counts" aria-label={`${file.added} additions, ${file.removed} deletions`}>
           <span>+{file.added}</span> <span>−{file.removed}</span>
         </span>
