@@ -1,0 +1,144 @@
+# Deploying Refactra on one server
+
+Everything runs on one Linux server:
+
+- **In Docker:** PostgreSQL, the API, the website and Caddy (automatic HTTPS).
+- **On the host:** the worker. It starts each run's tests in containers under gVisor, so it needs the host's Docker.
+
+Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22).
+
+| File | Purpose |
+|---|---|
+| `compose.production.yaml` | PostgreSQL, migrations, API, website, Caddy |
+| `Caddyfile` | HTTPS for the domain; webhooks go straight to the API |
+| `refactra-worker.service` | systemd unit for the host worker |
+| `backup.sh`, `refactra-backup.service`, `refactra-backup.timer` | nightly database backup, 14 days kept |
+| `refactra.env.example` | every production setting, with no values |
+
+## 1. Server and domain
+
+1. Create the server with your SSH key. Point the domain's `A` record (and `AAAA` if the server has IPv6) at it.
+2. Allow only SSH and web traffic:
+
+   ```bash
+   sudo ufw allow OpenSSH && sudo ufw allow 80,443/tcp && sudo ufw allow 443/udp && sudo ufw enable
+   ```
+
+3. Install Docker Engine from Docker's apt repository ([instructions](https://docs.docker.com/engine/install/ubuntu/)), plus Git:
+
+   ```bash
+   sudo apt-get install -y git
+   ```
+
+4. Install gVisor. Use the same pinned release and checksum as CI (`.github/workflows/ci.yml`):
+
+   ```bash
+   GVISOR_RELEASE=20261109
+   GVISOR_SHA512=1a6b8f74c37b4931ef473f67ec1f601690855bedc52ac709f2fac965c69677aa0426ef44598d8eee1aed72cfdb9df87a2a5f352cb3348880fc61a7732bc10f2a
+   curl -fsSLo /tmp/gvisor.tar.bz2 "https://storage.googleapis.com/gvisor/releases/release/${GVISOR_RELEASE}/x86_64/gvisor.tar.bz2"
+   echo "${GVISOR_SHA512}  /tmp/gvisor.tar.bz2" | sha512sum -c -
+   sudo tar -xjf /tmp/gvisor.tar.bz2 -C /usr/local/bin
+   sudo /usr/local/bin/runsc install && sudo systemctl restart docker
+   docker info --format '{{json .Runtimes}}' | grep -q '"runsc"' && echo "gVisor ready"
+   ```
+
+5. Install uv 0.13.9 (the version CI uses) to `/usr/local/bin`:
+
+   ```bash
+   curl -LsSf https://astral.sh/uv/0.13.9/install.sh | sudo env UV_INSTALL_DIR=/usr/local/bin sh
+   ```
+
+## 2. Code and settings
+
+```bash
+sudo useradd --system --create-home --home-dir /var/lib/refactra --shell /usr/sbin/nologin refactra
+sudo usermod -aG docker refactra
+sudo git clone https://github.com/NikaGoshadze/Refactra.git /opt/refactra
+sudo chown -R refactra:refactra /opt/refactra
+sudo -u refactra mkdir -p /var/lib/refactra/artifacts
+# The worker's Python environment, synced once per deploy.
+sudo -u refactra env UV_CACHE_DIR=/var/lib/refactra/uv-cache uv sync --project /opt/refactra/services/backend --frozen --group validation
+```
+
+Settings and the GitHub App key live in `/etc/refactra`:
+
+```bash
+sudo mkdir -p /etc/refactra
+sudo cp /opt/refactra/deploy/refactra.env.example /etc/refactra/refactra.env
+sudo chown root:refactra /etc/refactra/refactra.env && sudo chmod 640 /etc/refactra/refactra.env
+sudo nano /etc/refactra/refactra.env       # fill every value
+# Copy the App's private key from your computer, then (10001 is the API container's user):
+sudo install -o 10001 -g refactra -m 440 github-app.pem /etc/refactra/github-app.pem
+```
+
+`REFACTRA_DATABASE_URL` must repeat the PostgreSQL password; the API and website containers use their own internal address.
+
+## 3. GitHub App for production
+
+On the App's settings page on GitHub:
+
+- **Callback URL:** `https://<domain>/api/v1/auth/github/callback`
+- **Webhook URL:** `https://<domain>/api/v1/github/webhook`
+- **Webhook secret:** the value of `REFACTRA_GITHUB_WEBHOOK_SECRET`
+- **Make it public:** so other people can install it.
+- **Credentials:** generate a new client secret and private key for production.
+
+## 4. Start
+
+```bash
+cd /opt/refactra
+sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env up -d --build --wait
+sudo cp deploy/refactra-worker.service deploy/refactra-backup.service deploy/refactra-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now refactra-worker refactra-backup.timer
+```
+
+The API and worker refuse to start in production mode if a setting is unsafe or missing, and print only the setting's name. Check them with:
+
+```bash
+sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env logs --tail 50 api
+journalctl -u refactra-worker -n 50
+```
+
+## 5. Check the live site
+
+1. `https://<domain>/sign-in` loads with a valid certificate.
+2. Sign in with GitHub. As an owner (`REFACTRA_ALLOWED_GITHUB_USER_IDS`) you reach the workspace; anyone else lands on the waitlist.
+3. Run a small task on a test repository through to a draft pull request, then close it.
+4. On the App's **Advanced** page, **Recent Deliveries** shows the webhook answered `2xx`.
+5. Run a backup and a restore test (below).
+
+Invite people from the waitlist:
+
+```bash
+cd /opt/refactra
+sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env exec api uv run --no-sync python -m refactra.access waitlist
+sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env exec api uv run --no-sync python -m refactra.access invite <login>
+```
+
+## Updates
+
+```bash
+cd /opt/refactra
+sudo -u refactra git pull --ff-only
+sudo -u refactra env UV_CACHE_DIR=/var/lib/refactra/uv-cache uv sync --project services/backend --frozen --group validation
+sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env up -d --build --wait
+sudo systemctl restart refactra-worker
+```
+
+Migrations run automatically before the API starts.
+
+## Backups and restore
+
+`refactra-backup.timer` writes a dump to `/var/backups/refactra` every night at about 03:30 UTC and keeps 14 days. Run one now with `sudo systemctl start refactra-backup`. Copy dumps off the server regularly; a backup on the same disk does not survive losing the server.
+
+To restore into the running database:
+
+```bash
+sudo systemctl stop refactra-worker
+sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env exec -T postgres \
+  sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < /var/backups/refactra/<file>.dump
+sudo systemctl start refactra-worker
+```
+
+Account deletion clears live data only. Dumps keep deleted accounts until they age out after 14 days.
