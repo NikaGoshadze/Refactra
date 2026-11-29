@@ -76,7 +76,7 @@ function RunDetailBody({ runId }: { runId: string }) {
       <p className="run-task"><RichText text={detail.task_text} /></p>
       <p className="run-stage"><span className={`label ${STAGE_TONE[summary.stage] ?? ""}`}>{STAGE_LABELS[summary.stage]}</span>
         {summary.stop_reason && <span className="history-stop"><RichText text={summary.stop_reason} /></span>}
-        {summary.pull_request && <> — <a href={summary.pull_request.url}>Draft PR #{summary.pull_request.number}</a></>}</p>
+        {summary.pull_request && <> — <a href={summary.pull_request.url} target="_blank" rel="noopener noreferrer">Draft PR #{summary.pull_request.number}</a></>}</p>
       <dl className="repository-details">
         <div><dt>Branch</dt><dd>{summary.base_branch} @ <code>{summary.base_sha.slice(0, 7)}</code></dd></div>
         <div><dt>Plan revisions</dt><dd>{summary.plan_revisions}</dd></div>
@@ -90,21 +90,52 @@ function RunDetailBody({ runId }: { runId: string }) {
         <Link href="/history">Back to history</Link>
       </p>
     </section>
-    <section className="repository-card" aria-labelledby="timeline-title">
-      <h2 id="timeline-title">Timeline</h2>
-      <ol className="run-timeline">
-        {detail.timeline.map((entry, index) => <li key={index}
-          className={live && index === detail.timeline.length - 1 ? "timeline-live" : undefined}>
-          {live && index === detail.timeline.length - 1 && <span className="live-dot" aria-hidden="true" />}
-          <time dateTime={entry.at}>{formatDate(entry.at)}</time>{" "}
-          {entry.link ? <a href={entry.link}>{entry.label}</a> : entry.label}
-        </li>)}
-      </ol>
-    </section>
+    <Timeline entries={detail.timeline} live={live} />
     {hasPlan && <section className="repository-card analysis-card" aria-label="Continue this run">
       <SavedPlanPanel runId={runId} />
     </section>}
   </>;
+}
+
+// Routine steps that rarely matter to the reader; "Show all steps" reveals them.
+const ROUTINE = new Set([
+  "Repository snapshot prepared",
+  "Analysis started",
+  "Analysis finished",
+  "Ready for publication review",
+  "Branch pushed to GitHub",
+]);
+const shortTime = (value: string) => new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const shortDay = (value: string) => new Date(value).toLocaleDateString([], { day: "numeric", month: "short" });
+
+function Timeline({ entries, live }: { entries: Detail["timeline"]; live: boolean }) {
+  const [all, setAll] = useState(false);
+  const last = entries.length - 1;
+  const shown = entries.filter((entry, index) => all || index === last || !ROUTINE.has(entry.label));
+  const hidden = entries.length - shown.length;
+  return (
+    <section className="repository-card" aria-labelledby="timeline-title">
+      <div className="side-heading">
+        <h2 id="timeline-title">Timeline</h2>
+        {entries[0] && <span className="plan-revision">{shortDay(entries[0].at)}</span>}
+      </div>
+      <ol className="run-timeline">
+        {shown.map((entry, index) => {
+          const latest = entry === entries[last];
+          return <li key={index} className={live && latest ? "timeline-live" : undefined}>
+            {live && latest && <span className="live-dot" aria-hidden="true" />}
+            <time dateTime={entry.at} title={formatDate(entry.at)}>{shortTime(entry.at)}</time>{" "}
+            {entry.link
+              ? <a href={entry.link} target="_blank" rel="noopener noreferrer">{entry.label}</a>
+              : entry.label}
+          </li>;
+        })}
+      </ol>
+      {(hidden > 0 || all) && <button type="button" className="text-button" onClick={() => setAll((value) => !value)}>
+        {all ? "Show fewer steps" : `Show all steps (${hidden} more)`}
+      </button>}
+    </section>
+  );
 }
 
 export function RunDetail({ runId }: { runId: string }) {

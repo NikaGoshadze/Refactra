@@ -188,7 +188,7 @@ function RepositoryPanel({ userId }: { userId: number }) {
             <MarkGithubIcon size={32} aria-hidden="true" />
             <h3>Install Refactra on a repository</h3>
             <p role="status">Refactra only sees the repositories you choose on GitHub. Pick at least one you can write to, then come back here.</p>
-            {installUrl && <a className="primary-link" href={installUrl}>Install on GitHub</a>}
+            {installUrl && <a className="primary-link" href={installUrl} target="_blank" rel="noopener noreferrer">Install on GitHub</a>}
           </div> : <>
             <div className="repo-search">
               <SearchIcon size={16} aria-hidden="true" />
@@ -217,10 +217,10 @@ function RepositoryPanel({ userId }: { userId: number }) {
             {listing.status === "ready" && listing.value.truncated && <p className="repository-note">Only some of your repositories are listed.</p>}
           </>}
           {listing.status === "ready" && (usable || listing.value.installations.length > 0) && <div className="repository-links">
-            {installUrl && <a className="button-secondary" href={installUrl}>
+            {installUrl && <a className="button-secondary" href={installUrl} target="_blank" rel="noopener noreferrer">
               <PlusIcon size={16} aria-hidden="true" />Install on more repositories
             </a>}
-            {listing.value.installations.map((item) => <a key={item.id} className="text-link" href={item.settings_url}>
+            {listing.value.installations.map((item) => <a key={item.id} className="text-link" href={item.settings_url} target="_blank" rel="noopener noreferrer">
               Manage which {item.account} repositories Refactra can access
             </a>)}
           </div>}

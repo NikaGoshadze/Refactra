@@ -7,7 +7,7 @@ export const metadata: Metadata = { title: "Waitlist · Refactra" };
 export default function WaitlistPage() {
   return (
     <div className="workspace">
-      <TopBar />
+      <TopBar showNav={false} />
       <main><WaitlistPanel /></main>
     </div>
   );
