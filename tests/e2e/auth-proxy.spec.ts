@@ -171,3 +171,11 @@ test.describe("account controls", () => {
     await expect(account.getByRole("alert")).toHaveCount(0);
   });
 });
+
+test("the mock page answers 404 unless the API reports mock mode on", async ({ authProxy: proxy, request }) => {
+  // The fixture API has no capabilities route, like an API that cannot confirm mock mode.
+  const response = await request.get(`${proxy.origin}/dev/mock-run`);
+  expect(response.status()).toBe(404);
+  expect(await response.text()).not.toContain("Start mock run");
+  expect(proxy.calls.some((call) => call.url === "/api/v1/capabilities")).toBe(true);
+});
