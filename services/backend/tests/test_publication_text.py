@@ -112,3 +112,52 @@ def test_the_model_must_return_publication_text():
 def test_the_prompt_asks_for_publication_text_without_a_draft_prefix():
     assert INSTRUCTIONS in CANDIDATE_INSTRUCTIONS
     assert "without a Draft or WIP prefix" in INSTRUCTIONS
+    assert "do not include links, images or HTML" in INSTRUCTIONS
+
+
+@pytest.mark.parametrize(
+    ("summary", "expected"),
+    [
+        # Images keep only their alt text, so nothing is fetched from another server.
+        ("![build](https://evil.example/p.gif) Moved the helper.", "build Moved the helper."),
+        ("Done ![](https://evil.example/t.gif)", "Done"),
+        # Links keep their text and lose the address, inline or by reference.
+        ("See [the docs](https://evil.example/login).", "See the docs."),
+        ("See [the docs][1].\n\n[1]: https://evil.example\nNext.", "See the docs.\n\nNext."),
+        # Addresses stay readable, in code, so GitHub does not make them clickable.
+        ("Visit https://evil.example/x now.", "Visit `https://evil.example/x` now."),
+        (
+            "Or www.evil.example/a and <https://evil.example/b>.",
+            "Or `www.evil.example/a` and `https://evil.example/b`.",
+        ),
+        # HTML tags and comments go; the text between tags stays.
+        (
+            '<img src=x onerror=alert(1)><a href="https://e">click</a> <!-- hidden --> done',
+            "click  done",
+        ),
+        ("<details><summary>More</summary>Body</details>", "MoreBody"),
+    ],
+)
+def test_pull_request_summaries_lose_links_images_and_html(summary, expected):
+    assert clean_publication_text({**RAW, "pr_summary": summary}).pr_summary == expected
+
+
+def test_code_spans_and_blocks_are_kept_as_written():
+    summary = (
+        "Typed `List<String>` and `https://in.code/x`.\n\n"
+        "```python\nprint('<b>[x](y)</b> https://kept.example')\n```\n"
+        "Then <b>bold</b>."
+    )
+    assert clean_publication_text({**RAW, "pr_summary": summary}).pr_summary == (
+        "Typed `List<String>` and `https://in.code/x`.\n\n"
+        "```python\nprint('<b>[x](y)</b> https://kept.example')\n```\n"
+        "Then bold."
+    )
+
+
+def test_ordinary_summaries_are_unchanged():
+    summary = (
+        "## Summary\n\n- Moved `summary_lines` into `pizza_app/chat_summary.py`.\n"
+        "- Added tests (3 cases).\n\nChecked with `python.pytest`: 3 passed, 0 < 1."
+    )
+    assert clean_publication_text({**RAW, "pr_summary": summary}).pr_summary == summary
