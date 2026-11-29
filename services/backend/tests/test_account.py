@@ -33,6 +33,7 @@ from refactra.models import (
     UserAccess,
 )
 from refactra.refactoring_plan import approve_refactoring_plan, save_refactoring_plan
+from refactra.repository_access import RepositoryAccessPolicy
 from refactra.repository_analysis_worker import (
     APPLY_PLAN_APPROVAL,
     WORKFLOW,
@@ -133,6 +134,26 @@ def test_deleting_an_account_removes_content_but_keeps_anonymous_costs(session_f
         assert session.scalar(select(func.count()).select_from(AuthSession)) == 0
         assert session.get(UserAccess, OWNER) is None
         assert list_runs(session, OWNER).runs == []
+
+
+@pytest.mark.parametrize("status", ["waitlisted", "removed"])
+def test_a_removed_user_stays_removed_after_deleting_the_account(session_factory, status):
+    guest = 777
+    policy = RepositoryAccessPolicy(frozenset({OWNER}))
+    with session_factory.begin() as session:
+        session.add(UserAccess(github_user_id=guest, github_login="guest", status=status))
+    with session_factory.begin() as session:
+        delete_account(session, guest)
+    with session_factory.begin() as session:
+        kept = session.get(UserAccess, guest)
+        if status == "removed":
+            # Only the numeric ID and the decision remain; the login is cleared.
+            assert (kept.status, kept.github_login) == ("removed", "deleted")
+        else:
+            assert kept is None
+        # Signing in again does not put a removed user back on the waitlist.
+        expected = "denied" if status == "removed" else "waitlisted"
+        assert policy.join_waitlist(session, GitHubIdentity(guest, "guest")) == expected
 
 
 def test_other_users_and_in_progress_runs_are_protected(session_factory, proposal):
