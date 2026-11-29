@@ -5,11 +5,14 @@ import re
 from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from refactra.analysis_context import PreparedAnalysisContext, load_analysis_context
-from refactra.models import RunAnalysisResult
+from refactra.models import RunAnalysisResult, RunEvent
 from refactra.refactoring_plan import (
+    PLAN_RETRY_EVENT,
+    PLAN_RULE_MESSAGES,
     SUPPORTED_PLAN_CHECK_IDS,
     PlanContent,
     PlanPath,
@@ -18,6 +21,7 @@ from refactra.refactoring_plan import (
     load_plan_feedback,
     load_refactoring_plan,
     plan_edit_kind,
+    plan_retry_attempt_id,
 )
 from refactra.request_coverage import requested_paths
 
@@ -75,6 +79,8 @@ PLAN_INSTRUCTIONS = (
     "Use pinned inventory to confirm existing paths. If full source was omitted, describe "
     "the change supported by the available evidence and leave exact edits to implementation. "
     "Keep plan summaries consistent with proposed changes. "
+    "If previous_attempt_problem is present, your previous proposal broke that structure rule; "
+    "return a corrected plan that follows it. "
     "Structure rules: list each path once in changes; when there are changes, give at least "
     "one acceptance criterion and one behavior to preserve; use unique criterion IDs; let "
     "validation checks reference only those IDs; with no changes, return no validation checks. "
@@ -149,6 +155,18 @@ def load_planning_context(
     tracked = set(payload["inventory"]["file_paths"])
     requirements = requested_paths(payload["task_text"], tracked)
     feedback = load_plan_feedback(session, run_id, attempt_id) if attempt_id is not None else None
+    if attempt_id is not None and attempt_id == plan_retry_attempt_id(run_id):
+        # The second attempt is told which fixed structure rule the first one broke. Built from
+        # the saved event, so the reservation's hash and the request sent always agree.
+        retry = session.scalar(
+            select(RunEvent.payload)
+            .where(RunEvent.run_id == run_id, RunEvent.event_type == PLAN_RETRY_EVENT)
+            .order_by(RunEvent.id.desc())
+            .limit(1)
+        )
+        rule = retry.get("rule") if isinstance(retry, dict) else None
+        if rule in PLAN_RULE_MESSAGES:
+            payload["previous_attempt_problem"] = rule
     if feedback:
         previous = load_refactoring_plan(session, run_id, revision=feedback["expected_revision"])
         if previous is None:
