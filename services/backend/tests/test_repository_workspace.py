@@ -24,6 +24,7 @@ from refactra.refactoring_plan import (
     VALIDATE_CANDIDATE,
     PlanContent,
     approve_refactoring_plan,
+    plan_edit_kind,
     save_refactoring_plan,
 )
 from refactra.repository_analysis_worker import (
@@ -53,6 +54,14 @@ from .test_repository_snapshot import token as token
 
 
 @pytest.mark.parametrize(
+    "path",
+    ["src/cart.py", "README.md", "web/src/app.tsx", ".gitignore", "web/.prettierrc", "docs/a.md"],
+)
+def test_ordinary_and_data_only_files_stay_editable(path):
+    assert plan_edit_kind(path, "MODIFY") == "text"
+
+
+@pytest.mark.parametrize(
     ("path", "action", "sources", "error"),
     [
         ("src/cart.py", "CREATE", ["src/cart.py"], "action does not match"),
@@ -62,6 +71,15 @@ from .test_repository_snapshot import token as token
         (".github/.env", "DELETE", [".github/.env"], "outside the edit scope"),
         ("tests/conftest.py", "CREATE", [], "outside the edit scope"),
         (".github/handler.py", "CREATE", [], "outside the edit scope"),
+        # Files that CI or build tools run, at the root or deeper, and command-running dotfiles.
+        ("Makefile", "MODIFY", ["Makefile"], "outside the edit scope"),
+        ("web/package.json", "MODIFY", ["web/package.json"], "outside the edit scope"),
+        ("pyproject.toml", "MODIFY", ["pyproject.toml"], "outside the edit scope"),
+        (".gitlab-ci.yml", "CREATE", [], "outside the edit scope"),
+        ("Jenkinsfile", "CREATE", [], "outside the edit scope"),
+        ("Dockerfile.dev", "MODIFY", ["Dockerfile.dev"], "outside the edit scope"),
+        (".pre-commit-config.yaml", "CREATE", [], "outside the edit scope"),
+        (".gitattributes", "MODIFY", [".gitattributes"], "outside the edit scope"),
         ("src/cart.py", "CREATE", ["src/cart.py/inside.py"], "overlap a directory"),
         ("src/cart.py", "CREATE", ["SRC/other.py"], "paths collide"),
         ("src/cart.py", "CREATE", ["src/../escape.py"], "unsupported filesystem path"),
