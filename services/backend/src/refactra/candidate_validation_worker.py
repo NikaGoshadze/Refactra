@@ -44,9 +44,18 @@ from refactra.repository_validation import (
 )
 from refactra.repository_workspace import prepare_approved_workspace
 
+FIRST_ERROR = re.compile(r"(?m)^E\s+([A-Z]\w{0,60}(?:Error|Exception)): (.{1,300})")
+# Identifiers, quotes and basic punctuation only: enough to name what broke, nothing more.
+UNSAFE_DETAIL = re.compile(r"[^\w .,:'\"()\[\]=<>-]")
+
 
 def _failed_check_detail(checks: list[ValidationResult]) -> str:
-    """Extract short diagnostics without transmitting raw test output or values."""
+    """Extract short diagnostics without transmitting raw test output.
+
+    Besides the check, exit code and failing test, the repair attempt gets the first pytest
+    error line (for example a missing import), reduced to safe characters and capped, because a
+    test name alone rarely tells the model what its change broke.
+    """
     details = []
     for check in checks:
         if not check.required or check.status != "FAILED" or check.exit_code is None:
@@ -65,6 +74,10 @@ def _failed_check_detail(checks: list[ValidationResult]) -> str:
         test = re.search(r"(?m)^(?:FAILED|ERROR) (?:[\w./-]+\.py::)(\w{1,80})", check.output)
         if test:
             details.append(f"Review {test[1]}.")
+        error = FIRST_ERROR.search(check.output)
+        if error and not environment:
+            message = UNSAFE_DETAIL.sub("", error[2])[:160].strip()
+            details.append(f"First error: {error[1]}: {message}")
     return " ".join(dict.fromkeys(details))[:MAX_REPAIR_DETAIL]
 
 
