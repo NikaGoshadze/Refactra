@@ -133,7 +133,7 @@ function HistoryList() {
                 <span>${run.cost_usd}</span>
                 <span>{run.plan_revisions} plan {run.plan_revisions === 1 ? "revision" : "revisions"}</span>
                 <IdChip label="Run" value={run.run_id} length={8} />
-                {run.pull_request && <a className="history-pr" href={run.pull_request.url}>
+                {run.pull_request && <a className="history-pr" href={run.pull_request.url} target="_blank" rel="noopener noreferrer">
                   <GitPullRequestDraftIcon size={12} aria-hidden="true" />Draft PR #{run.pull_request.number}</a>}
               </div>
             </div>

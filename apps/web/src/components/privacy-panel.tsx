@@ -3,8 +3,9 @@
 import { AlertIcon, CheckCircleFillIcon } from "@primer/octicons-react";
 import { useState, type FormEvent } from "react";
 import { AuthControls } from "@/components/auth-controls";
+import { TopBar } from "@/components/top-bar";
 import { Spinner } from "@/components/working";
-import { request, type SessionStatus } from "@/lib/api";
+import { accessNotice, request, type SessionStatus } from "@/lib/api";
 import { forgetAll } from "@/lib/cache";
 
 export function PrivacyPanel() {
@@ -36,6 +37,7 @@ export function PrivacyPanel() {
   }
 
   return <>
+    <TopBar showNav={session?.authenticated === true && !accessNotice(session)} />
     <AuthControls session={session} onSessionChange={setSession} />
     <main className="privacy">
       <h1 className="page-title">Privacy and account data</h1>

@@ -366,7 +366,7 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
             <p className="success-detail"><GitPullRequestDraftIcon size={16} aria-hidden="true" />
               Review and merge it on GitHub whenever you are ready.</p>
           </div>
-          <a className="primary-link" href={publication.url}>
+          <a className="primary-link" href={publication.url} target="_blank" rel="noopener noreferrer">
             View draft PR #{publication.number} on GitHub<LinkExternalIcon size={16} aria-hidden="true" />
           </a>
         </div>}

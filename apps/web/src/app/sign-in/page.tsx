@@ -11,15 +11,16 @@ export const metadata: Metadata = { title: "Sign in · Refactra" };
 type Line = { number: number; text: string } | null;
 type Row = { kind: "context" | "change"; old: Line; new: Line };
 
-// A real hunk from a Refactra run on AI-Hub: pull request #31, pizza_app/main.py. D3 replaces
+// A real hunk from a Refactra run on AI-Hub: pull request #31, pizza_app/main.py, with the
+// Georgian user messages translated to English for readers. D3 replaces
 // this static rendering with the shared diff viewer.
 const ROWS: Row[] = [
   { kind: "context", old: { number: 104, text: "if is_summary_command(user_input):" }, new: { number: 106, text: "if is_summary_command(user_input):" } },
   { kind: "change", old: { number: 105, text: "    current_summary = memory.moving_summary_buffer" }, new: { number: 107, text: "    for line in summary_lines(memory.moving_summary_buffer):" } },
   { kind: "change", old: { number: 106, text: "    if not current_summary:" }, new: { number: 108, text: "        print(line)" } },
-  { kind: "change", old: { number: 107, text: "        print(\"\\n[System: ჯერ საუბრის ისტორია არ არის.]\")" }, new: null },
+  { kind: "change", old: { number: 107, text: "        print(\"\\n[System: No conversation history yet.]\")" }, new: null },
   { kind: "change", old: { number: 108, text: "    else:" }, new: null },
-  { kind: "change", old: { number: 109, text: "        print(\"\\n--- მიმდინარე საუბრის ისტორია ---\")" }, new: null },
+  { kind: "change", old: { number: 109, text: "        print(\"\\n--- Current conversation history ---\")" }, new: null },
   { kind: "change", old: { number: 110, text: "        print(current_summary)" }, new: null },
   { kind: "context", old: { number: 111, text: "    continue" }, new: { number: 109, text: "    continue" } },
 ];
