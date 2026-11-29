@@ -573,7 +573,11 @@ def test_operator_plan_uses_saved_inputs_and_one_paid_receipt(
         replay = planner.generate_initial_plan(session_factory, run.id, provider)
         assert replay.id == plan.id and replay.document == plan.document
     else:
-        with pytest.raises(planner.PlanGenerationError, match=r"proposal schema \(value_error\)"):
+        with pytest.raises(
+            planner.PlanGenerationError,
+            # The log names which of our own fixed plan rules the model broke.
+            match=r"proposal schema \(value_error: Validation checks must reference criteria",
+        ):
             planner.generate_initial_plan(session_factory, run.id, provider)
         with pytest.raises(planner.PlanGenerationError, match="cannot be resent"):
             planner.generate_initial_plan(session_factory, run.id, provider)

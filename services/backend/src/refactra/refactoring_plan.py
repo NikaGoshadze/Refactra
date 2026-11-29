@@ -40,6 +40,16 @@ SUPPORTED_PLAN_CHECK_IDS = (
 )
 APPLY_PLAN_APPROVAL = "APPLY_PLAN_APPROVAL"
 GENERATE_PLAN = "GENERATE_PLAN"
+
+# Cross-field plan rules. The fixed messages are safe to log; the planning prompt states them.
+NO_CHANGE_CHECKS = "A plan without changes cannot require validation."
+MISSING_CRITERIA = "Describe the acceptance criteria and behavior to preserve."
+DUPLICATE_PATH = "Each path must have one proposed action."
+DUPLICATE_CRITERION = "Acceptance criterion IDs must be unique."
+UNKNOWN_CRITERION = "Validation checks must reference criteria in the same plan."
+PLAN_RULE_MESSAGES = frozenset(
+    {NO_CHANGE_CHECKS, MISSING_CRITERIA, DUPLICATE_PATH, DUPLICATE_CRITERION, UNKNOWN_CRITERION}
+)
 VALIDATE_CANDIDATE = "VALIDATE_CANDIDATE"
 PLAN_FEEDBACK_REQUESTED = "PLAN_FEEDBACK_REQUESTED"
 PROTECTED_PYTHON_FILES = {"conftest.py", "setup.py", "sitecustomize.py", "usercustomize.py"}
@@ -127,17 +137,17 @@ class PlanProposal(_PlanModel):
     def check_references(self):
         if not self.changes:
             if self.validation_checks:
-                raise ValueError("A plan without changes cannot require validation.")
+                raise ValueError(NO_CHANGE_CHECKS)
             return self
         if not self.acceptance_criteria or not self.preserve_behavior:
-            raise ValueError("Describe the acceptance criteria and behavior to preserve.")
+            raise ValueError(MISSING_CRITERIA)
         if len({change.path for change in self.changes}) != len(self.changes):
-            raise ValueError("Each path must have one proposed action.")
+            raise ValueError(DUPLICATE_PATH)
         criteria = {item.id for item in self.acceptance_criteria}
         if len(criteria) != len(self.acceptance_criteria):
-            raise ValueError("Acceptance criterion IDs must be unique.")
+            raise ValueError(DUPLICATE_CRITERION)
         if any(not criteria.issuperset(check.criteria_ids) for check in self.validation_checks):
-            raise ValueError("Validation checks must reference criteria in the same plan.")
+            raise ValueError(UNKNOWN_CRITERION)
         return self
 
 
