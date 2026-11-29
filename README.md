@@ -91,7 +91,7 @@ Manual verification after credentials are configured:
 
 1. Click **Sign in with GitHub**, authorize your development App, and confirm the page displays your GitHub login.
 2. Reload and confirm the signed-in state persists. `/api/v1/auth/session` should return your identity through the web origin.
-3. Click **Sign out**, reload, and confirm anonymous status remains. Session cookies are HttpOnly and are not available through JavaScript.
+3. Open the avatar menu in the top bar, click **Sign out**, reload, and confirm anonymous status remains. Session cookies are HttpOnly and are not available through JavaScript.
 4. Try declining authorization; no new session should be created. Backend auth access logs must show redacted query values rather than authorization codes/state.
 
 Automated tests use simulated GitHub responses. A real GitHub round trip is a separate manual check; do not claim it passed until observed. Avoid posting `.env`, client secrets, cookie values or unredacted configuration output in issues/logs. Authentication does not enable live runs or authorize repository actions.
@@ -127,7 +127,7 @@ The separate GitHub permission checker mints a repository-scoped read token, con
 
 Runtime settings are `REFACTRA_ALLOWED_GITHUB_USER_IDS`, `REFACTRA_GITHUB_CLIENT_ID` and a readable `REFACTRA_GITHUB_PRIVATE_KEY_PATH`. A repository without the App installed returns 403 `app_not_installed`. The response also lists the repository's branch names, 100 per page for up to 10 pages; `branches_truncated` says when the list stopped at that cap. The default Compose API does not receive the repository settings or key mount; enable the optional override below for local use. The web proxy exposes this endpoint as GET-only for positive decimal repository IDs. Endpoint tests use PostgreSQL sessions and simulated GitHub responses.
 
-The workspace's Repository connection panel is the repository picker. After sign-in, it loads `GET /api/v1/user/repositories` and lists the user's repositories with a filter box. Read-only repositories are shown but cannot be chosen. It also links to the App's install page and to each installation's settings, where users choose which repositories Refactra can reach. A user with no usable repository is pointed to the install link. Choosing a repository calls `GET /api/v1/repositories/{id}`, which rechecks the installation and write access and returns the branches. The analysis form then offers those branches in a dropdown with the default branch first, or a text box when the list was cut short. Loading and errors are explicit, the list can be refreshed, and sign-out clears the choice and cancels pending reads. Results stay in component memory and are rechecked on demand; the browser permits 65 seconds for the proxy's 60-second request limit.
+The workspace shows four steps (Repository, Task, Plan, Draft PR) above a repository list like GitHub's. After sign-in it loads `GET /api/v1/user/repositories`: one search box (press `/` to focus it), one row per repository with its visibility and default branch, and read-only repositories greyed out. Arrow keys move between rows. It links to the App's install page and to each installation's settings, and a user with no usable repository sees a single **Install on GitHub** card. Choosing a repository calls `GET /api/v1/repositories/{id}`, which rechecks the installation and write access and returns the branches; the list then collapses to the chosen repository with a **Change** button. The task form offers the branches (default first, or a text box when the list was cut short), example tasks and a **Generate plan** button. A sidebar lists the three most recent runs and the remaining allowance. The repository list, the access result per repository, the sidebar and the session are kept in the tab's memory, so returning to the workspace shows them at once while a fresh copy loads quietly. That memory is per user, never written to storage, and cleared on sign-out and account deletion. The server still checks access on every submission. Long waits show their progress: a working indicator with a clock while the plan is prepared, and the worker's stages as a live list while the change is generated, checked and published.
 
 `GET /api/v1/user/repositories` lists the signed-in user's repositories for the upcoming repository picker. Using the user's stored GitHub token, it returns the user's App installations with their GitHub settings links and every repository in them. Each repository includes `writable`, because publishing needs write access. Set `REFACTRA_GITHUB_APP_SLUG` (the name in `https://github.com/apps/<slug>`) to also return the App's install link. Only users on `REFACTRA_ALLOWED_GITHUB_USER_IDS` get the list. It is capped at 20 installations and 1,000 repositories per installation, and `truncated` says when a cap applied. If GitHub rejects the stored token, the response asks the user to sign in again. The list only populates the picker: each run still checks the repository and the user's write access.
 
@@ -174,7 +174,7 @@ Opt in explicitly from the repository root:
 
 This builds the backend and web images before starting Compose, then verifies that the running API and web containers use those images. The protected repository override adds repository settings and a read-only PEM mount to the API while preserving its database and OAuth settings. Missing required environment values stop Compose configuration, and a missing PEM stops the API from starting. Keep using `-RepositoryApi` for protected access on later starts. Compose merges the override with the base file. [Docker's merge rules](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/)
 
-Sign in at `http://localhost:3000`, then use the Repository connection panel, or open `http://localhost:3000/api/v1/repositories/1001132861` in that same browser for AI-Hub through the web proxy. The direct API remains at `http://localhost:8000/api/v1/repositories/1001132861`. Use `localhost` consistently so the browser sends the local session cookie. A successful request returns only repository metadata with `access: "read-only"`; an anonymous request returns 401, and a disallowed user/repository returns 403. No tokens or PEM contents appear in the response. Use the configured web/API ports if they differ from 3000/8000.
+Sign in at `http://localhost:3000`, then pick it from the workspace's repository list, or open `http://localhost:3000/api/v1/repositories/1001132861` in that same browser for AI-Hub through the web proxy. The direct API remains at `http://localhost:8000/api/v1/repositories/1001132861`. Use `localhost` consistently so the browser sends the local session cookie. A successful request returns only repository metadata with `access: "read-only"`; an anonymous request returns 401, and a disallowed user/repository returns 403. No tokens or PEM contents appear in the response. Use the configured web/API ports if they differ from 3000/8000.
 
 To remove the API key mount and repository settings again:
 
@@ -311,8 +311,8 @@ $artifacts = (New-Item -ItemType Directory -Path '.runtime/demo-artifacts' -Forc
 .\scripts\run-worker.ps1 --repository-workflow --candidate-source $source --candidate-artifacts $artifacts
 ```
 
-1. Open [the local workspace](http://localhost:3000), sign in, and choose the repository in **Repository connection**.
-2. Choose a base branch, enter a small refactoring task with a test path, and click **Start analysis**. Note the pinned commit shown for the run.
+1. Open [the local workspace](http://localhost:3000), sign in, and choose the repository from the list.
+2. Choose a base branch, enter a small refactoring task with a test path, and click **Generate plan**. Note the short commit chip shown for the run.
 3. The plan appears when it is ready. Use **Edit plan** to change fields directly, or answer questions and click **Update plan** to request a new draft. Review and approve the latest saved plan.
 4. Watch the candidate panel update through validation. Review the saved diff, passing test output, and publication target, then click **Approve publication**.
 5. Open the GitHub draft link when it appears in the candidate panel.
@@ -424,7 +424,7 @@ Add `--save-target` to save the verified commit and PR destination in PostgreSQL
 
 Review the commit and branches in the saved result. After migration `0015_candidate_publication`, **Approve publication** records the exact target and queues publication.
 
-**Saved diff** shows each file with old and new line numbers. Switch between **Split** and **Unified** views. Phones default to Unified. The viewer highlights Python, JavaScript, TypeScript, JSON and YAML, and shows the original text for other file types and binary replacement receipts. In Next.js development mode, open `/dev/states` for sample diffs without signing in.
+**The change** shows each file with old and new line numbers. Switch between **Split** and **Unified** views. Phones default to Unified. The viewer highlights Python, JavaScript, TypeScript, JSON and YAML, and shows the original text for other file types and binary replacement receipts. In Next.js development mode, open `/dev/states` for sample diffs without signing in.
 
 A required check that could not run, such as pytest without its locked dependencies, keeps the result reviewable but blocks publication approval. Enter a reason and select **Waive check** for each one first. The protected `POST /api/v1/runs/{run_id}/result/waivers` accepts `{result_id, result_sha256, check_index, reason}` from the run owner, with the trusted Origin and `X-Refactra-CSRF: 1`. A waiver applies only to that check in that exact result revision. A new result revision needs new waivers. Failed checks and optional checks cannot be waived, and waivers are locked once publication is approved. Saved results list their waivers under `publication_waivers`.
 
@@ -436,7 +436,7 @@ The prepared commit does not have to survive on the original worker's disk. If `
 
 Run `uv run python -m refactra.publication_pr <run-id>` after the branch push. The App also needs Pull requests read and write access on the selected repository. Refactra checks the remote base and head, opens or recovers the matching draft PR, and records its URL in PostgreSQL.
 
-Select **Refresh saved result** in the browser to see whether the branch was pushed and open the draft PR once its link is recorded.
+Select the refresh icon next to **Candidate result** in the browser to see whether the branch was pushed and open the draft PR once its link is recorded.
 
 ## Read-only OpenAI analysis adapter
 
@@ -567,7 +567,7 @@ The owner pays for model usage, so three settings cap spending. Days and months 
 - **Ledger:** cost uses the model reservation ledger, counting settled usage or the reserved maximum while a call is unsettled.
 - **Starting a run:** if a limit is reached, `POST /api/v1/runs` returns `429` with `daily_run_limit`, `user_monthly_cost` or `monthly_cost`, a message saying when the limit resets, `resets_at`, and a `Retry-After` header. Retrying an accepted submission with its idempotency key is never refused. A per-user database lock makes simultaneous submissions take turns, so they cannot both pass the daily limit.
 - **Every model call:** each call, including plan revisions and repairs, also rechecks the run owner's monthly cost and the overall cap.
-- **Allowance display:** `GET /api/v1/usage` returns the signed-in user's usage, which the account bar shows as "Today: 2 of 5 runs · This month: $0.40 of $3.00".
+- **Allowance display:** `GET /api/v1/usage` returns the signed-in user's usage, which the workspace sidebar shows as two bars: runs today and spending this month.
 - **Invalid limits:** they stop the API at startup.
 - **Live test:** `scripts/run-live-e2e.ps1` raises the two per-user limits for its own stack unless they are set, because it runs many times a day as one user. The overall cap still applies.
 
