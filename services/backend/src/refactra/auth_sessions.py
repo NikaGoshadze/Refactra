@@ -10,13 +10,15 @@ from datetime import timedelta
 from hashlib import sha256
 from secrets import token_urlsafe
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from refactra.github_user_tokens import GitHubUserToken, TokenCipher, store_user_token
 from refactra.models import AuthSession
 
 SESSION_TTL = timedelta(hours=8)
+# Expired or revoked rows stay this long, so a request that resolved one just before can finish.
+PURGE_GRACE = timedelta(hours=1)
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
@@ -99,3 +101,19 @@ def revoke_session(session: Session, token: str | None) -> None:
                 github_refresh_expires_at=None,
             )
         )
+
+
+def purge_expired_sessions(session: Session) -> int:
+    """Delete sessions that expired or were revoked more than PURGE_GRACE ago.
+
+    Expired sessions otherwise keep the user's encrypted GitHub tokens, and the refresh token
+    stays valid at GitHub for about six months. Every read already ignores these rows, so
+    deleting them changes nothing a user can see. The caller commits.
+    """
+    cutoff = func.now() - PURGE_GRACE
+    result = session.execute(
+        delete(AuthSession).where(
+            or_(AuthSession.expires_at < cutoff, AuthSession.revoked_at < cutoff)
+        )
+    )
+    return result.rowcount

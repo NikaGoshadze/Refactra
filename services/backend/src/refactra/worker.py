@@ -16,6 +16,7 @@ from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from refactra.account import clean_deleted_artifacts, prune_old_artifacts
+from refactra.auth_sessions import purge_expired_sessions
 from refactra.candidate_validation_worker import process_candidate_validation
 from refactra.config import Settings
 from refactra.db import make_engine, sessions
@@ -309,7 +310,7 @@ def main():
             if args.candidate_artifacts:
                 reconcile_validation_containers(session_factory)
             last_beat = monotonic()
-            next_cleanup = next_prune = last_beat
+            next_cleanup = next_prune = next_session_purge = last_beat
             logger.info(json.dumps({"event": "worker_started", "mode": mode}))
             while not stopped.is_set():
                 guard.execute(text("SELECT 1"))  # Loss of the lock connection stops this worker.
@@ -322,6 +323,13 @@ def main():
                     if removed:
                         logger.info(json.dumps({"event": "artifacts_pruned", "count": removed}))
                     next_prune = monotonic() + 3600
+                if monotonic() >= next_session_purge:
+                    # Expired sessions still hold encrypted GitHub tokens; delete them hourly.
+                    with session_factory.begin() as session:
+                        purged = purge_expired_sessions(session)
+                    if purged:
+                        logger.info(json.dumps({"event": "sessions_purged", "count": purged}))
+                    next_session_purge = monotonic() + 3600
                 if monotonic() - last_beat >= HEARTBEAT_INTERVAL_SECONDS:
                     record_heartbeat(session_factory, worker_id, mode)
                     last_beat = monotonic()
