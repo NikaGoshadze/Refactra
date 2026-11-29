@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircleFillIcon, CheckIcon, CopyIcon, DotIcon, SparkleFillIcon } from "@primer/octicons-react";
+import { AlertFillIcon, CheckCircleFillIcon, CheckIcon, CopyIcon, DotIcon, SparkleFillIcon } from "@primer/octicons-react";
 import { useEffect, useState } from "react";
 
 function elapsed(seconds: number) {
@@ -36,7 +36,8 @@ export function Spinner() {
 /** The stages of a long job, like a GitHub Actions run: finished steps are ticked with how long
  * they took, the current one spins with a running clock, later ones wait. Times are measured
  * from when this page first saw each stage. */
-export function StageList({ steps, current }: { steps: { key: string; label: string }[]; current: string }) {
+/** A finished step marked `warn` (for example failed checks that a repair follows) shows an alert. */
+export function StageList({ steps, current }: { steps: { key: string; label: string; warn?: boolean }[]; current: string }) {
   const [now, setNow] = useState(() => Date.now());
   const [starts, setStarts] = useState<Record<string, number>>({});
   useEffect(() => {
@@ -59,9 +60,11 @@ export function StageList({ steps, current }: { steps: { key: string; label: str
           const start = starts[step.key];
           const end = state === "current" ? now : starts[steps[position + 1]?.key];
           const seconds = start && end ? Math.max(0, Math.round((end - start) / 1000)) : null;
-          return <li key={step.key} className={`stage-${state}`}>
+          const warned = state === "done" && step.warn;
+          return <li key={step.key} className={`stage-${state}${warned ? " stage-warn" : ""}`}>
             <span className="stage-icon" aria-hidden="true">
-              {state === "done" ? <CheckCircleFillIcon size={16} /> : state === "current" ? <Spinner /> : <DotIcon size={16} />}
+              {warned ? <AlertFillIcon size={16} /> : state === "done" ? <CheckCircleFillIcon size={16} />
+                : state === "current" ? <Spinner /> : <DotIcon size={16} />}
             </span>
             <span className="stage-label">{step.label}</span>
             {state !== "next" && seconds !== null && <span className="stage-time">{elapsed(seconds)}</span>}

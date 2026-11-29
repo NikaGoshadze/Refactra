@@ -54,6 +54,15 @@ const GENERATION_STEPS = [
   { key: "validating", label: "Run the checks in the sandbox" },
   { key: "preparing", label: "Prepare the commit for review" },
 ];
+// After failed checks the worker makes one repair; it gets its own steps instead of going back.
+const REPAIR_STEPS = [
+  { key: "queued", label: "Verify the plan approval" },
+  { key: "first", label: "Generate the change" },
+  { key: "checked", label: "Run the checks: a check failed", warn: true },
+  { key: "generating", label: "Fix the failing checks" },
+  { key: "validating", label: "Run the checks again" },
+  { key: "preparing", label: "Prepare the commit for review" },
+];
 const PUBLICATION_STEPS = [
   { key: "push", label: "Push the new branch" },
   { key: "open", label: "Open the draft pull request" },
@@ -70,6 +79,9 @@ const activeMessages = {
 type CandidateProgress = {
   status: keyof typeof activeMessages | "idle" | "failed";
   message: string | null;
+  // True while the worker repairs a change whose checks failed, with the safe reason.
+  repair?: boolean;
+  repair_reason?: string | null;
   result: CandidateResult | null;
 };
 
@@ -233,7 +245,10 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
       {status === "idle" && !result && <p className="plan-muted" role="status">No validated candidate has been saved for this run yet.</p>}
       {activity && !loadError && (status === "publishing"
         ? <StageList steps={PUBLICATION_STEPS} current={publication?.status === "branch_pushed" ? "open" : "push"} />
-        : <StageList steps={GENERATION_STEPS} current={status ?? "queued"} />)}
+        : progress?.repair ? <>
+          <StageList key="repair" steps={REPAIR_STEPS} current={status ?? "generating"} />
+          {progress.repair_reason && <p className="repair-reason"><RichText text={progress.repair_reason} /></p>}
+        </> : <StageList steps={GENERATION_STEPS} current={status ?? "queued"} />)}
       {loadError && <p className="error-box" role="alert">{loadError}</p>}
       {status === "failed" && <p className="error-box" role="alert">{progress?.message}</p>}
       {result && <div className="appear">
