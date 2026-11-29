@@ -108,6 +108,8 @@ class Run(Base):
     base_branch: Mapped[str] = mapped_column(Text, default="mock-fixture")
     base_sha: Mapped[str] = mapped_column(String(40), default="0" * 40)
     task_text: Mapped[str] = mapped_column(Text)
+    # Written by the model with the first plan; the owner may rename it. NULL shows the task.
+    title: Mapped[str | None] = mapped_column(String(100))
     status: Mapped[str] = mapped_column(String(32), default="CREATED")
     workflow_version: Mapped[str] = mapped_column(String(32), default="mock-v0.1")
     version: Mapped[int] = mapped_column(Integer, default=1)

@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session, undefer
 
 from refactra.analysis_context import load_analysis_context
 from refactra.models import Run, RunAnalysisResult, RunCommand, RunEvent, RunPlan, RunPlanApproval
+from refactra.publication_text import clean_title
 from refactra.repository_selection import BLOCKED_PARTS, is_excluded_source_path
 from refactra.request_coverage import requested_paths
 
@@ -163,6 +164,15 @@ class PlanRepository(BaseModel):
     repository_id: int
     base_branch: str
     base_sha: str
+
+
+PlanTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+
+
+class PlanReply(PlanProposal):
+    """The model's plan reply. The title is stored on the run, not in the plan document."""
+
+    title: PlanTitle
 
 
 class PlanContent(PlanProposal):
@@ -354,8 +364,13 @@ def save_refactoring_plan(
     *,
     expected_revision: int,
     feedback_notes: str = "",
+    title: str | None = None,
 ) -> RunPlan:
-    """Caller authorizes the run and commits. The server supplies repository identity."""
+    """Caller authorizes the run and commits. The server supplies repository identity.
+
+    `title` names a run that has none yet; later plans never replace a title, so an owner's
+    rename survives revisions.
+    """
     if type(expected_revision) is not int or expected_revision < 0:
         raise ValueError("An expected plan revision of zero or higher is required.")
     parsed = PlanProposal.model_validate(proposal)
@@ -370,6 +385,8 @@ def save_refactoring_plan(
         or context is None
     ):
         raise PlanRevisionConflict("A repository run with completed analysis is required.")
+    if title and run.title is None:
+        run.title = clean_title(title) or None
     saved_context = json.loads(context.document)
     tracked = set(saved_context["inventory"]["file_paths"])
     withheld = {

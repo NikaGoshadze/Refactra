@@ -17,6 +17,7 @@ from refactra.refactoring_plan import (
     PlanContent,
     PlanPath,
     PlanProposal,
+    PlanReply,
     evaluate_plan_readiness,
     load_plan_feedback,
     load_refactoring_plan,
@@ -79,6 +80,8 @@ PLAN_INSTRUCTIONS = (
     "Use pinned inventory to confirm existing paths. If full source was omitted, describe "
     "the change supported by the available evidence and leave exact edits to implementation. "
     "Keep plan summaries consistent with proposed changes. "
+    "Also return title: a short plain title for this run, at most eight words with no final "
+    "period, naming the change (for example 'Extract summary rendering into a helper'). "
     "If previous_attempt_problem is present, your previous proposal broke that structure rule; "
     "return a corrected plan that follows it. "
     "Structure rules: list each path once in changes; when there are changes, give at least "
@@ -138,7 +141,7 @@ PLAN_TEXT_CONFIG = {
         "type": "json_schema",
         "name": "refactoring_plan",
         "strict": True,
-        "schema": PlanProposal.model_json_schema(),
+        "schema": PlanReply.model_json_schema(),
     }
 }
 

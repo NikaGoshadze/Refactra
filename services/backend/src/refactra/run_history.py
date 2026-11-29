@@ -13,7 +13,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Text, case, func, or_, select, tuple_
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.orm import Session
@@ -29,9 +29,11 @@ from refactra.models import (
     RunPlanApproval,
 )
 from refactra.publication_target import PUBLICATION_APPROVED, PUBLICATION_PR_OPENED
+from refactra.publication_text import clean_title
 from refactra.repository_access import RepositoryAccessPolicy
 from refactra.repository_analysis_worker import WORKFLOW
 from refactra.run_stages import ANALYSIS_FAILURE_MESSAGES, CANDIDATE_STAGES
+from refactra.session_routes import is_trusted_mutation
 
 GENERATE_PLAN = (
     "GENERATE_PLAN"  # refactoring_plan.GENERATE_PLAN, without importing the worker side.
@@ -63,6 +65,7 @@ class RunSummary(BaseModel):
     repository_full_name: str | None
     base_branch: str
     base_sha: str
+    title: str | None = None
     task_summary: str
     stage: Stage
     stop_reason: str | None
@@ -71,6 +74,12 @@ class RunSummary(BaseModel):
     cost_usd: str
     created_at: datetime
     last_activity_at: datetime
+
+
+class RunRename(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    title: str = Field(min_length=1, max_length=200)
 
 
 class RunHistoryPage(BaseModel):
@@ -208,6 +217,7 @@ def list_runs(
             or_(
                 Run.task_text.ilike(pattern, escape="\\"),
                 Run.repository_full_name.ilike(pattern, escape="\\"),
+                Run.title.ilike(pattern, escape="\\"),
             )
         )
     if repository_id is not None:
@@ -309,6 +319,7 @@ def summarize_runs(session: Session, page: list[tuple[Run, Stage]]) -> list[RunS
         summaries.append(
             RunSummary(
                 run_id=run.id,
+                title=run.title,
                 repository_id=run.github_repository_id,
                 repository_full_name=run.repository_full_name,
                 base_branch=run.base_branch,
@@ -454,5 +465,36 @@ def create_run_history_router(session_factory) -> APIRouter:
                 headers={"Cache-Control": "no-store"},
             )
         return JSONResponse(facets.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
+
+    @router.patch("/runs/{run_id}")
+    def rename_run(run_id: UUID, body: RunRename, request: Request):
+        """Rename an owned run. Renaming touches only Refactra's own record."""
+        if not is_trusted_mutation(request, oauth):
+            return JSONResponse(
+                {"error": {"code": "csrf_rejected", "message": "Renaming needs a trusted origin."}},
+                status_code=403,
+            )
+        title = clean_title(body.title)
+        if not title:
+            return JSONResponse(
+                {"error": {"code": "invalid_title", "message": "Give the run a title."}},
+                status_code=422,
+            )
+        try:
+            with session_factory.begin() as session:
+                identity = RepositoryAccessPolicy.from_env().require_allowed_user(
+                    session, request.cookies.get(oauth.session_cookie_name)
+                )
+                run = session.get(Run, run_id, with_for_update=True)
+                if run is None or run.requested_by != identity.user_id:
+                    raise HTTPException(404, {"code": "run_not_found", "message": "Run not found."})
+                run.title = title
+        except HTTPException as exc:
+            return JSONResponse(
+                {"error": exc.detail},
+                status_code=exc.status_code,
+                headers={"Cache-Control": "no-store"},
+            )
+        return JSONResponse({"title": title}, headers={"Cache-Control": "no-store"})
 
     return router

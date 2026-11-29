@@ -24,7 +24,8 @@ test("a run page shows its summary, timeline and saved plan", async ({ page, aut
   await page.goto(`${authProxy.origin}/history`);
   await page.getByRole("link", { name: "Extract the cart calculation" }).first().click();
   await expect(page).toHaveURL(new RegExp(`/runs/${RUN_ID}$`));
-  const run = page.getByRole("region", { name: "Run", exact: true });
+  // Without a title yet, the run card is named after its task.
+  const run = page.locator("section").filter({ has: page.locator("#run-title") });
   await expect(run.getByText("fixture/example")).toBeVisible();
   await expect(run.getByText("into a helper.", { exact: false })).toBeVisible();
   await expect(run.getByText("Published")).toBeVisible();
@@ -104,4 +105,25 @@ test("the proxy forwards timeline reads with only the session cookie", async ({ 
   expect((await response.json()).summary.run_id).toBe(RUN_HISTORY.runs[0].run_id);
   expect(authProxy.calls[0].headers.cookie).toBe("refactra_session=fixture-session");
   expect(authProxy.calls[0].headers.authorization).toBeUndefined();
+});
+
+test("a run shows its title and can be renamed in place", async ({ page, authProxy }) => {
+  await page.route(`**${RUN_PATH}/timeline`, (route) => route.fulfill({
+    json: { ...RUN_DETAIL, summary: { ...RUN_DETAIL.summary, title: "Extract the cart helper" } },
+  }));
+  let sent: unknown = null;
+  await page.route(`**${RUN_PATH}`, (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    sent = route.request().postDataJSON();
+    return route.fulfill({ json: { title: "Split the cart total" } });
+  });
+  await page.goto(`${authProxy.origin}/runs/${RUN_ID}`);
+  await expect(page.getByRole("heading", { name: "Extract the cart helper" })).toBeVisible();
+  // The task stays visible under the title.
+  await expect(page.locator(".run-task")).toContainText("Extract the cart calculation");
+  await page.getByRole("button", { name: "Rename run" }).click();
+  await page.getByLabel("Run title").fill("Split the cart total");
+  await page.getByRole("button", { name: "Save title" }).click();
+  await expect(page.getByRole("heading", { name: "Split the cart total" })).toBeVisible();
+  expect(sent).toEqual({ title: "Split the cart total" });
 });

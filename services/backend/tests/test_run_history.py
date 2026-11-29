@@ -287,3 +287,45 @@ def test_a_failed_analysis_explains_the_stop(session_factory):
     assert detail.timeline[-1].label == (
         "Analysis stopped: The pinned source could not be retrieved. Submit the run again."
     )
+
+
+def test_the_first_plan_names_the_run_and_later_plans_keep_the_name(session_factory, proposal):
+    run, _, context = prepare(session_factory, task_text="titled")
+    with session_factory.begin() as session:
+        save_analysis_context(session, context)
+        enqueue_repository_analysis(session, run.id)
+    analyze_fixture_run(session_factory)
+    with session_factory.begin() as session:
+        save_refactoring_plan(
+            session, run.id, proposal, expected_revision=0, title="  Extract‮ the cart\n total "
+        )
+    with session_factory.begin() as session:
+        save_refactoring_plan(
+            session, run.id, proposal, expected_revision=1, title="Something else"
+        )
+    found, _ = stages(session_factory)
+    # One clean line, with direction-control characters removed; revisions keep the first title.
+    assert found["titled"].title == "Extract the cart total"
+
+
+def test_owners_can_rename_their_runs(session_factory, client):
+    run, _, _ = prepare(session_factory, task_text="rename me")
+    trusted = {"Origin": "http://localhost:3000", "X-Refactra-CSRF": "1"}
+    url = f"/api/v1/runs/{run.id}"
+    sign_in(session_factory, client)
+    assert client.patch(url, json={"title": "Nope"}).status_code == 403  # Untrusted origin.
+    assert client.patch(url, json={"title": "   "}, headers=trusted).status_code == 422
+    renamed = client.patch(url, json={"title": "  Split   the cart  "}, headers=trusted)
+    assert renamed.status_code == 200 and renamed.json() == {"title": "Split the cart"}
+    body = client.get("/api/v1/runs").json()
+    assert body["runs"][0]["title"] == "Split the cart"
+    sign_in(session_factory, client, user_id=999)
+    assert client.patch(url, json={"title": "Mine now"}, headers=trusted).status_code == 403
+    with session_factory.begin() as session:
+        other, _, _ = prepare(session_factory, task_text="someone else")
+        session.get(Run, other.id).requested_by = OWNER + 1
+    sign_in(session_factory, client)
+    assert (
+        client.patch(f"/api/v1/runs/{other.id}", json={"title": "x"}, headers=trusted).status_code
+        == 404
+    )

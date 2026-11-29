@@ -14,7 +14,7 @@ import { cached } from "@/lib/cache";
 export type Stage = "analyzing" | "plan_ready" | "generating" | "ready_to_publish" | "publishing" | "published" | "failed";
 export type RunSummary = {
   run_id: string; repository_id: number; repository_full_name: string | null; base_branch: string; base_sha: string;
-  task_summary: string; stage: Stage; stop_reason: string | null; plan_revisions: number;
+  title?: string | null; task_summary: string; stage: Stage; stop_reason: string | null; plan_revisions: number;
   pull_request: { number: number; url: string } | null; cost_usd: string; created_at: string; last_activity_at: string;
 };
 type Page = { runs: RunSummary[]; next_cursor: string | null };
@@ -233,9 +233,12 @@ function HistoryList() {
             <span className="history-icon"><StageIcon stage={run.stage} /></span>
             <div className="history-body">
               <div className="history-head">
-                <Link className="history-title" href={`/runs/${run.run_id}`}><RichText text={run.task_summary} /></Link>
+                <Link className="history-title" href={`/runs/${run.run_id}`}>
+                  {run.title ?? <RichText text={run.task_summary} />}
+                </Link>
                 <span className={`label ${STAGE_TONE[run.stage] ?? ""}`}>{STAGE_LABELS[run.stage]}</span>
               </div>
+              {run.title && <p className="history-task-line"><RichText text={run.task_summary} /></p>}
               {run.stop_reason && <p className="history-stop"><RichText text={run.stop_reason} /></p>}
               <div className="history-meta">
                 <span><RepoIcon size={12} aria-hidden="true" />{run.repository_full_name ?? `Repository ${run.repository_id}`}</span>
