@@ -142,6 +142,52 @@ export function HistoryFiltersPreview() {
     }} />;
 }
 
+/** Runs grouped by the local day they started, newest first, like a commit history. */
+function groupByDay(runs: RunSummary[]) {
+  const days: { key: string; label: string; runs: RunSummary[] }[] = [];
+  const today = new Date();
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  for (const run of runs) {
+    const started = new Date(run.created_at);
+    const key = started.toDateString();
+    if (days.at(-1)?.key !== key) {
+      const label = key === today.toDateString() ? "Today"
+        : key === yesterday.toDateString() ? "Yesterday"
+        : `Runs on ${started.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}`;
+      days.push({ key, label, runs: [] });
+    }
+    days.at(-1)!.runs.push(run);
+  }
+  return days;
+}
+
+function RunRow({ run }: { run: RunSummary }) {
+  return <article className="history-row" aria-label={`Run ${run.run_id}`}>
+            <span className="history-icon"><StageIcon stage={run.stage} /></span>
+            <div className="history-body">
+              <div className="history-head">
+                <Link className="history-title" href={`/runs/${run.run_id}`}>
+                  {run.title ?? <RichText text={run.task_summary} />}
+                </Link>
+                <span className={`label ${STAGE_TONE[run.stage] ?? ""}`}>{STAGE_LABELS[run.stage]}</span>
+              </div>
+              {run.title && <p className="history-task-line"><RichText text={run.task_summary} /></p>}
+              {run.stop_reason && <p className="history-stop"><RichText text={run.stop_reason} /></p>}
+              <div className="history-meta">
+                <span><RepoIcon size={12} aria-hidden="true" />{run.repository_full_name ?? `Repository ${run.repository_id}`}</span>
+                <span className="id-chip"><GitBranchIcon size={12} aria-hidden="true" /><code>{run.base_branch}</code>
+                  <span className="id-label">@</span><code title={run.base_sha}>{run.base_sha.slice(0, 7)}</code></span>
+                <time dateTime={run.created_at} title={`Started ${formatDate(run.created_at)}`}>{ago(run.last_activity_at)}</time>
+                <span>${run.cost_usd}</span>
+                <span>{run.plan_revisions} plan {run.plan_revisions === 1 ? "revision" : "revisions"}</span>
+                <IdChip label="Run" value={run.run_id} length={8} />
+                {run.pull_request && <a className="history-pr" href={run.pull_request.url} target="_blank" rel="noopener noreferrer">
+                  <GitPullRequestDraftIcon size={12} aria-hidden="true" />Draft PR #{run.pull_request.number}</a>}
+              </div>
+            </div>
+          </article>;
+}
+
 function HistoryList() {
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -227,34 +273,17 @@ function HistoryList() {
           ? "No runs match these filters."
           : <>No runs yet. <Link href="/">Start one in the workspace.</Link></>}
       </p>}
-      {runs.length > 0 && <ol key={`runs-${resultsKey}`} className="history-list history-results appear" aria-busy={loading}>
-        {runs.map((run) => <li key={run.run_id}>
-          <article className="history-row" aria-label={`Run ${run.run_id}`}>
-            <span className="history-icon"><StageIcon stage={run.stage} /></span>
-            <div className="history-body">
-              <div className="history-head">
-                <Link className="history-title" href={`/runs/${run.run_id}`}>
-                  {run.title ?? <RichText text={run.task_summary} />}
-                </Link>
-                <span className={`label ${STAGE_TONE[run.stage] ?? ""}`}>{STAGE_LABELS[run.stage]}</span>
-              </div>
-              {run.title && <p className="history-task-line"><RichText text={run.task_summary} /></p>}
-              {run.stop_reason && <p className="history-stop"><RichText text={run.stop_reason} /></p>}
-              <div className="history-meta">
-                <span><RepoIcon size={12} aria-hidden="true" />{run.repository_full_name ?? `Repository ${run.repository_id}`}</span>
-                <span className="id-chip"><GitBranchIcon size={12} aria-hidden="true" /><code>{run.base_branch}</code>
-                  <span className="id-label">@</span><code title={run.base_sha}>{run.base_sha.slice(0, 7)}</code></span>
-                <time dateTime={run.created_at} title={`Started ${formatDate(run.created_at)}`}>{ago(run.last_activity_at)}</time>
-                <span>${run.cost_usd}</span>
-                <span>{run.plan_revisions} plan {run.plan_revisions === 1 ? "revision" : "revisions"}</span>
-                <IdChip label="Run" value={run.run_id} length={8} />
-                {run.pull_request && <a className="history-pr" href={run.pull_request.url} target="_blank" rel="noopener noreferrer">
-                  <GitPullRequestDraftIcon size={12} aria-hidden="true" />Draft PR #{run.pull_request.number}</a>}
-              </div>
-            </div>
-          </article>
-        </li>)}
-      </ol>}
+      {runs.length > 0 && <div key={`runs-${resultsKey}`} className="history-timeline history-results appear" aria-busy={loading}>
+        {groupByDay(runs).map((day) => <section key={day.key} className="history-day" aria-label={day.label}>
+          <h3 className="history-day-title">
+            <span className="day-node" aria-hidden="true" />{day.label}
+            <span className="day-count">{day.runs.length} {day.runs.length === 1 ? "run" : "runs"}</span>
+          </h3>
+          <ol className="history-list">
+            {day.runs.map((run) => <li key={run.run_id}><RunRow run={run} /></li>)}
+          </ol>
+        </section>)}
+      </div>}
       {cursor && <button className="repository-check" type="button" disabled={loading || loadedFilters !== filters} onClick={loadMore}>
         {loading && pagination ? <><Spinner />Loading…</> : "Load more"}
       </button>}
