@@ -24,13 +24,27 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
    sudo ufw allow OpenSSH && sudo ufw allow 80,443/tcp && sudo ufw allow 443/udp && sudo ufw enable
    ```
 
-3. Install Docker Engine from Docker's apt repository ([instructions](https://docs.docker.com/engine/install/ubuntu/)), plus Git:
+   Ports that Docker publishes bypass UFW. The production Compose file publishes only 80 and 443, and keeps PostgreSQL on `127.0.0.1`. Don't add other `ports:` entries.
+
+3. Allow SSH keys only, and keep the system patched. Before closing this session, open a second terminal and check you can still log in with your key, so a mistake can't lock you out:
+
+   ```bash
+   # Files in sshd_config.d are read in name order and the first value wins, so 10- beats the cloud image's 50-.
+   printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\n' \
+     | sudo tee /etc/ssh/sshd_config.d/10-refactra.conf
+   sudo sshd -t && sudo systemctl reload ssh
+   # Automatic security updates, and fail2ban to block repeated SSH login attempts.
+   sudo apt-get update && sudo apt-get install -y unattended-upgrades fail2ban
+   sudo dpkg-reconfigure -f noninteractive unattended-upgrades
+   ```
+
+4. Install Docker Engine from Docker's apt repository ([instructions](https://docs.docker.com/engine/install/ubuntu/)), plus Git:
 
    ```bash
    sudo apt-get install -y git
    ```
 
-4. Install gVisor. Use the same pinned release and checksum as CI (`.github/workflows/ci.yml`):
+5. Install gVisor. Use the same pinned release and checksum as CI (`.github/workflows/ci.yml`):
 
    ```bash
    GVISOR_RELEASE=20261109
@@ -42,7 +56,7 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
    docker info --format '{{json .Runtimes}}' | grep -q '"runsc"' && echo "gVisor ready"
    ```
 
-5. Install uv 0.13.9 (the version CI uses) to `/usr/local/bin`:
+6. Install uv 0.13.9 (the version CI uses) to `/usr/local/bin`:
 
    ```bash
    curl -LsSf https://astral.sh/uv/0.13.9/install.sh | sudo env UV_INSTALL_DIR=/usr/local/bin sh
@@ -80,6 +94,15 @@ On the App's settings page on GitHub:
 - **Callback URL:** `https://<domain>/api/v1/auth/github/callback`
 - **Webhook URL:** `https://<domain>/api/v1/github/webhook`
 - **Webhook secret:** the value of `REFACTRA_GITHUB_WEBHOOK_SECRET`
+- **Webhook:** tick **Active**. There are no events to tick: GitHub always sends Apps the `installation` and `installation_repositories` events, which Refactra uses to stop runs when access is removed.
+- **Repository permissions:**
+  - **Contents: Read and write**, to read the pinned commit and push the new branch;
+  - **Pull requests: Read and write**, to open the draft pull request;
+  - **Metadata: Read-only**, which GitHub requires.
+
+  Leave every other repository, organization and account permission at **No access**. If you add a permission later, each installation has to accept it on GitHub before Refactra's tokens get it.
+- **Expire user authorization tokens:** enabled. Sign-in stores the refresh token and renews the 8-hour token with it.
+- **Request user authorization during installation:** off. People sign in through Refactra's own link.
 - **Make it public:** so other people can install it.
 - **Credentials:** generate a new client secret and private key for production.
 
@@ -120,13 +143,21 @@ sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/r
 
 ```bash
 cd /opt/refactra
+# Back up first: migrations run when the API starts, and this dump is the way back.
+sudo systemctl start refactra-backup
 sudo -u refactra git pull --ff-only
 sudo -u refactra env UV_CACHE_DIR=/var/lib/refactra/uv-cache uv sync --project services/backend --frozen --group validation
 sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env up -d --build --wait
 sudo systemctl restart refactra-worker
+# Free the space the rebuild left behind. This removes old images, old build cache, and test sandbox
+# images built on the previous backend image. Images in use stay, and the worker rebuilds what it needs.
+sudo docker image prune -af --filter "until=168h"
+sudo docker builder prune -f --filter "until=168h"
 ```
 
-Migrations run automatically before the API starts.
+If the backup fails, stop and fix it before you go on. Migrations run automatically before the API starts.
+
+Disk space: each container keeps at most five 10 MB log files (`logging` in the Compose file). The worker logs to the systemd journal, which Ubuntu caps at 10% of the disk (at most 4 GB). Check free space with `df -h /`.
 
 ## Backups and restore
 
