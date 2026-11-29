@@ -71,15 +71,12 @@ def load_approved_target(session, run_id: UUID):
 def rebuild_publication_artifact(
     session_factory, run_id: UUID, revision: int, commit: str, source: Path | None, artifact: Path
 ) -> None:
-    """Recreate a missing prepared commit from the pinned clone and saved diff, then verify it.
+    """Recreate a missing prepared commit from the saved diff, then verify it.
 
-    The commit is deterministic (fixed author and the result's timestamp), so the rebuilt SHA
-    must equal the approved target's. A mismatch never lands at the artifact path.
+    The pinned base commit comes from `source` when a local clone is configured, otherwise from
+    GitHub. The commit is deterministic (fixed author and the result's timestamp), so the rebuilt
+    SHA must equal the approved target's. A mismatch never lands at the artifact path.
     """
-    if source is None:
-        raise PublicationTargetError(
-            "The prepared commit is missing and no source clone is configured to rebuild it."
-        )
     artifact.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="refactra-rebuild-", dir=artifact.parent) as directory:
         staging = Path(directory) / "artifact"

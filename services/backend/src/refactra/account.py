@@ -12,6 +12,8 @@ import re
 import shutil
 import stat
 from pathlib import Path
+from time import time
+from uuid import UUID
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -125,21 +127,12 @@ def delete_account(session: Session, user_id: int) -> int:
     return len(run_ids)
 
 
-def clean_deleted_artifacts(session_factory, directory: Path) -> None:
-    """Reconcile the worker's own artifact root against committed account deletions."""
-    with session_factory() as session:
-        deleted = set(
-            map(
-                str,
-                session.scalars(
-                    select(Run.id).where(Run.workflow_version == WORKFLOW, Run.requested_by == 0)
-                ),
-            )
-        )
-    if not deleted:
-        return
-    root = directory.resolve(strict=True)
+ARTIFACT_NAME = re.compile(
+    r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-r[1-9][0-9]*|\.asset)"
+)
 
+
+def _remove_artifact(root: Path, item: Path, run_id: str) -> None:
     def retry_readonly(operation, name, error):
         path = Path(name)
         if not isinstance(error, PermissionError) or not path.resolve().is_relative_to(root):
@@ -147,27 +140,77 @@ def clean_deleted_artifacts(session_factory, directory: Path) -> None:
         path.chmod(stat.S_IWRITE | stat.S_IREAD)
         operation(name)
 
-    for item in root.iterdir():
-        run_id = item.name[:36]
-        if run_id not in deleted or not re.fullmatch(r"(?:-r[1-9][0-9]*|\.asset)", item.name[36:]):
-            continue
-        try:
-            if item.is_symlink():
-                item.unlink()
-            elif item.is_junction():
-                item.rmdir()
-            elif item.resolve().parent == root:
-                if item.is_dir():
-                    shutil.rmtree(item, onexc=retry_readonly)
-                else:
-                    item.unlink(missing_ok=True)
-        except OSError as exc:
-            workflow_log(
-                "account_artifact_cleanup_failed",
-                warning=True,
-                run_id=run_id,
-                error_type=type(exc).__name__,
+    try:
+        if item.is_symlink():
+            item.unlink()
+        elif item.is_junction():
+            item.rmdir()
+        elif item.resolve().parent == root:
+            if item.is_dir():
+                shutil.rmtree(item, onexc=retry_readonly)
+            else:
+                item.unlink(missing_ok=True)
+    except OSError as exc:
+        workflow_log(
+            "account_artifact_cleanup_failed",
+            warning=True,
+            run_id=run_id,
+            error_type=type(exc).__name__,
+        )
+
+
+def _artifacts(root: Path) -> list[tuple[Path, str]]:
+    return [
+        (item, match[1]) for item in root.iterdir() if (match := ARTIFACT_NAME.fullmatch(item.name))
+    ]
+
+
+def clean_deleted_artifacts(session_factory, directory: Path) -> None:
+    """Reconcile the worker's own artifact root against committed account deletions.
+
+    Only the runs that still have artifacts are looked up, so the cost follows the size of the
+    artifact directory rather than every run ever deleted.
+    """
+    root = directory.resolve(strict=True)
+    present = _artifacts(root)
+    if not present:
+        return
+    with session_factory() as session:
+        deleted = set(
+            map(
+                str,
+                session.scalars(
+                    select(Run.id).where(
+                        Run.id.in_({UUID(run_id) for _, run_id in present}),
+                        Run.workflow_version == WORKFLOW,
+                        Run.requested_by == 0,
+                    )
+                ),
             )
+        )
+    for item, run_id in present:
+        if run_id in deleted:
+            _remove_artifact(root, item, run_id)
+
+
+def prune_old_artifacts(directory: Path, max_age_days: int) -> int:
+    """Remove prepared commits and staged assets not touched for `max_age_days` days.
+
+    Publishing rebuilds a missing prepared commit from the saved diff and verifies its SHA, so
+    pruning only frees disk space; it never loses an approval.
+    """
+    root = directory.resolve(strict=True)
+    cutoff = time() - max_age_days * 86400
+    removed = 0
+    for item, run_id in _artifacts(root):
+        try:
+            modified = item.lstat().st_mtime
+        except OSError:
+            continue
+        if modified < cutoff:
+            _remove_artifact(root, item, run_id)
+            removed += 1
+    return removed
 
 
 def create_account_router(session_factory) -> APIRouter:
