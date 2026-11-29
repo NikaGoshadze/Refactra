@@ -51,24 +51,132 @@ function StageIcon({ stage }: { stage: Stage }) {
   return <ClockIcon size={16} className="tone-muted" aria-hidden="true" />;
 }
 
+const STATUSES = [
+  ["", "All"], ["needs_you", "Needs you"], ["running", "Running"],
+  ["published", "Published"], ["failed", "Failed"],
+] as const;
+type Filters = { q: string; repository: string; branch: string; status: typeof STATUSES[number][0] };
+type Facets = {
+  repositories: { repository_id: number; full_name: string | null; runs: number }[];
+  branches: { repository_id: number; branch: string; runs: number }[];
+};
+const EMPTY_FILTERS: Filters = { q: "", repository: "", branch: "", status: "" };
+
+function readFilters(): Filters {
+  if (typeof window === "undefined") return EMPTY_FILTERS;
+  const params = new URLSearchParams(window.location.search);
+  const repository = params.get("repository") ?? "";
+  return {
+    q: (params.get("q") ?? "").trim().slice(0, 100),
+    repository: /^[1-9]\d*$/.test(repository) && Number.isSafeInteger(Number(repository)) ? repository : "",
+    branch: (params.get("branch") ?? "").trim().slice(0, 255),
+    status: STATUSES.find(([value]) => value === params.get("status"))?.[0] ?? "",
+  };
+}
+
+function HistoryFilters({ filters, facets, loading, query, onQuery, onChange }: {
+  filters: Filters; facets: Facets | null; loading: boolean; query: string;
+  onQuery: (query: string) => void; onChange: (next: Filters) => void;
+}) {
+  const branches = new Map<string, number>();
+  for (const item of facets?.branches ?? []) {
+    if (!filters.repository || String(item.repository_id) === filters.repository) {
+      branches.set(item.branch, (branches.get(item.branch) ?? 0) + item.runs);
+    }
+  }
+  const missingRepository = filters.repository &&
+    !facets?.repositories.some((item) => String(item.repository_id) === filters.repository);
+  const hasFilters = Object.values(filters).some(Boolean);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    onChange({ ...filters, q: query.trim() });
+  }
+
+  return <>
+    <form className="history-search" role="search" onSubmit={submit}>
+      <label htmlFor="history-query" className="sr-only">Search tasks and repositories</label>
+      <input id="history-query" type="search" value={query} maxLength={100}
+        placeholder="Search tasks and repositories…" onChange={(event) => onQuery(event.target.value)} />
+      <button className="repository-check" type="submit" disabled={loading}>Search</button>
+    </form>
+    <div className="history-filters">
+      <label>
+        <span className="sr-only">Repository</span>
+        <select value={filters.repository} disabled={!facets?.repositories.length && !filters.repository}
+          onChange={(event) => onChange({ ...filters, repository: event.target.value, branch: "" })}>
+          <option value="">All repositories</option>
+          {missingRepository && <option value={filters.repository}>Repository {filters.repository}</option>}
+          {facets?.repositories.map((item) => <option key={item.repository_id} value={item.repository_id}>
+            {item.full_name ?? `Repository ${item.repository_id}`} ({item.runs})
+          </option>)}
+        </select>
+      </label>
+      <label>
+        <span className="sr-only">Branch</span>
+        <select value={filters.branch} disabled={!branches.size && !filters.branch}
+          onChange={(event) => onChange({ ...filters, branch: event.target.value })}>
+          <option value="">All branches</option>
+          {filters.branch && !branches.has(filters.branch) && <option value={filters.branch}>{filters.branch}</option>}
+          {[...branches].sort(([a], [b]) => a.localeCompare(b)).map(([name, count]) =>
+            <option key={name} value={name}>{name} ({count})</option>)}
+        </select>
+      </label>
+      <div className="history-status-filter" role="group" aria-label="Filter by status">
+        {STATUSES.map(([value, label]) => <button key={value} type="button" aria-pressed={filters.status === value}
+          onClick={() => onChange({ ...filters, status: value })}>{label}</button>)}
+      </div>
+      {hasFilters && <button className="history-clear" type="button"
+        onClick={() => { onQuery(""); onChange(EMPTY_FILTERS); }}>Clear filters</button>}
+    </div>
+  </>;
+}
+
+export function HistoryFiltersPreview() {
+  const [filters, setFilters] = useState<Filters>({ ...EMPTY_FILTERS, repository: "42", status: "failed" });
+  const [query, setQuery] = useState("");
+  return <HistoryFilters filters={filters} query={query} loading={false} onQuery={setQuery} onChange={setFilters}
+    facets={{
+      repositories: [{ repository_id: 42, full_name: "example/book-search", runs: 3 }],
+      branches: [{ repository_id: 42, branch: "main", runs: 2 }, { repository_id: 42, branch: "feature/search", runs: 1 }],
+    }} />;
+}
+
 function HistoryList() {
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [search, setSearch] = useState("");
+  const [filters, setFilters] = useState<Filters>(readFilters);
+  const [query, setQuery] = useState(filters.q);
+  const [facets, setFacets] = useState<Facets | null>(null);
+  const [facetError, setFacetError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [more, setMore] = useState(0);
+  const [pagination, setPagination] = useState<{ cursor: string } | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    request<Facets>("history/facets", { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) })
+      .then((value) => { if (!controller.signal.aborted) setFacets(value); })
+      .catch(() => { if (!controller.signal.aborted) setFacetError(true); });
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({ limit: "20" });
-    if (search) params.set("q", search);
-    if (more && cursor) params.set("cursor", cursor);
+    const address = new URL(window.location.href);
+    for (const [key, value] of Object.entries(filters)) {
+      if (value) {
+        params.set(key, value);
+        address.searchParams.set(key, value);
+      } else address.searchParams.delete(key);
+    }
+    if (address.href !== window.location.href) window.history.replaceState(null, "", address);
+    if (pagination) params.set("cursor", pagination.cursor);
     request<Page>(`runs?${params}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) })
       .then((page) => {
         if (controller.signal.aborted) return;
-        setRuns((current) => (more ? [...current, ...page.runs] : page.runs));
+        setRuns((current) => (pagination ? [...current, ...page.runs] : page.runs));
         setCursor(page.next_cursor);
         setLoading(false);
       })
@@ -78,42 +186,39 @@ function HistoryList() {
         setLoading(false);
       });
     return () => controller.abort();
-    // `cursor` is read only when loading more; a new search starts from the first page.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, more]);
+  }, [filters, pagination]);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function updateFilters(next: Filters) {
     setLoading(true);
     setError(null);
-    setMore(0);
-    setSearch(query.trim());
+    setRuns([]);
+    setCursor(null);
+    setPagination(null);
+    setFilters({ ...next });
   }
 
   function loadMore() {
+    if (!cursor) return;
     setLoading(true);
     setError(null);
-    setMore((value) => value + 1);
+    setPagination({ cursor });
   }
 
   return (
     <section className="repository-card" aria-labelledby="history-title">
       <h2 id="history-title">Your runs</h2>
-      <form className="history-search" role="search" onSubmit={submit}>
-        <label htmlFor="history-query">Search tasks and repositories</label>
-        <input id="history-query" type="search" value={query} maxLength={100}
-          onChange={(event) => setQuery(event.target.value)} />
-        <button className="repository-check" type="submit" disabled={loading}>
-          {loading && runs.length > 0 && !more ? <><Spinner />Searching…</> : "Search"}
-        </button>
-      </form>
+      <HistoryFilters filters={filters} facets={facets} loading={loading} query={query}
+        onQuery={setQuery} onChange={updateFilters} />
+      {facetError && <p className="repository-note" role="status">Repository and branch options could not be loaded.</p>}
       {error && <p className="account-error" role="alert">{error}</p>}
       {loading && runs.length === 0 && <>
         <p className="sr-only" role="status">Loading your runs…</p>
         <div className="skeleton-list history-skeleton" aria-hidden="true"><span /><span /><span /></div>
       </>}
       {!loading && !error && runs.length === 0 && <p role="status">
-        {search ? "No runs match this search." : <>No runs yet. <Link href="/">Start one in the workspace.</Link></>}
+        {Object.values(filters).some(Boolean)
+          ? "No runs match these filters."
+          : <>No runs yet. <Link href="/">Start one in the workspace.</Link></>}
       </p>}
       {runs.length > 0 && <ol className="history-list">
         {runs.map((run) => <li key={run.run_id} className="appear">

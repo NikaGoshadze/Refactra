@@ -65,8 +65,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const relative = path.join("/");
   const isAuth = AUTH_READ_ROUTES.has(relative) || relative === "auth/logout";
   const isAccountDeletion = relative === "account/delete" && request.method === "POST";
-  // The user's repository list and usage are signed-in reads like the repository checks.
-  const isRepository = relative === "user/repositories" || relative === "usage"
+  // These reads only need the user's session cookie.
+  const isRepository = relative === "user/repositories" || relative === "usage" || relative === "history/facets"
     || /^repositories\/[1-9][0-9]*$/.test(relative);
   const isAnalysisSubmit = relative === "runs";
   const [resource, id, section, action] = path;
