@@ -179,3 +179,37 @@ test("the mock page answers 404 unless the API reports mock mode on", async ({ a
   expect(await response.text()).not.toContain("Start mock run");
   expect(proxy.calls.some((call) => call.url === "/api/v1/capabilities")).toBe(true);
 });
+
+test("pages carry a Content-Security-Policy with a fresh nonce on their scripts", async ({ authProxy: proxy, request }) => {
+  const nonces: string[] = [];
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const response = await request.get(`${proxy.origin}/sign-in`);
+    const policy = response.headers()["content-security-policy"];
+    expect(policy).toContain("default-src 'self'");
+    expect(policy).toContain("object-src 'none'");
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(policy).not.toContain("unsafe-eval");
+    const nonce = /'nonce-([^']+)'/.exec(policy)?.[1];
+    expect(nonce).toBeTruthy();
+    // Next.js puts this response's nonce on the scripts it renders.
+    expect(await response.text()).toContain(`nonce="${nonce}"`);
+    nonces.push(nonce!);
+  }
+  expect(nonces[0]).not.toBe(nonces[1]);
+  // The API proxy's JSON responses don't need one.
+  const api = await request.get(`${proxy.origin}/api/v1/auth/session`);
+  expect(api.headers()["content-security-policy"]).toBeUndefined();
+});
+
+test("injected markup cannot run script", async ({ authProxy: proxy, context }) => {
+  // Its own page: the shared page fixture fails any test that logs a violation.
+  const page = await context.newPage();
+  await page.goto(`${proxy.origin}/sign-in`);
+  const blocked = page.waitForEvent("console", (message) => /Content Security Policy/i.test(message.text()));
+  // What an injection through untrusted text would look like: markup with an inline handler.
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML("beforeend", '<img src="/missing.png" onerror="window.__injected = true">');
+  });
+  await blocked;
+  expect(await page.evaluate(() => (window as unknown as { __injected?: boolean }).__injected)).toBeUndefined();
+});

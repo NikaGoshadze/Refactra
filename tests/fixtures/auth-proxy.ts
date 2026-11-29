@@ -129,6 +129,15 @@ async function close(server: Server) {
 }
 
 export const test = base.extend<{}, { authProxy: Proxy }>({
+  // Every page these tests open must load without breaking the Content-Security-Policy.
+  page: async ({ page }, use) => {
+    const violations: string[] = [];
+    page.on("console", (message) => {
+      if (message.type() === "error" && /Content Security Policy/i.test(message.text())) violations.push(message.text());
+    });
+    await use(page);
+    expect(violations, "Content-Security-Policy violations").toEqual([]);
+  },
   authProxy: [async ({}, use) => {
     const calls: Call[] = [];
     let origin = "";

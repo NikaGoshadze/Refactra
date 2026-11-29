@@ -6,6 +6,9 @@ import "@fontsource/monaspace-neon/600.css";
 import "./globals.css";
 import { NavigationProgress } from "@/components/navigation-progress";
 
+// Each page is rendered per request so its scripts carry that response's CSP nonce (proxy.ts).
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Refactra · Local workspace",
   description: "A local foundation for approval-driven repository refactoring.",

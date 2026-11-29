@@ -162,6 +162,8 @@ When no suitable worker is running, the analysis form and candidate review expla
 
 Repository proxy calls forward only Refactra session cookies (local and HTTPS names), preserve backend status/JSON, and force `no-store` on responses. OAuth/unrelated cookies and browser Authorization headers are not forwarded to this route. The proxy permits up to 60 seconds for the backend's sequential GitHub checks; other route timeouts are unchanged. Proxy tests use an isolated production Next.js server and a simulated API, including a response delayed beyond five seconds.
 
+Every page carries a Content-Security-Policy set in `apps/web/src/proxy.ts`. Scripts run only with that response's nonce, which Next.js adds to its own scripts, or when loaded by such a script (`'strict-dynamic'`), so markup injected through untrusted text cannot run code. Images come from the site and `avatars.githubusercontent.com`, requests go only to the site itself, and the page cannot be framed. Inline style attributes stay allowed. Pages are therefore rendered per request, because a prerendered page cannot carry a fresh nonce. The browser tests fail on any policy violation they see.
+
 The metadata request uses a repository-scoped read token inside the backend. The live workflow uses separate App tokens for publication after approval.
 
 ## Optional protected repository API runtime
