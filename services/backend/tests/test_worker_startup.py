@@ -1,12 +1,15 @@
 import json
 import logging
+from datetime import timedelta
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import exc as sa_exc
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 
 import refactra.worker as worker
+from refactra.auth_sessions import GitHubIdentity, issue_session
+from refactra.models import AuthSession
 from refactra.publication_target import PUBLISH_CANDIDATE
 from refactra.refactoring_plan import APPLY_PLAN_APPROVAL, GENERATE_PLAN
 from refactra.repository_analysis_worker import GENERATE_CANDIDATE, WORKFLOW
@@ -148,6 +151,21 @@ def test_each_mode_claims_its_stages_in_order(
     assert recorded["modes"] == [mode]
     # Only workers with an artifact directory run validation, so only they reconcile runners.
     assert recorded["reconciled"] == (1 if with_directories else 0)
+
+
+def test_the_worker_loop_deletes_long_expired_sessions(
+    monkeypatch, database, session_factory, recorded
+):
+    with session_factory.begin() as session:
+        old = issue_session(session, GitHubIdentity(user_id=1, login="old"))
+        active = issue_session(session, GitHubIdentity(user_id=2, login="active"))
+        now = session.scalar(select(func.now()))
+        stored = session.scalar(select(AuthSession).where(AuthSession.github_user_id == 1))
+        stored.created_at, stored.expires_at = now - timedelta(hours=10), now - timedelta(hours=2)
+    assert old and active
+    run_main(monkeypatch, database, "--once")
+    with session_factory() as session:
+        assert list(session.scalars(select(AuthSession.github_login))) == ["active"]
 
 
 def test_the_workflow_worker_runs_without_a_local_clone(monkeypatch, database, recorded, tmp_path):

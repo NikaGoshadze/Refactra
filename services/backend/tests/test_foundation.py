@@ -8,7 +8,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
 
 from refactra.api import create_app
-from refactra.auth_sessions import GitHubIdentity, issue_session, resolve_session, revoke_session
+from refactra.auth_sessions import (
+    GitHubIdentity,
+    issue_session,
+    purge_expired_sessions,
+    resolve_session,
+    revoke_session,
+)
 from refactra.config import Settings
 from refactra.models import AuthSession, Run, RunCommand, RunEvent
 from refactra.worker import claim_command, process_command
@@ -191,6 +197,44 @@ def test_expired_and_revoked_sessions_do_not_authenticate(session_factory):
         assert resolve_session(session, expired) is None
         assert resolve_session(session, revoked) is None
         assert resolve_session(session, active) == identity
+
+
+def test_purge_deletes_sessions_expired_or_revoked_over_an_hour_ago(session_factory):
+    identity = GitHubIdentity(user_id=12345, login="fixture-user")
+    digest = lambda token: sha256(token.encode("ascii")).hexdigest()  # noqa: E731
+    with session_factory.begin() as session:
+        now = session.scalar(select(func.now()))
+        tokens = {
+            name: issue_session(session, identity)
+            for name in (
+                "expired_long_ago",
+                "expired_recently",
+                "revoked_long_ago",
+                "revoked_recently",
+                "active",
+            )
+        }
+        for name, ago in (("expired_long_ago", 2), ("expired_recently", 0.5)):
+            stored = session.get(AuthSession, digest(tokens[name]))
+            stored.created_at = now - timedelta(hours=9 + ago)
+            stored.expires_at = now - timedelta(hours=ago)
+            # A stored GitHub token must not outlive its session.
+            stored.github_refresh_ciphertext = b"encrypted"
+        revoke_session(session, tokens["revoked_long_ago"])
+        revoke_session(session, tokens["revoked_recently"])
+        session.get(AuthSession, digest(tokens["revoked_long_ago"])).revoked_at = now - timedelta(
+            hours=2
+        )
+    with session_factory.begin() as session:
+        assert purge_expired_sessions(session) == 2
+    with session_factory() as session:
+        left = set(session.scalars(select(AuthSession.token_hash)))
+        assert left == {
+            digest(tokens[name]) for name in ("expired_recently", "revoked_recently", "active")
+        }
+        assert resolve_session(session, tokens["active"]) == identity
+    with session_factory.begin() as session:
+        assert purge_expired_sessions(session) == 0
 
 
 @pytest.mark.parametrize("user_id,login", [(0, "fixture"), (-1, "fixture"), (1, " ")])
