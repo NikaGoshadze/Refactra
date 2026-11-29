@@ -5,7 +5,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from refactra import repository_routes
-from refactra.account import EMPTY_CONTEXT, RunInProgress, clean_deleted_artifacts, delete_account
+from refactra.account import (
+    EMPTY_CONTEXT,
+    RunInProgress,
+    clean_deleted_artifacts,
+    delete_account,
+    prune_old_artifacts,
+)
 from refactra.analysis_context import save_analysis_context
 from refactra.api import create_app
 from refactra.auth_sessions import GitHubIdentity, issue_session, resolve_session
@@ -162,6 +168,23 @@ def test_worker_cleans_only_deleted_owners_artifacts(session_factory, tmp_path):
     }
     with session_factory() as session:
         assert session.get(Run, other.id).requested_by == OWNER + 1
+
+
+def test_worker_prunes_only_old_artifacts(tmp_path):
+    import os
+    import time
+
+    old, fresh = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+    for run_id in (old, fresh):
+        (tmp_path / f"{run_id}-r1").mkdir()
+        (tmp_path / f"{run_id}.asset").write_bytes(b"asset")
+    unrelated = tmp_path / "notes.txt"
+    unrelated.write_text("keep")
+    month_ago = time.time() - 30 * 86400
+    for path in (tmp_path / f"{old}-r1", tmp_path / f"{old}.asset", unrelated):
+        os.utime(path, (month_ago, month_ago))
+    assert prune_old_artifacts(tmp_path, 14) == 2
+    assert {p.name for p in tmp_path.iterdir()} == {f"{fresh}-r1", f"{fresh}.asset", "notes.txt"}
 
 
 @pytest.fixture

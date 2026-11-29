@@ -874,8 +874,29 @@ def check_branch_publication(
     # A replacement host has no prepared artifact; it must rebuild and verify the commit.
     original_receipt = (artifact / "receipt.json").read_text()
     shutil.rmtree(artifact, onexc=_make_writable_and_retry)  # Git objects are read-only.
-    with pytest.raises(PublicationTargetError, match="no source clone"):
-        push(session_factory, run.id, artifact)
+    # Without a local clone the rebuild reads the pinned commit from GitHub and must still match.
+    import refactra.candidate_commit as commit_module
+
+    github = "https://github.com/fixture/repo.git"
+    monkeypatch.setattr(
+        commit_module, "_github_remote", lambda _run: (github, "fixture-read-token")
+    )
+    real_commit_git = commit_module._git
+
+    def from_github(repository, *args, https_auth=None, **kwargs):
+        if args and args[0] == "fetch" and https_auth:
+            assert https_auth == (github, "fixture-read-token")
+            args, https_auth = (*args[:-2], str(source), args[-1]), None
+        return real_commit_git(repository, *args, https_auth=https_auth, **kwargs)
+
+    monkeypatch.setattr(commit_module, "_git", from_github)
+    rebuilt = artifact.parent / "rebuilt-from-github"
+    revision = json.loads(original_receipt)["result_revision"]
+    publication.rebuild_publication_artifact(
+        session_factory, run.id, revision, commit, None, rebuilt
+    )
+    assert json.loads((rebuilt / "receipt.json").read_text())["commit_sha"] == commit
+    monkeypatch.setattr(commit_module, "_git", real_commit_git)
     real_prepare = publication.prepare_candidate_commit
 
     def mismatched(*args, **kwargs):
