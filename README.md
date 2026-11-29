@@ -397,7 +397,8 @@ The candidate call also asks the model for publication text: a branch slug, a co
 - it caps the lengths;
 - it removes control and direction-changing characters;
 - it reduces the slug to lowercase letters, digits and hyphens;
-- it adds a word joiner after `@` so a draft PR cannot notify people.
+- it adds a word joiner after `@` so a draft PR cannot notify people;
+- it reduces the PR summary to plain Markdown, so injected instructions cannot add phishing links or tracking images under Refactra's name. Images become their alt text, links become their link text, link definitions and HTML are removed, and bare addresses are put in code so they aren't clickable. Code spans and code blocks are kept as written.
 
 The branch becomes `refactra/<slug>-<first 8 characters of the run ID>`, with `-r<revision>` for later result revisions. The commit uses the subject and body. The PR body is the summary followed by Refactra's own sections: any validation warnings and the approved commit and base. The text is saved with the candidate, so a rebuilt commit gets the same hash. The commit message, PR title and PR body are also stored in the publication target, so **Approve publication** covers exactly what is published. The candidate panel shows them before approval. Candidates saved earlier, or replies without usable text, keep the original `refactra/<run-id>/r<revision>` branch and generic text.
 

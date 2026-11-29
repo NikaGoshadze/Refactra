@@ -1,8 +1,10 @@
 """AI-written branch name, commit message and pull request text for a candidate.
 
 The model writes this text in the same call that produces the patch. It is untrusted: the
-server caps lengths, strips control characters, reduces the branch name to safe characters and
-neutralises @mentions so a draft PR cannot notify people. The cleaned text is saved with the
+server caps lengths, strips control characters, reduces the branch name to safe characters,
+neutralises @mentions so a draft PR cannot notify people, and reduces the PR summary to plain
+Markdown: no links, images or HTML, so injected instructions cannot add phishing links or
+tracking images under Refactra's name. The cleaned text is saved with the
 candidate, so commit rebuilds reproduce the same commit, and it is copied into the publication
 target, so the owner approves exactly what will be published. Candidates saved before this
 feature have no text and keep the original names.
@@ -25,7 +27,8 @@ INSTRUCTIONS = (
     "lines explaining what changed and why, a pr_title without a Draft or WIP prefix (GitHub "
     "already marks the pull request as a draft), and a "
     "pr_summary in Markdown describing the change, the files touched and how it was checked. "
-    "Describe only this patch; do not mention people, credentials or tools."
+    "Describe only this patch; do not mention people, credentials or tools, and do not "
+    "include links, images or HTML."
 )
 
 SCHEMA = {
@@ -54,6 +57,14 @@ class PublicationText(BaseModel):
     pr_summary: str = Field(max_length=MAX_SUMMARY)
 
 
+# Code blocks and code spans are kept as written; links and markup outside them are removed.
+_CODE = re.compile(r"(```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]+`)", re.DOTALL)
+_IMAGE = re.compile(r"!\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])")
+_LINK = re.compile(r"\[([^\]]+)\](?:\([^)]*\)|\[[^\]]*\])")
+_LINK_DEFINITION = re.compile(r"^ {0,3}\[[^\]]+\]:.*(?:\n|$)", re.MULTILINE)
+_AUTOLINK = re.compile(r"<((?:https?|ftp)://[^<>\s]+|www\.[^<>\s]+)>", re.IGNORECASE)
+_HTML = re.compile(r"<!--.*?(?:-->|\Z)|</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>", re.DOTALL)
+_BARE_URL = re.compile(r"(?<![\w/`])((?:https?|ftp)://[^\s<>`]+|www\.[^\s<>`]+)", re.IGNORECASE)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f​-‏ -‮⁦-⁩]")
 _MENTION = re.compile(r"(?<![\w`])@(?=[A-Za-z0-9])")
 
@@ -73,6 +84,26 @@ def _text(value, limit: int, *, single_line: bool = False) -> str:
     return text
 
 
+def plain_markdown(text: str) -> str:
+    """Markdown without links, images or HTML; code spans and blocks are left as written.
+
+    Images become their alt text and links their link text. Bare addresses are put in code
+    spans, so a reader can still see them but GitHub does not make them clickable.
+    """
+
+    def clean(prose: str) -> str:
+        prose = _IMAGE.sub(r"\1", prose)
+        prose = _LINK.sub(r"\1", prose)
+        prose = _LINK_DEFINITION.sub("", prose)
+        prose = _AUTOLINK.sub(r"`\1`", prose)
+        prose = _HTML.sub("", prose)
+        return _BARE_URL.sub(r"`\1`", prose)
+
+    parts = _CODE.split(text)
+    # split() with one group alternates prose (even) and code (odd).
+    return "".join(part if index % 2 else clean(part) for index, part in enumerate(parts))
+
+
 def clean_publication_text(raw: object) -> PublicationText | None:
     """Clean the model's publication object; None when it is missing or unusable."""
     if not isinstance(raw, dict) or not all(
@@ -89,7 +120,7 @@ def clean_publication_text(raw: object) -> PublicationText | None:
         commit_subject=subject,
         commit_body=_text(raw["commit_body"], MAX_COMMIT_BODY),
         pr_title=title,
-        pr_summary=_text(raw["pr_summary"], MAX_SUMMARY),
+        pr_summary=_text(plain_markdown(raw["pr_summary"]), MAX_SUMMARY),
     )
 
 
