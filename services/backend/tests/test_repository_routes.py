@@ -29,7 +29,11 @@ from refactra.publication_target import (
 )
 from refactra.refactoring_plan import GENERATE_PLAN, approve_refactoring_plan, save_refactoring_plan
 from refactra.repository_analysis_worker import WORKFLOW, process_repository_analysis
-from refactra.repository_candidate import VALIDATE_CANDIDATE
+from refactra.repository_candidate import (
+    GENERATE_CANDIDATE,
+    VALIDATE_CANDIDATE,
+    VALIDATION_REPAIR_EVENT,
+)
 from refactra.repository_validation import ValidationResult
 from refactra.run_access import RepositoryAuthorizer, authorize_run_repository
 from refactra.snapshot_preparation import PREPARE_SNAPSHOT, process_snapshot_preparation
@@ -732,6 +736,70 @@ def test_approval_binds_the_latest_ready_revision_and_locks_edits(
         assert session.scalar(approvals) == 1
 
 
+def test_progress_reports_the_repair_and_explains_failures(browser, session_factory, proposal):
+    client, _, _, _ = browser
+    receipt = submit(client)
+    live_url = f"{receipt.headers['Location']}/result?progress=true"
+    run_id = UUID(receipt.json()["run_id"])
+    analyze_fixture_run(session_factory)
+    with session_factory.begin() as session:
+        plan = save_refactoring_plan(session, run_id, proposal, expected_revision=0)
+        approve_refactoring_plan(
+            session,
+            run_id,
+            plan_id=plan.id,
+            revision=plan.revision,
+            sha256=plan.sha256,
+            actor_id=12345,
+        )
+    reason = "python.pytest exited with code 1. Review test_cart. First error: TypeError: nope"
+    with session_factory.begin() as session:
+        session.add(
+            RunCommand(run_id=run_id, kind=VALIDATE_CANDIDATE, dedupe_key="v1", status="DONE")
+        )
+        session.add(
+            RunEvent(run_id=run_id, event_type=VALIDATION_REPAIR_EVENT, payload={"detail": reason})
+        )
+    # Each worker step commits on its own, so the repair command is the newest one.
+    with session_factory.begin() as session:
+        session.add(RunCommand(run_id=run_id, kind=GENERATE_CANDIDATE, dedupe_key="repair"))
+    repairing = client.get(live_url).json()
+    assert (repairing["status"], repairing["repair"], repairing["repair_reason"]) == (
+        "generating",
+        True,
+        reason,
+    )
+    with session_factory.begin() as session:
+        for command in session.scalars(select(RunCommand).where(RunCommand.run_id == run_id)):
+            command.status = "DONE"
+        session.add(
+            RunCommand(run_id=run_id, kind=VALIDATE_CANDIDATE, dedupe_key="v2", status="FAILED")
+        )
+        session.add(
+            RunEvent(
+                run_id=run_id, event_type="CANDIDATE_VALIDATION_STOPPED", payload={"detail": reason}
+            )
+        )
+    failed = client.get(live_url).json()
+    assert failed["status"] == "failed" and failed["repair"] is False
+    assert failed["message"] == f"The change failed its checks after one automatic repair: {reason}"
+    with session_factory.begin() as session:
+        session.add(
+            RunCommand(run_id=run_id, kind=GENERATE_CANDIDATE, dedupe_key="g3", status="FAILED")
+        )
+        session.add(
+            RunEvent(
+                run_id=run_id,
+                event_type="CANDIDATE_GENERATION_FAILED",
+                payload={
+                    "code": "candidate_generation_failed",
+                    "rejection": "The approved candidate made no changes.",
+                },
+            )
+        )
+    assert client.get(live_url).json()["message"].startswith("The model's change made no edits")
+
+
 def test_read_saved_candidate_result(browser, session_factory, proposal):
     client, _, _, _ = browser
     receipt = submit(client)
@@ -743,7 +811,13 @@ def test_read_saved_candidate_result(browser, session_factory, proposal):
     assert missing.headers["cache-control"] == "no-store"
     live_url = f"{url}?progress=true"
     initial = client.get(live_url)
-    assert initial.json() == {"status": "idle", "message": None, "result": None}
+    assert initial.json() == {
+        "status": "idle",
+        "message": None,
+        "repair": False,
+        "repair_reason": None,
+        "result": None,
+    }
     assert initial.headers["cache-control"] == "no-store"
 
     analyze_fixture_run(session_factory)

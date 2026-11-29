@@ -62,7 +62,7 @@ from refactra.repository_analysis_worker import (
     GENERATE_PLAN,
     WORKFLOW,
 )
-from refactra.repository_candidate import VALIDATE_CANDIDATE
+from refactra.repository_candidate import VALIDATE_CANDIDATE, VALIDATION_REPAIR_EVENT
 from refactra.repository_revision import resolve_revision
 from refactra.repository_runs import create_repository_run
 from refactra.repository_validation import ValidationResult
@@ -174,6 +174,9 @@ class CandidateProgressRead(BaseModel):
         "idle", "queued", "generating", "validating", "preparing", "publishing", "failed"
     ]
     message: str | None = None
+    # True while the worker repairs a change whose checks failed; repair_reason says why.
+    repair: bool = False
+    repair_reason: str | None = None
     result: CandidateResultRead | None
 
 
@@ -185,6 +188,16 @@ def candidate_failure_message(session, run_id: UUID) -> str | None:
         .order_by(RunEvent.id.desc())
         .limit(1)
     )
+    if isinstance(payload, dict) and payload.get("code") == "candidate_generation_failed":
+        rejection = payload.get("rejection")
+        if rejection == "The approved candidate made no changes.":
+            return (
+                "The model's change made no edits, twice. The plan may describe work that is "
+                "already done; start a new run with a more specific task."
+            )
+        if isinstance(rejection, str) and rejection:
+            return f"The model's change was rejected twice: {rejection}"
+        return None
     if not isinstance(payload, dict) or payload.get("code") != "candidate_source_withheld":
         return None
     path = payload.get("path")
@@ -196,10 +209,22 @@ def candidate_failure_message(session, run_id: UUID) -> str | None:
     )
 
 
+def _latest_event_detail(session, run_id: UUID, event_type: str) -> str | None:
+    payload = session.scalar(
+        select(RunEvent.payload)
+        .where(RunEvent.run_id == run_id, RunEvent.event_type == event_type)
+        .order_by(RunEvent.id.desc())
+        .limit(1)
+    )
+    detail = payload.get("detail") if isinstance(payload, dict) else None
+    return detail if isinstance(detail, str) and detail else None
+
+
 def _candidate_progress(
     activity: tuple[str, str] | None,
     result: CandidateResultRead | None,
     failure_message: str | None = None,
+    repair_reason: str | None = None,
 ) -> CandidateProgressRead:
     if activity is None or (result and isinstance(result.publication, PublicationDraftRead)):
         return CandidateProgressRead(status="idle", result=result)
@@ -213,7 +238,13 @@ def _candidate_progress(
         return CandidateProgressRead(
             status="failed", message=failure_message or failure, result=result
         )
-    return CandidateProgressRead(status=stage, result=result)
+    repairing = repair_reason is not None and kind in (GENERATE_CANDIDATE, VALIDATE_CANDIDATE)
+    return CandidateProgressRead(
+        status=stage,
+        repair=repairing,
+        repair_reason=repair_reason if repairing else None,
+        result=result,
+    )
 
 
 class PlanApprovalRead(BaseModel):
@@ -627,6 +658,18 @@ def create_repository_router(
                 if activity == (GENERATE_CANDIDATE, "FAILED")
                 else None
             )
+            # The check summary sent to the repair attempt is already reduced to safe text.
+            repair_reason = (
+                _latest_event_detail(session, run_id, VALIDATION_REPAIR_EVENT) if live else None
+            )
+            if activity == (VALIDATE_CANDIDATE, "FAILED"):
+                stopped = _latest_event_detail(session, run_id, "CANDIDATE_VALIDATION_STOPPED")
+                if stopped:
+                    failure_message = (
+                        f"The change failed its checks after one automatic repair: {stopped}"
+                        if repair_reason
+                        else f"The change failed its checks: {stopped}"
+                    )
             query = select(RunCandidateResult).where(RunCandidateResult.run_id == run_id)
             if revision is not None:
                 query = query.where(RunCandidateResult.revision == revision)
@@ -634,7 +677,7 @@ def create_repository_router(
             if result is None:
                 if live:
                     response.headers["Cache-Control"] = "no-store"
-                    return _candidate_progress(activity, None, failure_message)
+                    return _candidate_progress(activity, None, failure_message, repair_reason)
                 return error(
                     404,
                     {
@@ -694,7 +737,11 @@ def create_repository_router(
                     },
                 )
             response.headers["Cache-Control"] = "no-store"
-            return _candidate_progress(activity, payload, failure_message) if live else payload
+            return (
+                _candidate_progress(activity, payload, failure_message, repair_reason)
+                if live
+                else payload
+            )
 
     @router.post("/runs/{run_id}/result/approve", response_model=PublicationApproval)
     def approve_result(

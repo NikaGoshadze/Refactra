@@ -631,3 +631,7 @@ main > .account-bar + .repository-card, main > .account-bar + p { margin-top: 24
 /* Icons are blocks under Tailwind's reset; centre the install card's mark. */
 .install-card > svg { margin: 0 auto; }
 .patch-heading .file-path code { font-size: 13px; }
+
+/* Why the worker is repairing, under the stage list. */
+.repair-reason { margin: 8px 0 0; padding: 8px 12px; border-left: 2px solid var(--attention); color: #adbac7; font-size: 12px; line-height: 1.6; }
+.stage-warn .stage-icon { color: var(--attention); }

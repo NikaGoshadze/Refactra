@@ -278,6 +278,7 @@ def process_repository_candidate(
 
     error_code = None
     withheld_path = None
+    rejection = None
     try:
         repair = None
         with session_factory() as session:
@@ -356,6 +357,17 @@ def process_repository_candidate(
             path=error.path,
             reason=error.reason,
         )
+    except CandidateReplyRejected as error:
+        # Both attempts were rejected by our own checks; their fixed reason is safe to show.
+        error_code = "candidate_generation_failed"
+        rejection = str(error)[:300]
+        workflow_log(
+            "candidate_generation_failed",
+            warning=True,
+            run_id=run_id,
+            command_id=command_id,
+            error_type=type(error).__name__,
+        )
     except (
         AnalysisProviderError,
         GitHubAppError,
@@ -388,6 +400,7 @@ def process_repository_candidate(
                     "command_id": str(command_id),
                     **({"code": error_code} if error_code else {}),
                     **({"path": withheld_path} if withheld_path else {}),
+                    **({"rejection": rejection} if rejection else {}),
                 },
             )
         )
