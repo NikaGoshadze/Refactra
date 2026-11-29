@@ -68,11 +68,13 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
 ```bash
 sudo useradd --system --create-home --home-dir /var/lib/refactra --shell /usr/sbin/nologin refactra
 sudo usermod -aG docker refactra
+# Root owns the code and its Python environment. The worker can read them but not change them,
+# so a compromised worker cannot rewrite the code it runs or the backup script that runs as root.
 sudo git clone https://github.com/NikaGoshadze/Refactra.git /opt/refactra
-sudo chown -R refactra:refactra /opt/refactra
 sudo -u refactra mkdir -p /var/lib/refactra/artifacts
-# The worker's Python environment, synced once per deploy.
-sudo -u refactra env UV_CACHE_DIR=/var/lib/refactra/uv-cache uv sync --project /opt/refactra/services/backend --frozen --group validation
+# The worker's Python environment, synced once per deploy. Ubuntu's own Python 3.12 is used, so
+# the environment never points into root's home directory.
+sudo env UV_CACHE_DIR=/var/cache/refactra-uv UV_PYTHON_PREFERENCE=only-system   uv sync --project /opt/refactra/services/backend --frozen --group validation
 ```
 
 Settings and the GitHub App key live in `/etc/refactra`:
@@ -150,8 +152,8 @@ sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/r
 cd /opt/refactra
 # Back up first: migrations run when the API starts, and this dump is the way back.
 sudo systemctl start refactra-backup
-sudo -u refactra git pull --ff-only
-sudo -u refactra env UV_CACHE_DIR=/var/lib/refactra/uv-cache uv sync --project services/backend --frozen --group validation
+sudo git pull --ff-only
+sudo env UV_CACHE_DIR=/var/cache/refactra-uv UV_PYTHON_PREFERENCE=only-system   uv sync --project services/backend --frozen --group validation
 sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env up -d --build --wait
 sudo systemctl restart refactra-worker
 # Free the space the rebuild left behind. This removes old images, old build cache, and test sandbox
@@ -160,7 +162,7 @@ sudo docker image prune -af --filter "until=168h"
 sudo docker builder prune -f --filter "until=168h"
 ```
 
-If the backup fails, stop and fix it before you go on. Migrations run automatically before the API starts.
+A server set up from an earlier version of this guide gave `/opt/refactra` to the `refactra` user; run `sudo chown -R root:root /opt/refactra` once before updating. If the backup fails, stop and fix it before you go on. Migrations run automatically before the API starts.
 
 Disk space: each container keeps at most five 10 MB log files (`logging` in the Compose file). The worker logs to the systemd journal, which Ubuntu caps at 10% of the disk (at most 4 GB). Check free space with `df -h /`.
 
