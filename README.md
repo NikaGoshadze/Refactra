@@ -61,8 +61,8 @@ Register a development **GitHub App** under **Settings → Developer settings �
 | Expire user authorization tokens | Enabled |
 | Request user authorization during installation | Disabled; use our sign-in link to initiate it |
 | Device Flow / Setup URL | Disabled / empty |
-| Webhook Active | Disabled; this sign-in flow uses no webhooks |
-| Permissions | Keep at minimum/default access for sign-in; repository read/write grants come with later integrations |
+| Webhook Active | Disabled locally, because GitHub can't reach localhost; production turns it on ([deploy guide](deploy/README.md#3-github-app-for-production)) |
+| Repository permissions | Contents and Pull requests: Read and write. Metadata: Read-only. Everything else: No access |
 | Installation availability | Only on this account for the owner's initial development App |
 
 These settings follow [GitHub's registration instructions](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app). [User authorization does not require installation](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-with-a-github-app-on-behalf-of-a-user). This identity-only flow uses the Client ID and client secret; no App private key is needed.
@@ -100,7 +100,7 @@ Automated tests use simulated GitHub responses. A real GitHub round trip is a se
 
 This operator-only command verifies the App installation against one repository. It reads repository metadata; it does not retrieve source, authorize browser users or enable live runs.
 
-1. In your GitHub App's **Permissions & events**, set **Repository permissions → Contents → Read-only** and save. Keep other permissions at their minimum/default values.
+1. In your GitHub App's **Permissions & events**, make sure **Repository permissions → Contents** is at least **Read-only**. This check only reads; the full workflow needs the read and write permissions in the table above.
 2. Under **Install App**, install it on your account with **Only select repositories**, choosing the one test repository. If already installed, update its selected repositories and accept the changed permission when GitHub prompts. See [GitHub's installation instructions](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app).
 3. In the App's **Credentials → Key pairs → New key** (or **General → Private keys** in the older layout), download the PEM. Save it locally as `.runtime/secrets/github-app.pem`, creating that directory if needed. Use the downloaded file, not its SHA fingerprint or the OAuth client secret. Keep the file out of chat and Git. See [GitHub's private-key instructions](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps).
 No repository or installation ID is configured: users pick repositories in the workspace, and Refactra asks GitHub which installation of the App covers each one. To check one repository from the command line, pass its numeric `id` from GitHub's API (`NikaGoshadze/AI-Hub` is `1001132861`):

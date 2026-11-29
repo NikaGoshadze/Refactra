@@ -6,7 +6,16 @@
 #   docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env up -d --build --wait
 name: refactra
 
+# Docker's default json-file driver never rotates, so logs could fill the disk and stop PostgreSQL.
+# The local driver keeps at most five compressed 10 MB files per container.
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 x-backend: &backend
+  logging: *logging
   # The worker builds its test sandboxes on top of this exact tag (repository_validation.IMAGE).
   image: refactra-backend:local
   build:
@@ -21,6 +30,7 @@ x-backend: &backend
 services:
   postgres:
     image: postgres:17.12-alpine
+    logging: *logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in /etc/refactra/refactra.env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in /etc/refactra/refactra.env}
@@ -68,6 +78,7 @@ services:
 
   web:
     image: refactra-web:production
+    logging: *logging
     build:
       context: ..
       dockerfile: apps/web/Dockerfile
@@ -87,6 +98,7 @@ services:
 
   caddy:
     image: caddy:2.10.2-alpine
+    logging: *logging
     environment:
       REFACTRA_DOMAIN: ${REFACTRA_DOMAIN:?Set REFACTRA_DOMAIN in /etc/refactra/refactra.env}
     ports:
