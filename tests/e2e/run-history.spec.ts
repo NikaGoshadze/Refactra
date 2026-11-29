@@ -96,6 +96,52 @@ test("History restores bookmark filters and clears them without carrying over th
   await expect.poll(() => calls.at(-1)?.toString()).toBe("limit=20");
 });
 
+test("switching History categories keeps the previous results visible until the new ones arrive", async ({ page, context, authProxy }, testInfo) => {
+  await signIn(context, authProxy.origin);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const needsYou = Promise.withResolvers<void>();
+  const published = Promise.withResolvers<void>();
+  await page.route("**/api/v1/runs?*", async (route) => {
+    const status = new URL(route.request().url()).searchParams.get("status");
+    if (status === "needs_you") await needsYou.promise;
+    if (status === "published") await published.promise;
+    const runs = status === "needs_you" ? [] : status === "published" ? RUN_HISTORY.runs.slice(0, 1) : RUN_HISTORY.runs;
+    await route.fulfill({ json: { runs, next_cursor: null } });
+  });
+  await page.goto(`${authProxy.origin}/history`);
+  const history = page.getByRole("region", { name: "Your runs" });
+  const categories = history.getByRole("group", { name: "Filter by status" });
+  try {
+    await expect(history.getByRole("article")).toHaveCount(2);
+    const results = history.getByRole("list");
+    const top = (await results.boundingBox())?.y;
+    await categories.getByRole("button", { name: "Needs you" }).click();
+    await expect(categories.getByRole("button", { name: "Needs you" })).toHaveAttribute("aria-pressed", "true");
+    await expect(history.getByRole("article")).toHaveCount(2);
+    await expect(history.locator(".history-skeleton")).toHaveCount(0);
+    await expect(history.getByText("Updating results…")).toBeVisible();
+    expect((await results.boundingBox())?.y).toBe(top);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath("history-filters-pending-mobile.png"), fullPage: true });
+    await page.setViewportSize({ width: 1280, height: 840 });
+    await page.screenshot({ path: testInfo.outputPath("history-filters-pending-desktop.png"), fullPage: true });
+    needsYou.resolve();
+
+    const empty = history.getByText("No runs match these filters.");
+    await expect(empty).toBeVisible();
+    await categories.getByRole("button", { name: "Published" }).click();
+    await expect(empty).toBeVisible();
+    await expect(history.locator(".history-skeleton")).toHaveCount(0);
+    published.resolve();
+
+    await expect(history.getByRole("article")).toHaveCount(1);
+    await expect(history.getByText("Updating results…")).toHaveCount(0);
+  } finally {
+    needsYou.resolve();
+    published.resolve();
+  }
+});
+
 test("an empty history points to the workspace and stays usable on mobile", async ({ page, context, authProxy }) => {
   await signIn(context, authProxy.origin);
   await page.setViewportSize({ width: 390, height: 844 });

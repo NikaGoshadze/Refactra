@@ -126,8 +126,8 @@ function HistoryFilters({ filters, facets, loading, query, onQuery, onChange }: 
         {STATUSES.map(([value, label]) => <button key={value} type="button" aria-pressed={filters.status === value}
           onClick={() => onChange({ ...filters, status: value })}>{label}</button>)}
       </div>
-      {hasFilters && <button className="history-clear" type="button"
-        onClick={() => { onQuery(""); onChange(EMPTY_FILTERS); }}>Clear filters</button>}
+      <button className="history-clear" type="button" disabled={!hasFilters}
+        onClick={() => { onQuery(""); onChange(EMPTY_FILTERS); }}>Clear filters</button>
     </div>
   </>;
 }
@@ -146,6 +146,7 @@ function HistoryList() {
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [filters, setFilters] = useState<Filters>(readFilters);
+  const [loadedFilters, setLoadedFilters] = useState<Filters | null>(null);
   const [query, setQuery] = useState(filters.q);
   const [facets, setFacets] = useState<Facets | null>(null);
   const [facetError, setFacetError] = useState(false);
@@ -178,6 +179,7 @@ function HistoryList() {
         if (controller.signal.aborted) return;
         setRuns((current) => (pagination ? [...current, ...page.runs] : page.runs));
         setCursor(page.next_cursor);
+        setLoadedFilters(filters);
         setLoading(false);
       })
       .catch((reason: unknown) => {
@@ -191,37 +193,41 @@ function HistoryList() {
   function updateFilters(next: Filters) {
     setLoading(true);
     setError(null);
-    setRuns([]);
-    setCursor(null);
     setPagination(null);
     setFilters({ ...next });
   }
 
   function loadMore() {
-    if (!cursor) return;
+    if (!cursor || loading || loadedFilters !== filters) return;
     setLoading(true);
     setError(null);
     setPagination({ cursor });
   }
 
+  const refreshing = loading && loadedFilters !== null && pagination === null;
   return (
     <section className="repository-card" aria-labelledby="history-title">
-      <h2 id="history-title">Your runs</h2>
+      <div className="history-heading">
+        <h2 id="history-title">Your runs</h2>
+        <span className="history-refresh" role="status">{refreshing ? "Updating results…" : ""}</span>
+      </div>
       <HistoryFilters filters={filters} facets={facets} loading={loading} query={query}
         onQuery={setQuery} onChange={updateFilters} />
       {facetError && <p className="repository-note" role="status">Repository and branch options could not be loaded.</p>}
-      {error && <p className="account-error" role="alert">{error}</p>}
-      {loading && runs.length === 0 && <>
+      {error && <p className="account-error" role="alert">
+        {error}{loadedFilters && loadedFilters !== filters ? " Showing results from your previous filters." : ""}
+      </p>}
+      {loading && !loadedFilters && <>
         <p className="sr-only" role="status">Loading your runs…</p>
         <div className="skeleton-list history-skeleton" aria-hidden="true"><span /><span /><span /></div>
       </>}
-      {!loading && !error && runs.length === 0 && <p role="status">
-        {Object.values(filters).some(Boolean)
+      {loadedFilters && runs.length === 0 && <p role="status" aria-busy={refreshing}>
+        {Object.values(loadedFilters).some(Boolean)
           ? "No runs match these filters."
           : <>No runs yet. <Link href="/">Start one in the workspace.</Link></>}
       </p>}
-      {runs.length > 0 && <ol className="history-list">
-        {runs.map((run) => <li key={run.run_id} className="appear">
+      {runs.length > 0 && <ol className="history-list" aria-busy={loading}>
+        {runs.map((run) => <li key={run.run_id}>
           <article className="history-row" aria-label={`Run ${run.run_id}`}>
             <span className="history-icon"><StageIcon stage={run.stage} /></span>
             <div className="history-body">
@@ -245,8 +251,8 @@ function HistoryList() {
           </article>
         </li>)}
       </ol>}
-      {cursor && <button className="repository-check" type="button" disabled={loading} onClick={loadMore}>
-        {loading ? <><Spinner />Loading…</> : "Load more"}
+      {cursor && <button className="repository-check" type="button" disabled={loading || loadedFilters !== filters} onClick={loadMore}>
+        {loading && pagination ? <><Spinner />Loading…</> : "Load more"}
       </button>}
     </section>
   );
