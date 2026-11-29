@@ -32,6 +32,11 @@ from refactra.repository_access import RepositoryAccessPolicy
 from refactra.repository_analysis_worker import WORKFLOW
 from refactra.run_stages import ANALYSIS_FAILURE_MESSAGES, CANDIDATE_STAGES
 
+GENERATE_PLAN = (
+    "GENERATE_PLAN"  # refactoring_plan.GENERATE_PLAN, without importing the worker side.
+)
+PLAN_FAILURE = "The worker could not generate a plan. Start the run again."
+
 Stage = Literal[
     "analyzing", "plan_ready", "generating", "ready_to_publish", "publishing", "published", "failed"
 ]
@@ -174,6 +179,17 @@ def summarize_runs(session: Session, page: list[Run]) -> list[RunSummary]:
         ).all()
     )
 
+    # A failed first plan leaves the run itself waiting, so it needs its own lookup.
+    failed_plans = set(
+        session.scalars(
+            select(RunCommand.run_id).where(
+                RunCommand.run_id.in_(ids),
+                RunCommand.kind == GENERATE_PLAN,
+                RunCommand.status == "FAILED",
+            )
+        )
+    )
+
     summaries = []
     for run in page:
         seen = events.get(run.id, {})
@@ -193,6 +209,9 @@ def summarize_runs(session: Session, page: list[Run]) -> list[RunSummary]:
         elif run.id in failed_commands:
             stage = "failed"
             stop_reason = CANDIDATE_STAGES[failed_commands[run.id]][1]
+        elif run.id in failed_plans and run.id not in revisions:
+            stage = "failed"
+            stop_reason = PLAN_FAILURE
         elif PUBLICATION_APPROVED in seen:
             stage = "publishing"
         elif run.id in candidates:
