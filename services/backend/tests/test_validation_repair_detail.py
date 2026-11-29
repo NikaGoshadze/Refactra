@@ -29,8 +29,15 @@ def test_unsafe_characters_are_removed_and_the_message_is_capped():
     output = "E   AssertionError: assert `rm -rf /`; $(curl x) == {'a': 1}" + "x" * 400 + "\n"
     detail = _failed_check_detail([failed(output)])
     message = detail.split("First error: AssertionError: ", 1)[1]
-    assert not set(message) & set("`;$&|{}")
+    assert not set(message) & set("`;$&{}")
     assert len(message) <= 160
+
+
+def test_operators_that_explain_the_error_are_kept():
+    output = "E   TypeError: unsupported operand type(s) for |: '_FakeChain' and 'object'\n"
+    assert _failed_check_detail([failed(output)]).endswith(
+        "First error: TypeError: unsupported operand type(s) for |: '_FakeChain' and 'object'"
+    )
 
 
 def test_optional_checks_and_the_known_environment_hint_add_no_error_line():

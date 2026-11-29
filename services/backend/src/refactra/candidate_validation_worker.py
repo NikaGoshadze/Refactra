@@ -45,8 +45,9 @@ from refactra.repository_validation import (
 from refactra.repository_workspace import prepare_approved_workspace
 
 FIRST_ERROR = re.compile(r"(?m)^E\s+([A-Z]\w{0,60}(?:Error|Exception)): (.{1,300})")
-# Identifiers, quotes and basic punctuation only: enough to name what broke, nothing more.
-UNSAFE_DETAIL = re.compile(r"[^\w .,:'\"()\[\]=<>-]")
+# Identifiers, quotes, basic punctuation and arithmetic operators (errors such as
+# "unsupported operand type(s) for |" need them): enough to name what broke, nothing more.
+UNSAFE_DETAIL = re.compile(r"[^\w .,:'\"()\[\]=<>|+*/%-]")
 
 
 def _failed_check_detail(checks: list[ValidationResult]) -> str:
