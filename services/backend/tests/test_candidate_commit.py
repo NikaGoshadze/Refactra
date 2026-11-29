@@ -567,7 +567,7 @@ def test_typescript_feature_discovery_through_review_and_draft(
     check = dict(proposal["validation_checks"][0], check_id=TYPESCRIPT_CHECK, paths=[config])
     proposal["changes"] = [{"path": path, "action": "MODIFY", "intent": "Update the heading."}]
     proposal["validation_checks"] = [check, dict(check, check_id="node.vitest", paths=[])]
-    response_text = json.dumps(proposal)
+    response_text = json.dumps({**proposal, "title": "Extract the cart calculation"})
 
     def model(request):
         if request.url.path.endswith("/input_tokens"):

@@ -483,6 +483,10 @@ The mock worker's outcome and command completion commit together, so an interrup
 
 To see persistence directly, stop the worker with `docker compose stop worker`, submit a task, and observe its queued state. Start it with `docker compose start worker` and observe the recorded outcome.
 
+## Run titles
+
+The model returns a short title with the first plan, in the same request (no extra call). It is stored on the run (`runs.title`, migration `0024_run_titles`) and shown in History, the workspace sidebar and the run page; later plan revisions never replace it. Owners rename a run with the pencil button on its page (`PATCH /api/v1/runs/{id}`, trusted origin only). Titles are one line, at most 80 characters, with control and direction characters removed. Runs without a title show their task.
+
 ## Production mode
 
 `REFACTRA_ENVIRONMENT` is `development` by default, which keeps the local conveniences. With `REFACTRA_ENVIRONMENT=production`, the API and the worker check their settings at startup and refuse to start until all of these hold:

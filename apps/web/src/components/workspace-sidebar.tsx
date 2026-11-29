@@ -53,7 +53,7 @@ export function WorkspaceSidebar({ userId }: { userId: number }) {
           : <ul className="recent-runs">
             {runs.map((run) => <li key={run.run_id}>
               <Link href={`/runs/${run.run_id}`}>
-                <span className="recent-task"><RichText text={run.task_summary} /></span>
+                <span className="recent-task">{run.title ?? <RichText text={run.task_summary} />}</span>
                 <span className="recent-meta">
                   <span className={`label ${STAGE_TONE[run.stage] ?? ""}`}>{STAGE_LABELS[run.stage]}</span>
                   <span>{run.repository_full_name?.split("/")[1] ?? "Repository"} · {ago(run.last_activity_at)}</span>

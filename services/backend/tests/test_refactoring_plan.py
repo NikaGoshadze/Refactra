@@ -25,6 +25,7 @@ from refactra.refactoring_plan import (
     PlanContent,
     PlanFeedback,
     PlanProposal,
+    PlanReply,
     PlanRevisionConflict,
     approve_refactoring_plan,
     evaluate_plan_readiness,
@@ -275,7 +276,9 @@ def test_exact_missing_delete_saves_an_unapprovable_plan_without_a_model_call(
                 200, json={"object": "response.input_tokens", "input_tokens": 100}
             )
         payload = response()
-        payload["output"][0]["content"][0]["text"] = json.dumps(proposal)
+        payload["output"][0]["content"][0]["text"] = json.dumps(
+            {**proposal, "title": "Extract the cart calculation"}
+        )
         return httpx.Response(200, json=payload)
 
     provider = OpenAIAnalysisProvider("fixture", httpx.MockTransport(model))
@@ -327,7 +330,9 @@ def test_workflow_worker_saves_initial_plan_without_a_manual_command(
         body = json.loads(request.content)
         payload = response()
         if body["instructions"] == PLAN_INSTRUCTIONS:
-            payload["output"][0]["content"][0]["text"] = json.dumps(proposal)
+            payload["output"][0]["content"][0]["text"] = json.dumps(
+                {**proposal, "title": "Extract the cart calculation"}
+            )
         return httpx.Response(200, json=payload)
 
     provider = OpenAIAnalysisProvider("fixture", httpx.MockTransport(model))
@@ -518,7 +523,7 @@ def test_operator_plan_uses_saved_inputs_and_one_paid_receipt(
             "type": "json_schema",
             "name": "refactoring_plan",
             "strict": True,
-            "schema": PlanProposal.model_json_schema(),
+            "schema": PlanReply.model_json_schema(),
         }
         context = json.loads(body["input"])
         retrying = "previous_attempt_problem" in context
@@ -542,7 +547,9 @@ def test_operator_plan_uses_saved_inputs_and_one_paid_receipt(
         if valid is False or (valid == "retry" and not retrying):
             # This shape can satisfy the provider schema but still violates a local rule.
             sent["validation_checks"][0]["criteria_ids"] = ["AC-unknown"]
-        payload["output"][0]["content"][0]["text"] = json.dumps(sent)
+        payload["output"][0]["content"][0]["text"] = json.dumps(
+            {**sent, "title": "Extract the cart calculation"}
+        )
         return httpx.Response(200, json=payload)
 
     provider = OpenAIAnalysisProvider("fixture", httpx.MockTransport(model))

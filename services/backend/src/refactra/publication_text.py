@@ -58,6 +58,11 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f​-‏ -‮⁦-⁩]")
 _MENTION = re.compile(r"(?<![\w`])@(?=[A-Za-z0-9])")
 
 
+def clean_title(value: object, limit: int = 80) -> str:
+    """A run title: one line, no control or direction characters, mentions neutralised."""
+    return _text(value, limit, single_line=True)
+
+
 def _text(value, limit: int, *, single_line: bool = False) -> str:
     text = _CONTROL.sub("", str(value).replace("\r\n", "\n").replace("\t", " "))
     if single_line:

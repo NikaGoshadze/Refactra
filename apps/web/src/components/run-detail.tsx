@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AuthControls } from "@/components/auth-controls";
 import { RichText } from "@/components/rich-text";
+import { RunTitle } from "@/components/run-title";
 import { IdChip } from "@/components/working";
 import { STAGE_LABELS, STAGE_TONE, formatDate, type RunSummary, type Stage } from "@/components/run-history";
 import { SavedPlanPanel } from "@/components/saved-plan-panel";
@@ -72,8 +73,9 @@ function RunDetailBody({ runId }: { runId: string }) {
   return <>
     <section className="repository-card appear" aria-labelledby="run-title">
       <p className="history-repository">{summary.repository_full_name ?? `Repository ${summary.repository_id}`}</p>
-      <h2 id="run-title">Run</h2>
-      <p className="run-task"><RichText text={detail.task_text} /></p>
+      <RunTitle runId={summary.run_id} title={summary.title ?? null} fallback={detail.task_text}
+        onRenamed={(title) => setDetail((current) => current && { ...current, summary: { ...current.summary, title } })} />
+      {summary.title && <p className="run-task"><span className="run-task-label">Task</span><RichText text={detail.task_text} /></p>}
       <p className="run-stage"><span className={`label ${STAGE_TONE[summary.stage] ?? ""}`}>{STAGE_LABELS[summary.stage]}</span>
         {summary.stop_reason && <span className="history-stop"><RichText text={summary.stop_reason} /></span>}
         {summary.pull_request && <> — <a href={summary.pull_request.url} target="_blank" rel="noopener noreferrer">Draft PR #{summary.pull_request.number}</a></>}</p>

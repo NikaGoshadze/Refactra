@@ -622,7 +622,9 @@ def test_plan_feedback_is_queued_once_and_revises_the_saved_plan(
                 200, json={"object": "response.input_tokens", "input_tokens": 100}
             )
         payload = model_response()
-        payload["output"][0]["content"][0]["text"] = json.dumps(proposal)
+        payload["output"][0]["content"][0]["text"] = json.dumps(
+            {**proposal, "title": "Extract the cart calculation"}
+        )
         return httpx.Response(200, json=payload)
 
     monkeypatch.setattr(plan_worker, "authorize_plan", lambda _: None)

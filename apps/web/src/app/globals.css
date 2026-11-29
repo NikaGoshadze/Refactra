@@ -667,3 +667,15 @@ body::after { right: 0; background-position: right top; -webkit-mask-image: line
 /* A quiet text button, used for "Show all steps". */
 .text-button { margin-top: 10px; padding: 0; border: 0; background: none; color: var(--link); font-size: 12px; }
 .text-button:hover { text-decoration: underline; }
+
+/* ---- Run titles ---- */
+.run-title-row { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0 8px; }
+.run-title-row h2 { flex: 1; min-width: 0; font-size: 20px; line-height: 1.35; overflow-wrap: anywhere; }
+.run-title-row .icon-button { width: 28px; height: 28px; opacity: .7; }
+.run-title-row .icon-button:hover { opacity: 1; }
+.run-title-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 8px; }
+.run-title-form input { flex: 1; min-width: 200px; padding: 6px 10px; font-size: 16px; font-weight: 600; }
+.run-title-form .error-box { flex-basis: 100%; margin: 0; }
+.run-task-label { display: block; margin-bottom: 2px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.run-task { color: #adbac7; font-weight: 400; font-size: 14px; }
+.history-task-line { margin: 2px 0 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

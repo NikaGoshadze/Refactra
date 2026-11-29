@@ -27,7 +27,7 @@ from refactra.refactoring_plan import (
     PLAN_RETRY_EVENT,
     PLAN_RULE_MESSAGES,
     PlanContent,
-    PlanProposal,
+    PlanReply,
     evaluate_plan_readiness,
     load_plan_feedback,
     load_refactoring_plan,
@@ -99,7 +99,7 @@ def generate_initial_plan(
     def save_response(session, result):
         nonlocal plan, schema_error, broken_rule
         try:
-            proposal = PlanProposal.model_validate_json(result.text)
+            proposal = PlanReply.model_validate_json(result.text)
         except ValidationError as error:
             # Only the validator's type, or for our own rules their fixed message, is safe to log.
             first = error.errors(include_input=False, include_context=False)[0]
@@ -114,9 +114,10 @@ def generate_initial_plan(
             plan = save_refactoring_plan(
                 session,
                 run_id,
-                proposal.model_dump(),
+                proposal.model_dump(exclude={"title"}),
                 expected_revision=expected_revision,
                 feedback_notes=feedback["notes"] if feedback else "",
+                title=proposal.title,
             )
 
     execute_read_only_analysis(
