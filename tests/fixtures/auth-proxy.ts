@@ -228,7 +228,8 @@ export const test = base.extend<{}, { authProxy: Proxy }>({
           setTimeout(() => response.end(JSON.stringify({ run_id: RUN_ID })), 5500);
         });
         return;
-      } else if ([PLAN_PATH, PLAN_APPROVAL_PATH, PUBLICATION_APPROVAL_PATH, WAIVER_PATH].includes(route) && request.method === "POST") {
+      } else if (([PLAN_PATH, PLAN_APPROVAL_PATH, PUBLICATION_APPROVAL_PATH, WAIVER_PATH].includes(route) && request.method === "POST")
+        || (route === RUN_PATH && request.method === "PATCH")) {
         request.setEncoding("utf8");
         call.body = "";
         request.on("data", (chunk) => { call.body += chunk; });
@@ -239,6 +240,10 @@ export const test = base.extend<{}, { authProxy: Proxy }>({
           }
           if (!request.headers.cookie?.includes("refactra_session=fixture-session")) {
             response.writeHead(401).end(JSON.stringify({ error: { code: "authentication_required" } }));
+            return;
+          }
+          if (route === RUN_PATH) {
+            response.end(JSON.stringify({ title: String(JSON.parse(call.body!).title).trim() }));
             return;
           }
           if (route === WAIVER_PATH) {

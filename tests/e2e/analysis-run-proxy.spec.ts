@@ -126,6 +126,47 @@ test("check waivers forward the body, session, Origin and CSRF header", async ({
   expect(call.headers["x-refactra-csrf"]).toBe("1");
 });
 
+test("renaming a run forwards the body, session, Origin and CSRF header", async ({ authProxy, request }) => {
+  const response = await request.fetch(authProxy.origin + RUN_PATH, {
+    method: "PATCH",
+    data: { title: "Split the cart total" },
+    headers: {
+      Cookie: `refactra_session=fixture-session; ${OTHER_COOKIES}`,
+      Authorization: "Bearer must-not-pass",
+      Origin: authProxy.origin,
+      "X-Refactra-CSRF": "1",
+    },
+  });
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toEqual({ title: "Split the cart total" });
+  expect(response.headers()["cache-control"]).toBe("no-store");
+  const [call] = authProxy.calls;
+  expect([call.method, call.url]).toEqual(["PATCH", RUN_PATH]);
+  expect(JSON.parse(call.body!)).toEqual({ title: "Split the cart total" });
+  expect(call.headers.cookie).toBe("refactra_session=fixture-session");
+  expect(call.headers.authorization).toBeUndefined();
+  expect(call.headers.origin).toBe(authProxy.origin);
+  expect(call.headers["x-refactra-csrf"]).toBe("1");
+});
+
+test("renaming without the CSRF header reaches the API unchanged and is refused there", async ({ authProxy, request }) => {
+  const response = await request.fetch(authProxy.origin + RUN_PATH, {
+    method: "PATCH", data: { title: "x" }, headers: { Cookie: "refactra_session=fixture-session" },
+  });
+  expect(response.status()).toBe(403);
+  expect(authProxy.calls[0].headers["x-refactra-csrf"]).toBeUndefined();
+  expect(authProxy.calls[0].headers.origin).toBeUndefined();
+});
+
+test("an oversized rename is refused before it reaches the API", async ({ authProxy, request }) => {
+  const response = await request.fetch(authProxy.origin + RUN_PATH, {
+    method: "PATCH", data: JSON.stringify({ title: "x".repeat(17 * 1024) }),
+    headers: { ...WRITE_HEADERS, Origin: authProxy.origin },
+  });
+  expect(response.status()).toBe(413);
+  expect(authProxy.calls).toHaveLength(0);
+});
+
 test("status forwards the HTTPS session and returns uncached analysis", async ({ authProxy, request }) => {
   const response = await request.get(authProxy.origin + RUN_PATH, {
     headers: { Cookie: `__Host-refactra_session=fixture-session; ${OTHER_COOKIES}` },
@@ -168,6 +209,10 @@ for (const [method, route, status] of [
   ["GET", PUBLICATION_APPROVAL_PATH, 404], ["POST", `${PUBLICATION_APPROVAL_PATH}/extra`, 404],
   ["GET", WAIVER_PATH, 404], ["POST", `${WAIVER_PATH}/extra`, 404],
   ["GET", `${RUN_PATH}/events`, 404], ["GET", `${SUBMIT}/${RUN_ID.replaceAll("-", "")}`, 404],
+  // Only PATCH runs/{id} (rename) is allowed; every other PATCH stops at the proxy.
+  ["PATCH", SUBMIT, 404], ["PATCH", PLAN_PATH, 404], ["PATCH", RESULT_PATH, 404],
+  ["PATCH", `${RUN_PATH}/timeline`, 404], ["PATCH", "/api/v1/account/delete", 404],
+  ["PATCH", `${SUBMIT}/${RUN_ID.replaceAll("-", "")}`, 404],
 ] as const) {
   test(`blocks ${method} ${route}`, async ({ authProxy, request }) => {
     const response = await request.fetch(authProxy.origin + route, { method });
