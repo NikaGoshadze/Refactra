@@ -577,6 +577,8 @@ The owner pays for model usage, so three settings cap spending. Days and months 
 - **Invalid limits:** they stop the API at startup.
 - **Live test:** `scripts/run-live-e2e.ps1` raises the two per-user limits for its own stack unless they are set, because it runs many times a day as one user. The overall cap still applies.
 
+**Request rate:** each signed-in session may make 300 API requests a minute. It may make 20 a minute to the two routes that call GitHub on every request, `GET /api/v1/repositories/{id}` and `GET /api/v1/user/repositories`, because GitHub's rate limit for the App is shared by everyone. Over a limit, the API answers `429` with code `rate_limited` and a `Retry-After` header until the minute ends. Limits are keyed by the session cookie, not by IP, because every browser reaches the API through the website's proxy. Requests without a session aren't limited, because protected routes refuse them before calling GitHub. Counters are kept in the API process (`rate_limits.py`).
+
 The production error lists the setting names that need attention and never their values. The worker exits with code 2, so `run-worker.ps1` does not restart it. `GET /api/v1/capabilities` reports the environment. Compose passes the setting to the API and the worker.
 
 ## Deployment
