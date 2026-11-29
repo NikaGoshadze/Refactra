@@ -19,6 +19,7 @@ from refactra.github_auth import create_github_auth_router
 from refactra.github_webhooks import create_github_webhook_router
 from refactra.models import Run, RunCommand, RunEvent
 from refactra.production import require_production_ready
+from refactra.rate_limits import RateLimitMiddleware
 from refactra.repository_routes import create_repository_router
 from refactra.request_limits import BodyLimitMiddleware
 from refactra.run_access import RepositoryAuthorizer
@@ -100,6 +101,8 @@ def create_app(
 
     # Registered before request_id so request_id stays outermost and tags rejections too.
     app.add_middleware(BodyLimitMiddleware)
+    # Outside the body limit, so a limited session is refused before its body is read.
+    app.add_middleware(RateLimitMiddleware)
 
     @app.middleware("http")
     async def request_id(request: Request, call_next):
