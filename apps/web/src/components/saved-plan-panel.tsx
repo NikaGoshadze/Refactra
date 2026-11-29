@@ -4,6 +4,9 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { ApiError, request } from "@/lib/api";
 import { nextUnchanged, pollDelay } from "@/lib/polling";
 import { CandidateResultPanel } from "./candidate-result-panel";
+import { CheckCircleFillIcon } from "@primer/octicons-react";
+import { ActionLabel, FilePath, RichText } from "@/components/rich-text";
+import { IdChip, Spinner, Working } from "@/components/working";
 
 type ApprovalReceipt = { revision: number };
 type PlanWrite = "approval" | "feedback";
@@ -33,9 +36,10 @@ type PlanState =
 
 function PlanNotes({ title, entries }: { title: string; entries: string[] }) {
   return (
-    <div>
+    <div className="plan-section">
       <h4>{title}</h4>
-      {entries.length ? <ul>{entries.map((entry, index) => <li key={index}>{entry}</li>)}</ul> : <p>None recorded.</p>}
+      {entries.length ? <ul className="plan-notes">{entries.map((entry, index) => <li key={index}><RichText text={entry} /></li>)}</ul>
+        : <p className="plan-muted">None recorded.</p>}
     </div>
   );
 }
@@ -153,13 +157,14 @@ export function SavedPlanPanel({ runId }: { runId: string }) {
       {(state.status === "missing" || state.status === "error") &&
         <button className="repository-check" type="button" onClick={() => void loadPlan()}>Retry plan lookup</button>}
       {(state.status === "idle" || state.status === "loading" || state.status === "pending") &&
-        <p role="status">Preparing plan…</p>}
+        <Working title="Writing the plan" detail="Turning the analysis into steps, checks and the files to change." />}
       {state.status === "missing" && <p role="status">No plan has been saved for this run yet.</p>}
       {state.status === "error" && <p className="error-box" role="alert">{state.message}</p>}
       {plan && <>
         <PlanReview plan={plan} />
         {plan.approval &&
-          <p role="status">Approval recorded for revision {plan.approval.revision}.</p>
+          <p className="saved-note appear" role="status"><CheckCircleFillIcon size={16} aria-hidden="true" className="pop" />
+            Approval recorded for revision {plan.approval.revision}.</p>
         }
         {plan.approval === null && <div className="saved-run">
           <form key={plan.artifact.id} onSubmit={sendFeedback}>
@@ -170,10 +175,10 @@ export function SavedPlanPanel({ runId }: { runId: string }) {
                 {question}<textarea name={`answer-${i}`} rows={2} maxLength={1000} />
               </label>)}
               <label>Changes you want<textarea name="notes" rows={3} maxLength={2000} /></label>
-              <button className="repository-check" type="submit">Update plan</button>
+              <button className="repository-check" type="submit">{revising && <Spinner />}Update plan</button>
             </fieldset>
           </form>
-          {revising && <p role="status">Updating plan…</p>}
+          {revising && <Working title="Updating the plan" detail="Applying your feedback to a new revision." />}
           {plan.feedback_status === "failed" && <p role="alert">The worker could not update the plan. Revise your feedback and try again.</p>}
           {plan.feedback_status === "unchanged" && <p role="status">The worker returned the same plan.</p>}
           {writeError?.kind === "feedback" && <p role="alert">{writeError.message}</p>}
@@ -186,7 +191,7 @@ export function SavedPlanPanel({ runId }: { runId: string }) {
             {writeError?.kind === "approval" && <p className="error-box" role="alert">{writeError.message}</p>}
             <button className="repository-check" type="button" onClick={approvePlan}
               aria-describedby="plan-approval-hint" disabled={!canApprove || writing !== null}>
-              {writing === "approval" ? "Recording approval…" : `Approve plan revision ${plan.artifact.revision}`}
+              {writing === "approval" ? <><Spinner />Recording approval…</> : `Approve plan revision ${plan.artifact.revision}`}
             </button>
           </>}
         </div>}
@@ -198,49 +203,57 @@ export function SavedPlanPanel({ runId }: { runId: string }) {
 
 function PlanReview({ plan: { artifact, content, readiness } }: { plan: SavedPlan }) {
   const outcome = { ready: "Ready for review", needs_clarification: "Needs clarification", unsupported: "Unsupported" };
+  const tone = { ready: "label-success", needs_clarification: "label-attention", unsupported: "label-danger" };
+  // Keyed by revision so each new plan revision slides in.
   return (
-    <>
-      <dl className="repository-details">
-        <div><dt>Plan revision</dt><dd aria-live="polite">{artifact.revision}</dd></div>
-        <div><dt>SHA-256</dt><dd><code>{artifact.sha256}</code></dd></div>
-      </dl>
-      <h4>Summary</h4>
-      {readiness.outcome && (readiness.outcome !== "unsupported" || content.changes.length > 0) &&
-        <p>{outcome[readiness.outcome]}</p>}
-      <p>{content.summary}</p>
+    <div className="plan-review appear" key={artifact.revision}>
+      <div className="plan-meta">
+        {readiness.outcome && (readiness.outcome !== "unsupported" || content.changes.length > 0) &&
+          <span className={`label ${tone[readiness.outcome]}`}>{outcome[readiness.outcome]}</span>}
+        <span className="plan-revision" aria-live="polite">Revision {artifact.revision}</span>
+        <IdChip label="SHA-256" value={artifact.sha256} />
+      </div>
+      <p className="plan-summary"><RichText text={content.summary} /></p>
       {content.requested_files && Object.keys(content.requested_files).length > 0 &&
-        <div><h4>Explicit file requirements</h4>
-          <ul>{Object.entries(content.requested_files).map(([path, action]) => (
-            <li key={path}><strong>{action}</strong> <code>{path}</code></li>
+        <div className="plan-section"><h4>Files you asked for</h4>
+          <ul className="plan-rows">{Object.entries(content.requested_files).map(([path, action]) => (
+            <li key={path}><div className="plan-row-head"><ActionLabel action={action} /><FilePath path={path} /></div></li>
           ))}</ul>
         </div>}
-      <div>
+      <div className="plan-section">
         <h4>Proposed changes</h4>
-        {!content.changes.length && <p>No changes proposed.</p>}
-        <ul>{content.changes.map((change) => (
-          <li key={change.path}><strong>{change.action}</strong> <code>{change.path}</code> · {change.intent}</li>
+        {!content.changes.length && <p className="plan-muted">No changes proposed.</p>}
+        <ul className="plan-rows">{content.changes.map((change) => (
+          <li key={change.path}>
+            <div className="plan-row-head"><ActionLabel action={change.action} /><FilePath path={change.path} /></div>
+            <p><RichText text={change.intent} /></p>
+          </li>
         ))}</ul>
       </div>
       <PlanNotes title="Behavior to preserve" entries={content.preserve_behavior} />
-      <div>
+      <div className="plan-section">
         <h4>Acceptance criteria</h4>
-        <ul>{content.acceptance_criteria.map((criterion) => (
-          <li key={criterion.id}><code>{criterion.id}</code> · {criterion.description}</li>
+        <ul className="plan-rows plan-criteria">{content.acceptance_criteria.map((criterion) => (
+          <li key={criterion.id}><span className="ref-chip">{criterion.id}</span><p><RichText text={criterion.description} /></p></li>
         ))}</ul>
       </div>
-      <div>
-        <h4>Proposed validation checks</h4>
+      <div className="plan-section">
+        <h4>Checks Refactra will run</h4>
         {readiness.unsupported_check_ids.length > 0 &&
-          <p>No runner available for {readiness.unsupported_check_ids.join(", ")}</p>}
-        <ul>{content.validation_checks.map((check, index) => (
+          <p className="plan-muted">No runner available for {readiness.unsupported_check_ids.join(", ")}</p>}
+        <ul className="plan-rows">{content.validation_checks.map((check, index) => (
           <li key={index}>
-            <code>{check.check_id}</code> · {check.required ? "Required" : "Optional"}
-            <span> · Criteria {check.criteria_ids.join(", ")}</span>
-            {check.paths.length > 0 && <span> · Files {check.paths.join(", ")}</span>}
+            <div className="plan-row-head">
+              <code className="inline-code">{check.check_id}</code>
+              <span className={`label${check.required ? "" : " label-quiet"}`}>{check.required ? "Required" : "Optional"}</span>
+              {check.criteria_ids.length > 0 && <span className="plan-muted">covers {check.criteria_ids.map((id) =>
+                <span key={id} className="ref-chip">{id}</span>)}</span>}
+            </div>
+            {check.paths.length > 0 && <div className="plan-files">{check.paths.map((path) => <FilePath key={path} path={path} />)}</div>}
           </li>
         ))}</ul>
       </div>
       <PlanNotes title="Assumptions" entries={content.assumptions} />
-    </>
+    </div>
   );
 }
