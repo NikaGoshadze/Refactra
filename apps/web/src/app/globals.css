@@ -679,3 +679,14 @@ body::after { right: 0; background-position: right top; -webkit-mask-image: line
 .run-task-label { display: block; margin-bottom: 2px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .run-task { color: #adbac7; font-weight: 400; font-size: 14px; }
 .history-task-line { margin: 2px 0 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- History timeline: runs grouped by day along one line ---- */
+.history-timeline { position: relative; margin-top: 8px; padding-left: 28px; }
+.history-timeline::before { content: ""; position: absolute; left: 9px; top: 22px; bottom: 12px; width: 2px; border-radius: 1px; background: var(--border-muted); }
+.history-day + .history-day { margin-top: 6px; }
+.history-day-title { position: relative; display: flex; align-items: center; gap: 8px; margin: 16px 0 10px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.day-node { position: absolute; left: -25px; width: 12px; height: 12px; border: 2px solid var(--border); border-radius: 50%; background: var(--surface); }
+.history-day:first-child .day-node { border-color: var(--success); }
+.day-count { color: var(--subtle); font-size: 12px; font-weight: 400; }
+.history-day .history-list { margin: 0; }
+@media (max-width: 760px) { .history-timeline { padding-left: 20px; } .history-timeline::before { left: 5px; } .day-node { left: -21px; } }

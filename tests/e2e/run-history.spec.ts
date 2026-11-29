@@ -113,8 +113,11 @@ test("switching History categories keeps the previous results visible until the 
   const categories = history.getByRole("group", { name: "Filter by status" });
   try {
     await expect(history.getByRole("article")).toHaveCount(2);
-    const results = history.getByRole("list");
-    await results.evaluate(async (list) => { await Promise.all(list.getAnimations().map((animation) => animation.finished)); });
+    // The results block (the day-grouped timeline) must not move while new results load.
+    const results = history.locator(".history-results");
+    await results.evaluate(async (block) => {
+      await Promise.all(block.getAnimations({ subtree: true }).map((animation) => animation.finished));
+    });
     const top = (await results.boundingBox())?.y;
     await categories.getByRole("button", { name: "Needs you" }).click();
     await expect(categories.getByRole("button", { name: "Needs you" })).toHaveAttribute("aria-pressed", "true");
