@@ -170,6 +170,36 @@ def test_worker_cleans_only_deleted_owners_artifacts(session_factory, tmp_path):
         assert session.get(Run, other.id).requested_by == OWNER + 1
 
 
+def test_deleting_and_signing_in_again_keeps_this_months_usage(session_factory):
+    from refactra.models import DeletedUsage
+    from refactra.usage_limits import UsageLimits, _now, month_start, monthly_cost, read_usage
+
+    run, _, context = prepare(session_factory)
+    with session_factory.begin() as session:
+        save_analysis_context(session, context)
+        enqueue_repository_analysis(session, run.id)
+    analyze_fixture_run(session_factory)  # Settles a real model cost for the run.
+    limits = UsageLimits.from_env()
+    with session_factory() as session:
+        before = read_usage(session, OWNER, limits)
+        month = month_start(_now(session))
+        spent = monthly_cost(session, month, OWNER)
+    assert before.runs_today == 1 and spent > 0
+    with session_factory.begin() as session:
+        assert delete_account(session, OWNER) == 1
+    with session_factory() as session:
+        after = read_usage(session, OWNER, limits)
+        stranger = read_usage(session, OWNER + 1, limits)
+        stored = session.scalars(select(DeletedUsage)).all()
+        assert monthly_cost(session, month, OWNER) == spent
+        assert monthly_cost(session, month, OWNER + 1) == 0
+    # The same GitHub account signing in again still has today's runs and this month's cost.
+    assert (after.runs_today, after.month_cost_usd) == (before.runs_today, before.month_cost_usd)
+    assert (stranger.runs_today, stranger.month_cost_usd) == (0, "0.00")
+    # Only a fingerprint is kept, never the user ID itself.
+    assert len(stored) == 1 and str(OWNER) not in stored[0].user_key
+
+
 def test_worker_prunes_only_old_artifacts(tmp_path):
     import os
     import time

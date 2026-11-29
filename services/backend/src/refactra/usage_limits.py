@@ -5,19 +5,21 @@ the reserved maximum while a call is unsettled. New runs are refused at submissi
 is reached; every model reservation also rechecks the owner's monthly cost (model_reservations).
 """
 
+import hmac
 import os
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from hashlib import sha256
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from refactra.github_auth import GitHubOAuthConfig
-from refactra.models import ModelReservation, Run
+from refactra.models import DeletedUsage, ModelReservation, Run
 from refactra.repository_access import RepositoryAccessPolicy
 
 # Same as repository_analysis_worker.WORKFLOW; importing it here would create an import cycle
@@ -85,14 +87,62 @@ def month_start(now: datetime) -> date:
     return now.date().replace(day=1)
 
 
+def usage_key(user_id: int) -> str:
+    """A keyed one-way fingerprint of a GitHub user ID, for usage that outlives an account."""
+    secret = os.getenv("REFACTRA_OAUTH_STATE_SECRET", "") or "refactra-development-usage"
+    return hmac.new(secret.encode(), f"usage:{user_id}".encode(), sha256).hexdigest()
+
+
+def _carried(session: Session, user_id: int) -> DeletedUsage | None:
+    return session.get(DeletedUsage, usage_key(user_id))
+
+
 def monthly_cost(session: Session, month: date, user_id: int | None = None) -> Decimal:
-    """Committed cost this month, for one user's runs or for everyone."""
+    """Committed cost this month, for one user's runs (including a deleted account's) or all."""
     statement = select(_spent()).where(ModelReservation.budget_month == month)
-    if user_id is not None:
-        statement = statement.join(Run, Run.id == ModelReservation.run_id).where(
-            Run.requested_by == user_id
+    if user_id is None:
+        return Decimal(session.scalar(statement))
+    statement = statement.join(Run, Run.id == ModelReservation.run_id).where(
+        Run.requested_by == user_id
+    )
+    total = Decimal(session.scalar(statement))
+    carried = _carried(session, user_id)
+    if carried is not None and carried.budget_month == month:
+        total += carried.cost_usd
+    return total
+
+
+def carry_over_usage(session: Session, user_id: int) -> None:
+    """Keep today's runs and this month's cost when an account is deleted.
+
+    Called before the account's runs lose their owner. Rows from earlier months are dropped.
+    """
+    now = _now(session)
+    month = month_start(now)
+    runs = _runs_today(session, user_id, now)
+    cost = monthly_cost(session, month, user_id)
+    carried = _carried(session, user_id)
+    if carried is None:
+        carried = DeletedUsage(user_key=usage_key(user_id))
+        session.add(carried)
+    carried.budget_month, carried.cost_usd = month, cost
+    carried.usage_day, carried.runs = now.date(), runs
+    session.flush()
+    session.execute(delete(DeletedUsage).where(DeletedUsage.budget_month < month))
+
+
+def _runs_today(session: Session, user_id: int, now: datetime) -> int:
+    runs = session.scalar(
+        select(func.count(Run.id)).where(
+            Run.requested_by == user_id,
+            Run.workflow_version == WORKFLOW,
+            func.timezone("UTC", Run.created_at) >= _day_start(now),
         )
-    return Decimal(session.scalar(statement))
+    )
+    carried = _carried(session, user_id)
+    if carried is not None and carried.usage_day == now.date():
+        runs += carried.runs
+    return runs
 
 
 class UsageRead(BaseModel):
@@ -113,13 +163,7 @@ def _resets(now: datetime) -> tuple[datetime, datetime]:
 def read_usage(session: Session, user_id: int, limits: UsageLimits) -> UsageRead:
     now = _now(session)
     day_reset, month_reset = _resets(now)
-    runs = session.scalar(
-        select(func.count(Run.id)).where(
-            Run.requested_by == user_id,
-            Run.workflow_version == WORKFLOW,
-            func.timezone("UTC", Run.created_at) >= _day_start(now),
-        )
-    )
+    runs = _runs_today(session, user_id, now)
     return UsageRead(
         runs_today=runs,
         daily_run_limit=limits.daily_runs,

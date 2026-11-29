@@ -49,6 +49,24 @@ class AuthSession(Base):
     github_refresh_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class DeletedUsage(Base):
+    """This month's usage of a deleted account, keyed by a one-way fingerprint of its user ID.
+
+    Deleting an account and signing in again must not reset the daily and monthly limits.
+    """
+
+    __tablename__ = "deleted_usage"
+    __table_args__ = (
+        CheckConstraint("runs >= 0 AND cost_usd >= 0", name="ck_deleted_usage_amounts"),
+    )
+
+    user_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    budget_month: Mapped[date] = mapped_column(Date)
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(14, 6))
+    usage_day: Mapped[date] = mapped_column(Date)
+    runs: Mapped[int] = mapped_column(Integer)
+
+
 class UserAccess(Base):
     """Invite status for users outside the operator list in REFACTRA_ALLOWED_GITHUB_USER_IDS."""
 

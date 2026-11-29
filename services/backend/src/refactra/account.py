@@ -83,6 +83,10 @@ def delete_account(session: Session, user_id: int) -> int:
         if getattr(exc.orig, "sqlstate", None) == "55P03":  # lock_not_available
             raise RunInProgress() from exc
         raise
+    # Usage must survive deletion, or deleting and signing in again would reset the limits.
+    from refactra.usage_limits import carry_over_usage
+
+    carry_over_usage(session, user_id)
     if run_ids:
         results = select(RunCandidateResult.id).where(RunCandidateResult.run_id.in_(run_ids))
         # Children before parents: the foreign keys do not cascade.
