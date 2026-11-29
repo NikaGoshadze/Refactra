@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from refactra.account import clean_deleted_artifacts
+from refactra.account import clean_deleted_artifacts, prune_old_artifacts
 from refactra.candidate_validation_worker import process_candidate_validation
 from refactra.config import Settings
 from refactra.db import make_engine, sessions
@@ -252,6 +252,12 @@ def main():
         if args.repository_workflow:
             kinds.extend((GENERATE_PLAN, PREPARE_SNAPSHOT, "START"))
     workflow = "mock-v0.1" if mode == "mock" else WORKFLOW
+    try:
+        retention_days = max(1, int(os.getenv("REFACTRA_ARTIFACT_RETENTION_DAYS", "14")))
+    except ValueError:
+        raise SystemExit(
+            "REFACTRA_ARTIFACT_RETENTION_DAYS must be a whole number of days."
+        ) from None
     engine = make_engine(settings.database_url)
     session_factory = sessions(engine)
     # Queued runs of invited users (not only listed owners) keep passing access re-checks.
@@ -303,13 +309,19 @@ def main():
             if args.candidate_artifacts:
                 reconcile_validation_containers(session_factory)
             last_beat = monotonic()
-            next_cleanup = last_beat
+            next_cleanup = next_prune = last_beat
             logger.info(json.dumps({"event": "worker_started", "mode": mode}))
             while not stopped.is_set():
                 guard.execute(text("SELECT 1"))  # Loss of the lock connection stops this worker.
                 if args.candidate_artifacts and monotonic() >= next_cleanup:
                     clean_deleted_artifacts(session_factory, args.candidate_artifacts)
                     next_cleanup = monotonic() + 60
+                if args.candidate_artifacts and monotonic() >= next_prune:
+                    # Old prepared commits are rebuilt on demand, so pruning only frees disk.
+                    removed = prune_old_artifacts(args.candidate_artifacts, retention_days)
+                    if removed:
+                        logger.info(json.dumps({"event": "artifacts_pruned", "count": removed}))
+                    next_prune = monotonic() + 3600
                 if monotonic() - last_beat >= HEARTBEAT_INTERVAL_SECONDS:
                     record_heartbeat(session_factory, worker_id, mode)
                     last_beat = monotonic()

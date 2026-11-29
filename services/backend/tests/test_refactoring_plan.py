@@ -476,7 +476,8 @@ def test_plan_readiness_reports_unknown_checks_without_blocking_approval(proposa
 
 @pytest.mark.parametrize(
     ("valid", "legacy_state"),
-    [(True, None), (False, None), (True, "settled"), (True, "held")],
+    # "retry": the first plan breaks a structure rule and the single retry fixes it.
+    [(True, None), (False, None), ("retry", None), (True, "settled"), (True, "held")],
 )
 def test_operator_plan_uses_saved_inputs_and_one_paid_receipt(
     session_factory, proposal, monkeypatch, tmp_path, valid, legacy_state
@@ -520,20 +521,28 @@ def test_operator_plan_uses_saved_inputs_and_one_paid_receipt(
             "schema": PlanProposal.model_json_schema(),
         }
         context = json.loads(body["input"])
+        retrying = "previous_attempt_problem" in context
+        if retrying:
+            assert context["previous_attempt_problem"] == (
+                "Validation checks must reference criteria in the same plan."
+            )
         assert context["saved_analysis"] == "src/cart.py:1 needs review"
         assert context["base_sha"] == run.base_sha
         if request.url.path.endswith("/input_tokens"):
             return httpx.Response(
                 200, json={"object": "response.input_tokens", "input_tokens": 500}
             )
+        current = planner.plan_retry_attempt_id(run.id) if retrying else attempt_id
         with session_factory() as session:
-            assert session.get(ModelReservation, attempt_id).settled_at is None
-        assert body["input"] == requests[0]["input"] and body["tools"] == []
+            assert session.get(ModelReservation, current).settled_at is None
+        # Each generation sends exactly the input its own token count was reserved for.
+        assert body["input"] == requests[-2]["input"] and body["tools"] == []
         payload = response()
-        if not valid:
+        sent = json.loads(json.dumps(proposal))
+        if valid is False or (valid == "retry" and not retrying):
             # This shape can satisfy the provider schema but still violates a local rule.
-            proposal["validation_checks"][0]["criteria_ids"] = ["AC-unknown"]
-        payload["output"][0]["content"][0]["text"] = json.dumps(proposal)
+            sent["validation_checks"][0]["criteria_ids"] = ["AC-unknown"]
+        payload["output"][0]["content"][0]["text"] = json.dumps(sent)
         return httpx.Response(200, json=payload)
 
     provider = OpenAIAnalysisProvider("fixture", httpx.MockTransport(model))
@@ -581,7 +590,10 @@ def test_operator_plan_uses_saved_inputs_and_one_paid_receipt(
             planner.generate_initial_plan(session_factory, run.id, provider)
         with pytest.raises(planner.PlanGenerationError, match="cannot be resent"):
             planner.generate_initial_plan(session_factory, run.id, provider)
-    assert len(requests) == 2  # Count and generation, even when the command is repeated.
+    # Count and generation per attempt, even when the command is repeated; at most one retry.
+    assert len(requests) == (2 if valid is True else 4)
     with session_factory() as session:
         assert session.get(ModelReservation, attempt_id).settled_at is not None
-        assert (load_refactoring_plan(session, run.id) is not None) == valid
+        retry = session.get(ModelReservation, planner.plan_retry_attempt_id(run.id))
+        assert (retry is not None and retry.settled_at is not None) == (valid is not True)
+        assert (load_refactoring_plan(session, run.id) is not None) == bool(valid)

@@ -24,12 +24,14 @@ from refactra.openai_analysis import (
 )
 from refactra.planning_request import missing_delete_proposal
 from refactra.refactoring_plan import (
+    PLAN_RETRY_EVENT,
     PLAN_RULE_MESSAGES,
     PlanContent,
     PlanProposal,
     evaluate_plan_readiness,
     load_plan_feedback,
     load_refactoring_plan,
+    plan_retry_attempt_id,
     save_refactoring_plan,
 )
 from refactra.repository_analysis_worker import (
@@ -92,9 +94,10 @@ def generate_initial_plan(
 
     plan = None
     schema_error = None
+    broken_rule = None
 
     def save_response(session, result):
-        nonlocal plan, schema_error
+        nonlocal plan, schema_error, broken_rule
         try:
             proposal = PlanProposal.model_validate_json(result.text)
         except ValidationError as error:
@@ -105,7 +108,8 @@ def generate_initial_plan(
                 first["type"] == "value_error"
                 and str(first["msg"]).removeprefix("Value error, ") in PLAN_RULE_MESSAGES
             ):
-                schema_error = f"value_error: {str(first['msg']).removeprefix('Value error, ')}"
+                broken_rule = str(first["msg"]).removeprefix("Value error, ")
+                schema_error = f"value_error: {broken_rule}"
         else:
             plan = save_refactoring_plan(
                 session,
@@ -124,6 +128,33 @@ def generate_initial_plan(
         check_admission=check_admission,
         save_response=save_response,
     )
+    if schema_error and broken_rule and not feedback_id:
+        # One more budgeted attempt, told which fixed rule the first plan broke. The event is
+        # committed first, so the retry's reservation and request are built from the same state.
+        workflow_log(
+            "plan_response_invalid", warning=True, run_id=run_id, reason=schema_error, retry=True
+        )
+        retry_id = plan_retry_attempt_id(run_id)
+        with session_factory.begin() as session:
+            if session.get(ModelReservation, retry_id) is not None:
+                raise PlanGenerationError("A plan retry is already recorded. It cannot be resent.")
+            session.add(
+                RunEvent(
+                    run_id=run_id,
+                    event_type=PLAN_RETRY_EVENT,
+                    payload={"attempt_id": str(retry_id), "rule": broken_rule},
+                )
+            )
+        schema_error = broken_rule = None
+        execute_read_only_analysis(
+            session_factory,
+            run_id,
+            retry_id,
+            provider,
+            planning=True,
+            check_admission=check_admission,
+            save_response=save_response,
+        )
     if schema_error:
         workflow_log("plan_response_invalid", warning=True, run_id=run_id, reason=schema_error)
         raise PlanGenerationError(
