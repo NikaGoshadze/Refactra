@@ -24,6 +24,7 @@ from refactra.openai_analysis import (
 )
 from refactra.planning_request import missing_delete_proposal
 from refactra.refactoring_plan import (
+    PLAN_RULE_MESSAGES,
     PlanContent,
     PlanProposal,
     evaluate_plan_readiness,
@@ -97,8 +98,14 @@ def generate_initial_plan(
         try:
             proposal = PlanProposal.model_validate_json(result.text)
         except ValidationError as error:
-            # Only the validator's type is safe to include in operator output.
-            schema_error = error.errors(include_input=False, include_context=False)[0]["type"]
+            # Only the validator's type, or for our own rules their fixed message, is safe to log.
+            first = error.errors(include_input=False, include_context=False)[0]
+            schema_error = first["type"]
+            if (
+                first["type"] == "value_error"
+                and str(first["msg"]).removeprefix("Value error, ") in PLAN_RULE_MESSAGES
+            ):
+                schema_error = f"value_error: {str(first['msg']).removeprefix('Value error, ')}"
         else:
             plan = save_refactoring_plan(
                 session,
