@@ -22,7 +22,8 @@ x-backend: &backend
     context: ..
     dockerfile: services/backend/Dockerfile
     target: runtime
-  env_file: /etc/refactra/refactra.env
+  # Only the database address by default; the API adds the shared settings below. The OpenAI
+  # key lives in /etc/refactra/worker.env, which no container reads.
   environment: &backend-environment
     # Containers reach PostgreSQL by service name; the host worker uses the loopback port.
     REFACTRA_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
@@ -58,6 +59,7 @@ services:
   api:
     <<: *backend
     command: [uv, run, --no-sync, uvicorn, refactra.api:app, --host, 0.0.0.0, --port, "8000"]
+    env_file: /etc/refactra/refactra.env
     volumes:
       # Same path as on the host, so one settings file serves the API and the host worker.
       - type: bind
