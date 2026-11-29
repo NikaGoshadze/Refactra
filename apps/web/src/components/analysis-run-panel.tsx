@@ -1,7 +1,9 @@
 "use client";
 
+import { GitBranchIcon, LightBulbIcon, SparkleFillIcon } from "@primer/octicons-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SavedPlanPanel } from "@/components/saved-plan-panel";
+import { IdChip, Working } from "@/components/working";
 import { request } from "@/lib/api";
 import { nextUnchanged, pollDelay } from "@/lib/polling";
 
@@ -20,6 +22,14 @@ const statusLabel: Record<RunStatus, string> = {
   NEEDS_HUMAN_REVIEW: "Preparing plan…",
   FAILED: "Analysis failed",
 };
+// One click fills the task box; each is a small, behaviour-preserving refactor.
+const EXAMPLES = [
+  { label: "Extract duplicated logic", task: "Extract the duplicated logic into a shared helper while preserving behavior, and add tests for the helper." },
+  { label: "Split a long function", task: "Split the longest function into smaller, well-named functions without changing its behavior." },
+  { label: "Add type hints", task: "Add type hints to the public functions in the main module without changing behavior." },
+  // Stays inside one file: "unused" across files needs references the model may not see.
+  { label: "Remove unused imports", task: "Remove unused imports from the main module without changing behavior, keeping all existing tests passing." },
+];
 const isActive = (status: RunStatus) => status === "CREATED" || status === "ANALYZING";
 
 function errorMessage(error: unknown, timeoutMessage: string, fallback: string) {
@@ -29,9 +39,10 @@ function errorMessage(error: unknown, timeoutMessage: string, fallback: string) 
 
 export function AnalysisRunPanel({
   repositoryId, defaultBranch, branches = [], branchesTruncated = false, preferredBranch = null, initialTask = "",
+  onRunStarted,
 }: {
   repositoryId: number; defaultBranch: string; branches?: string[]; branchesTruncated?: boolean;
-  preferredBranch?: string | null; initialTask?: string;
+  preferredBranch?: string | null; initialTask?: string; onRunStarted?: () => void;
 }) {
   // A complete list becomes a dropdown with the default branch first; otherwise type the name.
   const branchOptions = branchesTruncated || branches.length === 0 ? null
@@ -110,6 +121,7 @@ export function AnalysisRunPanel({
     setStatusError(null);
     setTarget(next);
     setRetry((value) => value + 1);
+    onRunStarted?.();
   }
 
   function openSavedRun(event: FormEvent<HTMLFormElement>) {
@@ -152,47 +164,59 @@ export function AnalysisRunPanel({
 
   return (
     <section className="repository-card analysis-card" aria-labelledby="analysis-title">
-      <h2 id="analysis-title">Repository analysis</h2>
+      <h2 id="analysis-title">Describe the change</h2>
+      <p className="repository-subtitle">Refactra reads the repository and proposes a plan. Nothing changes until you approve it.</p>
       {capabilityError ? <p role="alert">{capabilityError}</p>
-        : available === null ? <p role="status">Checking analysis availability…</p>
+        : available === null ? <>
+          <p className="sr-only" role="status">Checking analysis availability…</p>
+          <div className="skeleton-composer" aria-hidden="true"><span /><span /><span /></div>
+        </>
         : !available ? <p>Repository analysis is disabled.</p>
         : <form onSubmit={submit}>
           {!workerAvailable && <p role="status">
             No analysis worker is running. Submitted runs wait in the queue until one starts.
           </p>}
-          <label htmlFor="analysis-branch">Base branch</label>
-          {branchOptions
-            ? <select id="analysis-branch" value={branch} required disabled={busy || tracking}
-              onChange={(event) => setBranch(event.target.value)}>
-              {branchOptions.map((name) => <option key={name} value={name}>{name}</option>)}
-            </select>
-            : <input id="analysis-branch" value={branch} maxLength={255} required disabled={busy || tracking}
-              onChange={(event) => setBranch(event.target.value)} />}
-          <label htmlFor="analysis-task">What would you like to refactor?</label>
-          <textarea id="analysis-task" value={task} maxLength={4000} rows={4} required disabled={busy || tracking}
-            onChange={(event) => setTask(event.target.value)} />
-          <button className="primary-button" type="submit" disabled={busy || tracking || !branch.trim() || !task.trim()}>
-            {busy ? "Preparing analysis…" : "Start analysis"}
+          <div className="branch-picker">
+            <GitBranchIcon size={16} aria-hidden="true" />
+            <label className="sr-only" htmlFor="analysis-branch">Base branch</label>
+            {branchOptions
+              ? <select id="analysis-branch" value={branch} required disabled={busy || tracking}
+                onChange={(event) => setBranch(event.target.value)}>
+                {branchOptions.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+              : <input id="analysis-branch" value={branch} maxLength={255} required disabled={busy || tracking}
+                onChange={(event) => setBranch(event.target.value)} />}
+          </div>
+          <div className="task-box">
+            <label htmlFor="analysis-task">What would you like to refactor?</label>
+            <textarea id="analysis-task" value={task} maxLength={4000} rows={5} required disabled={busy || tracking}
+              placeholder="For example: extract the duplicated price calculation in cart.py into a helper and test it."
+              onChange={(event) => setTask(event.target.value)} />
+            <div className="task-footer">
+              <span><LightBulbIcon size={12} aria-hidden="true" />Name the files or behaviour that matter. Small, focused tasks work best.</span>
+              <span className="task-count">{task.length}/4000</span>
+            </div>
+          </div>
+          <div className="examples" aria-label="Example tasks" role="group">
+            {EXAMPLES.map((example) => <button key={example.label} type="button" className="example-chip"
+              disabled={busy || tracking} onClick={() => setTask(example.task)}>{example.label}</button>)}
+          </div>
+          <button className="primary-button generate-button" type="submit" disabled={busy || tracking || !branch.trim() || !task.trim()}>
+            <SparkleFillIcon size={16} aria-hidden="true" className={busy ? "spin" : undefined} />
+            {busy ? "Starting…" : tracking ? "Generating plan…" : "Generate plan"}
           </button>
         </form>}
       {submissionError && <p className="error-box" role="alert">{submissionError}</p>}
-      <details className="saved-run">
-        <summary>Open a saved run</summary>
-        <form onSubmit={openSavedRun}>
-          <label htmlFor="saved-run-id">Run ID</label>
-          <input id="saved-run-id" name="run-id" pattern={RUN_ID_PATTERN} required disabled={busy}
-            title="Enter the run UUID" />
-          <button className="repository-check" type="submit" disabled={busy}>Open run</button>
-        </form>
-      </details>
       {runId && <>
-        <dl className="repository-details">
-          <div><dt>Run ID</dt><dd><code>{runId}</code></dd></div>
-          {revision?.base_branch && <div><dt>Branch</dt><dd>{revision.base_branch}</dd></div>}
-          {revision?.base_sha && <div><dt>Pinned commit</dt><dd><code>{revision.base_sha}</code></dd></div>}
-        </dl>
-        {!statusError && run?.status !== "NEEDS_HUMAN_REVIEW" &&
-          <p role="status">{run ? statusLabel[run.status] : "Checking run status…"}</p>}
+        <div className="run-chips">
+          <IdChip label="Run" value={runId} length={8} />
+          {revision?.base_branch && <span className="id-chip"><GitBranchIcon size={12} aria-hidden="true" /><code>{revision.base_branch}</code></span>}
+          {revision?.base_sha && <IdChip label="Commit" value={revision.base_sha} />}
+        </div>
+        {!statusError && run?.status !== "NEEDS_HUMAN_REVIEW" && (run?.status === "FAILED"
+          ? <p role="status">{statusLabel.FAILED}</p>
+          : <Working title="Preparing your plan"
+            detail="Reading the repository and choosing what to change. This can take a minute or two." />)}
         {statusError && <div className="error-box">
           <p role="alert">{statusError}</p>
           <button type="button" onClick={() => { setStatusError(null); setRetry((value) => value + 1); }}>
@@ -202,6 +226,15 @@ export function AnalysisRunPanel({
         {run?.stop_reason && <p className="error-box" role="alert">{run.stop_reason.message}</p>}
         {run?.status === "NEEDS_HUMAN_REVIEW" && <SavedPlanPanel key={runId} runId={runId} />}
       </>}
+      <details className="saved-run">
+        <summary>Open a saved run</summary>
+        <form onSubmit={openSavedRun}>
+          <label htmlFor="saved-run-id">Run ID</label>
+          <input id="saved-run-id" name="run-id" pattern={RUN_ID_PATTERN} required disabled={busy}
+            title="Enter the run UUID" />
+          <button className="repository-check" type="submit" disabled={busy}>Open run</button>
+        </form>
+      </details>
     </section>
   );
 }
