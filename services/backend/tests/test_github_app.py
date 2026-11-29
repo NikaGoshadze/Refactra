@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from time import time
 
@@ -8,7 +9,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
-from refactra.github_app import AppNotInstalled, GitHubAppClient, GitHubAppError
+from refactra.github_app import AppCache, AppNotInstalled, GitHubAppClient, GitHubAppError
 
 
 @pytest.fixture(scope="module")
@@ -210,3 +211,75 @@ def test_installation_lookup_is_signed_and_reports_a_missing_app(private_key):
         assert "sensitive" not in str(error.value)
     with pytest.raises(ValueError):
         client.repository_installation(0)
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def cached_app(private_key, handler, cache):
+    return replace(app(private_key, handler), cache=cache)
+
+
+def test_a_shared_cache_reuses_installations_and_tokens_until_they_age(private_key):
+    requests, lifetime = [], {"minutes": 60}
+
+    def handler(request):
+        requests.append(request.url.path)
+        if request.url.path.endswith("/installation"):
+            if request.url.path == "/repositories/43/installation":
+                return httpx.Response(404)
+            return httpx.Response(200, json={"id": 7})
+        body = token_response()
+        body["permissions"] = json.loads(request.content)["permissions"]
+        expires = datetime.now(UTC) + timedelta(minutes=lifetime["minutes"])
+        body["expires_at"] = expires.isoformat()
+        return httpx.Response(201, json=body)
+
+    clock = Clock()
+    cache = AppCache(clock=clock)
+    client = cached_app(private_key, handler, cache)
+    assert client.repository_installation(42) == client.repository_installation(42) == 7
+    assert requests == ["/repositories/42/installation"]
+    # A missing App is never cached, so a fresh install is seen at once.
+    for _ in range(2):
+        with pytest.raises(AppNotInstalled):
+            client.repository_installation(43)
+    assert requests.count("/repositories/43/installation") == 2
+    clock.now += AppCache.INSTALLATION_TTL_SECONDS
+    client.repository_installation(42)
+    assert requests.count("/repositories/42/installation") == 2
+
+    token = client.mint_read_token(7, 42)
+    assert client.mint_read_token(7, 42) is token
+    # Another permission set gets its own token.
+    assert client.mint_push_token(7, 42) is not token
+    assert requests.count("/app/installations/7/access_tokens") == 2
+    # A token close to expiry is replaced rather than handed out.
+    lifetime["minutes"] = 5
+    client.mint_pull_request_token(7, 42)
+    client.mint_pull_request_token(7, 42)
+    assert requests.count("/app/installations/7/access_tokens") == 4
+
+    cache.forget(42)
+    client.repository_installation(42)
+    client.mint_read_token(7, 42)
+    assert requests.count("/repositories/42/installation") == 3
+    assert requests.count("/app/installations/7/access_tokens") == 5
+
+
+def test_without_a_cache_every_call_asks_github(private_key):
+    requests = []
+
+    def handler(request):
+        requests.append(request.url.path)
+        return httpx.Response(200, json={"id": 7})
+
+    client = app(private_key, handler)
+    client.repository_installation(42)
+    client.repository_installation(42)
+    assert len(requests) == 2

@@ -16,7 +16,13 @@ import httpx
 from fastapi import HTTPException
 
 from refactra.auth_sessions import GitHubIdentity
-from refactra.github_app import AppNotInstalled, GitHubAppClient, InstallationToken
+from refactra.github_app import (
+    AppCache,
+    AppNotInstalled,
+    GitHubAppClient,
+    GitHubAppError,
+    InstallationToken,
+)
 from refactra.github_repository_access import require_github_write_access
 from refactra.models import Run
 from refactra.repository_access import RepositoryAccessPolicy
@@ -103,13 +109,14 @@ class RepositoryAuthorizer:
     ):
         self.transport = transport
         self.read_cache = read_cache or ReadAccessCache()
+        self.app_cache = AppCache()
 
-    def _app(self) -> GitHubAppClient:
+    def _app(self, *, cached: bool = False) -> GitHubAppClient:
         client_id = os.environ["REFACTRA_GITHUB_CLIENT_ID"].strip()
         if not client_id:
             raise ValueError("Invalid App configuration")
         key = Path(os.environ["REFACTRA_GITHUB_PRIVATE_KEY_PATH"]).read_bytes()
-        return GitHubAppClient(client_id, key, self.transport)
+        return GitHubAppClient(client_id, key, self.transport, self.app_cache if cached else None)
 
     def for_session(
         self,
@@ -132,8 +139,7 @@ class RepositoryAuthorizer:
         if type(repository_id) is not int or repository_id <= 0:
             raise HTTPException(403, REPOSITORY_DENIED)
 
-        def check() -> RepositoryGrant:
-            app = self._app()
+        def verify(app: GitHubAppClient) -> RepositoryGrant:
             try:
                 installation_id = app.repository_installation(repository_id)
             except AppNotInstalled:
@@ -142,6 +148,24 @@ class RepositoryAuthorizer:
                 raise HTTPException(403, INSTALLATION_CHANGED)
             token = require_github_write_access(app, installation_id, repository_id, identity)
             return RepositoryGrant(identity, installation_id, app, token)
+
+        def check() -> RepositoryGrant:
+            # Run routes know which installation to expect and ask GitHub afresh, so a moved
+            # repository is noticed on the next request; their reads already reuse a recent
+            # check. Picker and submission routes may reuse the installation lookup and token.
+            if expected_installation is not None:
+                return verify(self._app())
+            app = self._app(cached=True)
+            cached = self.app_cache.installation(app.client_id, repository_id) is not None
+            try:
+                return verify(app)
+            except (GitHubAppError, HTTPException):
+                if not cached:
+                    raise
+            # A failure or denial after a cached installation or token may only mean the App
+            # was removed or the repository moved. Ask GitHub afresh before answering.
+            self.app_cache.forget(repository_id)
+            return verify(app)
 
         if not reuse:
             return check()
