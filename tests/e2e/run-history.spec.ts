@@ -58,6 +58,96 @@ test("search sends the query and pages load more runs", async ({ page, context, 
   await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
 });
 
+test("History restores bookmark filters and clears them without carrying over the cursor", async ({ page, context, authProxy }, testInfo) => {
+  await signIn(context, authProxy.origin);
+  const calls: URLSearchParams[] = [];
+  await page.route("**/api/v1/runs?*", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    calls.push(params);
+    const failed = { ...RUN_HISTORY.runs[1], repository_full_name: "fixture/example", base_branch: "feature/cart" };
+    const empty = params.has("cursor") || params.get("repository") === "42";
+    const matches = params.has("status") ? [failed] : RUN_HISTORY.runs;
+    return route.fulfill({ json: { runs: empty ? [] : matches, next_cursor: empty ? null : "next-page" } });
+  });
+  await page.setViewportSize({ width: 1280, height: 840 });
+  await page.goto(`${authProxy.origin}/history?repository=1001132861&branch=feature%2Fcart&status=failed`);
+  const repository = page.getByRole("combobox", { name: "Repository", exact: true });
+  await expect(repository).toHaveValue("1001132861");
+  const branch = page.getByRole("combobox", { name: "Branch", exact: true });
+  await expect(branch).toHaveValue("feature/cart");
+  await expect(branch.locator("option")).toHaveText(["All branches", "feature/cart (1)", "main (1)"]);
+  await expect(page.getByRole("button", { name: "Failed", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => calls.at(-1)?.get("status")).toBe("failed");
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath("history-filters-desktop.png"), fullPage: true, animations: "disabled" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("history-filters-mobile.png"), fullPage: true, animations: "disabled" });
+
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect.poll(() => calls.at(-1)?.get("cursor")).toBe("next-page");
+  expect(calls.at(-1)?.get("branch")).toBe("feature/cart");
+  await repository.selectOption("42");
+  await expect(branch).toHaveValue("");
+  await expect.poll(() => calls.at(-1)?.get("repository")).toBe("42");
+  expect(calls.at(-1)?.has("cursor")).toBe(false);
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page).toHaveURL(`${authProxy.origin}/history`);
+  await expect.poll(() => calls.at(-1)?.toString()).toBe("limit=20");
+});
+
+test("switching History categories keeps the previous results visible until the new ones arrive", async ({ page, context, authProxy }, testInfo) => {
+  await signIn(context, authProxy.origin);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const needsYou = Promise.withResolvers<void>();
+  const published = Promise.withResolvers<void>();
+  await page.route("**/api/v1/runs?*", async (route) => {
+    const status = new URL(route.request().url()).searchParams.get("status");
+    if (status === "needs_you") await needsYou.promise;
+    if (status === "published") await published.promise;
+    const runs = status === "needs_you" ? [] : status === "published" ? RUN_HISTORY.runs.slice(0, 1) : RUN_HISTORY.runs;
+    await route.fulfill({ json: { runs, next_cursor: null } });
+  });
+  await page.goto(`${authProxy.origin}/history`);
+  const history = page.getByRole("region", { name: "Your runs" });
+  const categories = history.getByRole("group", { name: "Filter by status" });
+  try {
+    await expect(history.getByRole("article")).toHaveCount(2);
+    const results = history.getByRole("list");
+    await results.evaluate(async (list) => { await Promise.all(list.getAnimations().map((animation) => animation.finished)); });
+    const top = (await results.boundingBox())?.y;
+    await categories.getByRole("button", { name: "Needs you" }).click();
+    await expect(categories.getByRole("button", { name: "Needs you" })).toHaveAttribute("aria-pressed", "true");
+    await expect(history.getByRole("article")).toHaveCount(2);
+    await expect(history.locator(".history-skeleton")).toHaveCount(0);
+    await expect(history.getByText("Updating results…")).toBeVisible();
+    expect((await results.boundingBox())?.y).toBe(top);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath("history-filters-pending-mobile.png"), fullPage: true });
+    await page.setViewportSize({ width: 1280, height: 840 });
+    await page.screenshot({ path: testInfo.outputPath("history-filters-pending-desktop.png"), fullPage: true });
+    needsYou.resolve();
+
+    const empty = history.getByText("No runs match these filters.");
+    await expect(empty).toBeVisible();
+    await expect(empty).toHaveCSS("animation-name", "appear");
+    await categories.getByRole("button", { name: "Published" }).click();
+    await expect(empty).toBeVisible();
+    await expect(history.locator(".history-skeleton")).toHaveCount(0);
+    published.resolve();
+
+    await expect(history.getByRole("article")).toHaveCount(1);
+    await expect(history.getByText("Updating results…")).toHaveCount(0);
+    await expect(results).toHaveCSS("animation-name", "appear");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(results).toHaveCSS("animation-name", "none");
+    await expect(categories.getByRole("button", { name: "Published" })).toHaveCSS("transition-duration", "0s");
+  } finally {
+    needsYou.resolve();
+    published.resolve();
+  }
+});
+
 test("an empty history points to the workspace and stays usable on mobile", async ({ page, context, authProxy }) => {
   await signIn(context, authProxy.origin);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -76,6 +166,14 @@ test("the proxy forwards history reads with only the session cookie", async ({ a
   expect(authProxy.calls[0].url).toBe("/api/v1/runs?limit=5&q=cart");
   expect(authProxy.calls[0].headers.cookie).toBe("refactra_session=fixture-session");
   expect(authProxy.calls[0].headers.authorization).toBeUndefined();
+
+  const facets = await request.get(`${authProxy.origin}/api/v1/history/facets`, {
+    headers: { Cookie: "refactra_session=fixture-session; analytics=private", Authorization: "Bearer must-not-pass" },
+  });
+  expect(facets.status()).toBe(200);
+  expect(facets.headers()["cache-control"]).toBe("no-store");
+  expect(authProxy.calls[1].headers.cookie).toBe("refactra_session=fixture-session");
+  expect(authProxy.calls[1].headers.authorization).toBeUndefined();
 });
 
 test("the workspace sidebar shows recent runs and the remaining allowance", async ({ page, context, authProxy }) => {

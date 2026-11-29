@@ -114,6 +114,14 @@ def test_each_run_shows_its_furthest_stage(session_factory, proposal):
     assert float(found["planned"].cost_usd) > 0 and found["fresh"].cost_usd == "0.0000"
     assert found["planned"].repository_full_name == "fixture/repo"
     assert found["planned"].last_activity_at >= found["planned"].created_at
+    for status, expected in {
+        "needs_you": {"planned"},
+        "running": {"fresh", "publishing"},
+        "published": {"published"},
+        "failed": {"stopped", "broken", "no plan"},
+    }.items():
+        filtered, _ = stages(session_factory, status=status)
+        assert set(filtered) == expected
 
     with session_factory.begin() as session:
         approve_refactoring_plan(
@@ -159,6 +167,43 @@ def test_long_tasks_are_summarised(session_factory):
     _, page = stages(session_factory)
     summary = page.runs[0].task_summary
     assert len(summary) == 200 and summary.endswith("…") and "  " not in summary
+
+
+def test_history_filters_and_facets_apply_to_owned_runs(session_factory, client):
+    old, _, _ = prepare(session_factory, task_text="Older failed run")
+    prepare(session_factory, task_text="In progress")
+    new, _, _ = prepare(session_factory, task_text="Newer failed run")
+    with session_factory.begin() as session:
+        session.get(Run, old.id).status = "FAILED"
+        session.get(Run, new.id).status = "FAILED"
+        session.get(Run, new.id).base_branch = "feature/review"
+        create_repository_run(
+            session,
+            identity=GitHubIdentity(999, "someone-else"),
+            installation_id=77,
+            revision=RepositoryRevision(43, "other/private", "main", "main", "b" * 40),
+            task_text="Other user's run",
+        )
+    assert client.get("/api/v1/history/facets").status_code == 401
+    sign_in(session_factory, client)
+    options = {"status": "failed", "repository": 42, "q": "run", "limit": 1}
+    first = client.get("/api/v1/runs", params=options).json()
+    assert [item["run_id"] for item in first["runs"]] == [str(new.id)]
+    second = client.get("/api/v1/runs", params={**options, "cursor": first["next_cursor"]}).json()
+    assert [item["run_id"] for item in second["runs"]] == [str(old.id)]
+    assert second["next_cursor"] is None
+    branch = client.get("/api/v1/runs", params={**options, "branch": "feature/review"}).json()
+    assert [item["run_id"] for item in branch["runs"]] == [str(new.id)]
+    assert client.get("/api/v1/runs", params={"status": "invalid"}).status_code == 422
+    response = client.get("/api/v1/history/facets")
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {
+        "repositories": [{"repository_id": 42, "full_name": "fixture/repo", "runs": 3}],
+        "branches": [
+            {"repository_id": 42, "branch": "feature/review", "runs": 1},
+            {"repository_id": 42, "branch": "main", "runs": 2},
+        ],
+    }
 
 
 @pytest.fixture

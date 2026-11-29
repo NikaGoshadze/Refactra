@@ -8,13 +8,14 @@ import json
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, cast
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select, tuple_
+from sqlalchemy import Text, case, func, or_, select, tuple_
+from sqlalchemy import cast as sql_cast
 from sqlalchemy.orm import Session
 
 from refactra.github_auth import GitHubOAuthConfig
@@ -40,6 +41,13 @@ PLAN_FAILURE = "The worker could not generate a plan. Start the run again."
 Stage = Literal[
     "analyzing", "plan_ready", "generating", "ready_to_publish", "publishing", "published", "failed"
 ]
+HistoryStatus = Literal["needs_you", "running", "published", "failed"]
+STATUS_STAGES: dict[HistoryStatus, tuple[Stage, ...]] = {
+    "needs_you": ("plan_ready", "ready_to_publish"),
+    "running": ("analyzing", "generating", "publishing"),
+    "published": ("published",),
+    "failed": ("failed",),
+}
 MAX_PAGE = 50
 TASK_SUMMARY = 200
 
@@ -70,6 +78,100 @@ class RunHistoryPage(BaseModel):
     next_cursor: str | None
 
 
+class RepositoryFacet(BaseModel):
+    repository_id: int
+    full_name: str | None
+    runs: int
+
+
+class BranchFacet(BaseModel):
+    repository_id: int
+    branch: str
+    runs: int
+
+
+class RunFacets(BaseModel):
+    repositories: list[RepositoryFacet]
+    branches: list[BranchFacet]
+
+
+def run_facets(session: Session, user_id: int) -> RunFacets:
+    owned = (Run.requested_by == user_id, Run.workflow_version == WORKFLOW)
+    # Aggregate once at the branch level, then roll up the repository totals.
+    rows = session.execute(
+        select(
+            Run.github_repository_id,
+            Run.base_branch,
+            func.max(Run.repository_full_name),
+            func.count(Run.id),
+        )
+        .where(*owned)
+        .group_by(Run.github_repository_id, Run.base_branch)
+        .order_by(Run.github_repository_id, Run.base_branch)
+    )
+    repositories: dict[int, RepositoryFacet] = {}
+    branches = []
+    for repository_id, branch, full_name, count in rows:
+        repo = repositories.setdefault(
+            repository_id, RepositoryFacet(repository_id=repository_id, full_name=full_name, runs=0)
+        )
+        repo.runs += count
+        if repo.full_name is None:
+            repo.full_name = full_name
+        branches.append(BranchFacet(repository_id=repository_id, branch=branch, runs=count))
+    return RunFacets(
+        repositories=sorted(
+            repositories.values(), key=lambda repo: (-repo.runs, repo.repository_id)
+        ),
+        branches=branches,
+    )
+
+
+def _stage():
+    """Use the same evidence and precedence for the filter and the stage shown on a run."""
+    published_number = (
+        select(RunEvent.payload["pull_request_number"])
+        .where(RunEvent.run_id == Run.id, RunEvent.event_type == PUBLICATION_PR_OPENED)
+        .order_by(RunEvent.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    plan = select(1).where(RunPlan.run_id == Run.id).exists()
+    failed_plan = (
+        select(1)
+        .where(
+            RunCommand.run_id == Run.id,
+            RunCommand.kind == GENERATE_PLAN,
+            RunCommand.status == "FAILED",
+        )
+        .exists()
+    )
+    failed_candidate = (
+        select(1)
+        .where(
+            RunCommand.run_id == Run.id,
+            RunCommand.kind.in_(list(CANDIDATE_STAGES)),
+            RunCommand.status == "FAILED",
+        )
+        .exists()
+    )
+    return case(
+        # A JSON string containing digits retains its quotes when cast and fails the match.
+        (sql_cast(published_number, Text).op("~")(r"^-?[0-9]+$"), "published"),
+        (or_(Run.status == "FAILED", failed_candidate, failed_plan & ~plan), "failed"),
+        (
+            select(1)
+            .where(RunEvent.run_id == Run.id, RunEvent.event_type == PUBLICATION_APPROVED)
+            .exists(),
+            "publishing",
+        ),
+        (select(1).where(RunCandidateResult.run_id == Run.id).exists(), "ready_to_publish"),
+        (select(1).where(RunPlanApproval.run_id == Run.id).exists(), "generating"),
+        (plan, "plan_ready"),
+        else_="analyzing",
+    )
+
+
 def _encode_cursor(run: Run) -> str:
     raw = json.dumps([run.created_at.isoformat(), str(run.id)]).encode()
     return urlsafe_b64encode(raw).decode().rstrip("=")
@@ -92,8 +194,14 @@ def list_runs(
     limit: int = 20,
     cursor: str | None = None,
     query: str | None = None,
+    repository_id: int | None = None,
+    branch: str | None = None,
+    status: HistoryStatus | None = None,
 ) -> RunHistoryPage:
-    statement = select(Run).where(Run.requested_by == user_id, Run.workflow_version == WORKFLOW)
+    stage = _stage()
+    statement = select(Run, stage).where(
+        Run.requested_by == user_id, Run.workflow_version == WORKFLOW
+    )
     if query:
         pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         statement = statement.where(
@@ -102,22 +210,28 @@ def list_runs(
                 Run.repository_full_name.ilike(pattern, escape="\\"),
             )
         )
+    if repository_id is not None:
+        statement = statement.where(Run.github_repository_id == repository_id)
+    if branch is not None:
+        statement = statement.where(Run.base_branch == branch)
+    if status is not None:
+        statement = statement.where(stage.in_(STATUS_STAGES[status]))
     if cursor:
         created, run_id = _decode_cursor(cursor)
         statement = statement.where(tuple_(Run.created_at, Run.id) < tuple_(created, run_id))
-    runs = session.scalars(
+    runs = session.execute(
         statement.order_by(Run.created_at.desc(), Run.id.desc()).limit(limit + 1)
     ).all()
     page, more = runs[:limit], len(runs) > limit
     return RunHistoryPage(
-        runs=summarize_runs(session, page),
-        next_cursor=_encode_cursor(page[-1]) if more else None,
+        runs=summarize_runs(session, [(run, cast(Stage, stage)) for run, stage in page]),
+        next_cursor=_encode_cursor(page[-1][0]) if more else None,
     )
 
 
-def summarize_runs(session: Session, page: list[Run]) -> list[RunSummary]:
+def summarize_runs(session: Session, page: list[tuple[Run, Stage]]) -> list[RunSummary]:
     """Summaries for already-authorized runs, with a few batched queries per page."""
-    ids = [run.id for run in page]
+    ids = [run.id for run, _ in page]
     if not ids:
         return []
     revisions = dict(
@@ -126,14 +240,6 @@ def summarize_runs(session: Session, page: list[Run]) -> list[RunSummary]:
             .where(RunPlan.run_id.in_(ids))
             .group_by(RunPlan.run_id)
         ).all()
-    )
-    approved = set(
-        session.scalars(select(RunPlanApproval.run_id).where(RunPlanApproval.run_id.in_(ids)))
-    )
-    candidates = set(
-        session.scalars(
-            select(RunCandidateResult.run_id).where(RunCandidateResult.run_id.in_(ids)).distinct()
-        )
     )
     costs = dict(
         session.execute(
@@ -161,7 +267,7 @@ def summarize_runs(session: Session, page: list[Run]) -> list[RunSummary]:
         select(RunEvent.run_id, RunEvent.event_type, RunEvent.payload)
         .where(
             RunEvent.run_id.in_(ids),
-            RunEvent.event_type.in_(["RUN_STOPPED", PUBLICATION_APPROVED, PUBLICATION_PR_OPENED]),
+            RunEvent.event_type.in_(["RUN_STOPPED", PUBLICATION_PR_OPENED]),
         )
         .order_by(RunEvent.id)
     ):
@@ -179,49 +285,26 @@ def summarize_runs(session: Session, page: list[Run]) -> list[RunSummary]:
         ).all()
     )
 
-    # A failed first plan leaves the run itself waiting, so it needs its own lookup.
-    failed_plans = set(
-        session.scalars(
-            select(RunCommand.run_id).where(
-                RunCommand.run_id.in_(ids),
-                RunCommand.kind == GENERATE_PLAN,
-                RunCommand.status == "FAILED",
-            )
-        )
-    )
-
     summaries = []
-    for run in page:
+    for run, stage in page:
         seen = events.get(run.id, {})
         opened = seen.get(PUBLICATION_PR_OPENED)
         pull_request = None
         stop_reason = None
-        if opened and type(opened.get("pull_request_number")) is int:
-            stage: Stage = "published"
+        if stage == "published" and opened and type(opened.get("pull_request_number")) is int:
             pull_request = PullRequestLink(
                 number=opened["pull_request_number"], url=str(opened.get("pull_request_url", ""))
             )
-        elif run.status == "FAILED":
-            # Analysis records RUN_STOPPED on success too; only the status marks a failure.
-            stage = "failed"
-            code = seen.get("RUN_STOPPED", {}).get("code")
-            stop_reason = ANALYSIS_FAILURE_MESSAGES.get(code, "Analysis could not be completed.")
-        elif run.id in failed_commands:
-            stage = "failed"
-            stop_reason = CANDIDATE_STAGES[failed_commands[run.id]][1]
-        elif run.id in failed_plans and run.id not in revisions:
-            stage = "failed"
-            stop_reason = PLAN_FAILURE
-        elif PUBLICATION_APPROVED in seen:
-            stage = "publishing"
-        elif run.id in candidates:
-            stage = "ready_to_publish"
-        elif run.id in approved:
-            stage = "generating"
-        elif run.id in revisions:
-            stage = "plan_ready"
-        else:
-            stage = "analyzing"
+        elif stage == "failed":
+            if run.status == "FAILED":
+                code = seen.get("RUN_STOPPED", {}).get("code")
+                stop_reason = ANALYSIS_FAILURE_MESSAGES.get(
+                    code, "Analysis could not be completed."
+                )
+            elif run.id in failed_commands:
+                stop_reason = CANDIDATE_STAGES[failed_commands[run.id]][1]
+            else:
+                stop_reason = PLAN_FAILURE
         task = " ".join(run.task_text.split())
         summaries.append(
             RunSummary(
@@ -296,13 +379,14 @@ def _timeline_entry(kind: str, payload: dict, succeeded: bool) -> tuple[str, str
 
 def load_run_detail(session: Session, user_id: int, run_id: UUID) -> RunDetail | None:
     """The full record of one of the user's runs; the caller has rechecked access."""
-    run = session.scalar(
-        select(Run).where(
+    row = session.execute(
+        select(Run, _stage()).where(
             Run.id == run_id, Run.requested_by == user_id, Run.workflow_version == WORKFLOW
         )
-    )
-    if run is None:
+    ).one_or_none()
+    if row is None:
         return None
+    run, stage = row
     timeline = []
     for kind, payload, at in session.execute(
         select(RunEvent.event_type, RunEvent.payload, RunEvent.occurred_at)
@@ -314,7 +398,7 @@ def load_run_detail(session: Session, user_id: int, run_id: UUID) -> RunDetail |
         )
         if entry is not None:
             timeline.append(TimelineEntry(at=at, label=entry[0], link=entry[1]))
-    (summary,) = summarize_runs(session, [run])
+    (summary,) = summarize_runs(session, [(run, cast(Stage, stage))])
     return RunDetail(summary=summary, task_text=run.task_text, timeline=timeline)
 
 
@@ -328,6 +412,9 @@ def create_run_history_router(session_factory) -> APIRouter:
         limit: int = Query(20, ge=1, le=MAX_PAGE),
         cursor: str | None = Query(None, max_length=200),
         q: str | None = Query(None, max_length=100),
+        repository: int | None = Query(None, ge=1, le=2**63 - 1),
+        branch: str | None = Query(None, max_length=255),
+        status: HistoryStatus | None = None,
     ):
         try:
             with session_factory() as session:
@@ -335,7 +422,14 @@ def create_run_history_router(session_factory) -> APIRouter:
                     session, request.cookies.get(oauth.session_cookie_name)
                 )
                 page = list_runs(
-                    session, identity.user_id, limit=limit, cursor=cursor, query=(q or "").strip()
+                    session,
+                    identity.user_id,
+                    limit=limit,
+                    cursor=cursor,
+                    query=(q or "").strip(),
+                    repository_id=repository,
+                    branch=(branch or "").strip() or None,
+                    status=status,
                 )
         except HTTPException as exc:
             return JSONResponse(
@@ -344,5 +438,21 @@ def create_run_history_router(session_factory) -> APIRouter:
                 headers={"Cache-Control": "no-store"},
             )
         return JSONResponse(page.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
+
+    @router.get("/history/facets", response_model=RunFacets)
+    def history_facets(request: Request):
+        try:
+            with session_factory() as session:
+                identity = RepositoryAccessPolicy.from_env().require_allowed_user(
+                    session, request.cookies.get(oauth.session_cookie_name)
+                )
+                facets = run_facets(session, identity.user_id)
+        except HTTPException as exc:
+            return JSONResponse(
+                {"error": exc.detail},
+                status_code=exc.status_code,
+                headers={"Cache-Control": "no-store"},
+            )
+        return JSONResponse(facets.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
 
     return router

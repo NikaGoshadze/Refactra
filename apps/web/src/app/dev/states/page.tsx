@@ -1,5 +1,6 @@
 import { CheckCircleFillIcon, GitPullRequestDraftIcon, MarkGithubIcon } from "@primer/octicons-react";
 import { DiffView } from "@/components/diff-view";
+import { HistoryFiltersPreview } from "@/components/run-history";
 import { ActionLabel, FilePath, RichText, SimpleMarkdown } from "@/components/rich-text";
 import { IdChip, Spinner, StageList, Working } from "@/components/working";
 import { WorkspaceSteps } from "@/components/workspace-steps";
@@ -54,6 +55,10 @@ export default function StatesPage() {
       <h1>Screen states</h1>
       <p className="intro-copy">Sample data for reviewing the interface locally.</p>
     </header>
+    <section className="repository-card" aria-labelledby="history-preview">
+      <h2 id="history-preview">History filters</h2>
+      <HistoryFiltersPreview />
+    </section>
     <section className="repository-card" aria-labelledby="steps-preview">
       <h2 id="steps-preview">Workspace steps</h2>
       {[0, 1, 2, 3].map((step) => <WorkspaceSteps key={step} current={step} />)}

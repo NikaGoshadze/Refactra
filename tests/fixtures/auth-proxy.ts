@@ -194,6 +194,21 @@ export const test = base.extend<{}, { authProxy: Proxy }>({
         response.end(JSON.stringify(authenticated ? RUN_DETAIL
           : { error: { code: "authentication_required", message: "Sign in to access runs." } }));
         return;
+      } else if (route === "/api/v1/history/facets" && request.method === "GET") {
+        const authenticated = request.headers.cookie?.includes("refactra_session=fixture-session") ?? false;
+        response.writeHead(authenticated ? 200 : 401, { "Cache-Control": "public, max-age=3600" });
+        response.end(JSON.stringify(authenticated ? {
+          repositories: [
+            { repository_id: 1001132861, full_name: "fixture/example", runs: 2 },
+            { repository_id: 42, full_name: "fixture/other", runs: 1 },
+          ],
+          branches: [
+            { repository_id: 1001132861, branch: "main", runs: 1 },
+            { repository_id: 1001132861, branch: "feature/cart", runs: 1 },
+            { repository_id: 42, branch: "develop", runs: 1 },
+          ],
+        } : { error: { code: "authentication_required" } }));
+        return;
       } else if (route === "/api/v1/runs" && request.method === "GET") {
         const authenticated = request.headers.cookie?.includes("refactra_session=fixture-session") ?? false;
         response.writeHead(authenticated ? 200 : 401, { "Cache-Control": "public, max-age=3600" });
