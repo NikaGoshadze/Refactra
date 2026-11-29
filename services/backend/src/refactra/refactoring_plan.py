@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from hashlib import sha256
 from pathlib import PurePosixPath
 from typing import Annotated, Literal
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from pydantic import (
     AfterValidator,
@@ -50,6 +50,14 @@ UNKNOWN_CRITERION = "Validation checks must reference criteria in the same plan.
 PLAN_RULE_MESSAGES = frozenset(
     {NO_CHANGE_CHECKS, MISSING_CRITERIA, DUPLICATE_PATH, DUPLICATE_CRITERION, UNKNOWN_CRITERION}
 )
+# A first plan that breaks one of these rules gets one more budgeted attempt, told which rule.
+PLAN_RETRY_EVENT = "PLAN_RETRY_QUEUED"
+
+
+def plan_retry_attempt_id(run_id: UUID) -> UUID:
+    return uuid5(run_id, "repository:initial-plan:structured-v1:retry-1")
+
+
 VALIDATE_CANDIDATE = "VALIDATE_CANDIDATE"
 PLAN_FEEDBACK_REQUESTED = "PLAN_FEEDBACK_REQUESTED"
 PROTECTED_PYTHON_FILES = {"conftest.py", "setup.py", "sitecustomize.py", "usercustomize.py"}
