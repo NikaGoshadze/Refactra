@@ -127,7 +127,18 @@ def delete_account(session: Session, user_id: int) -> int:
             )
         )
     session.execute(delete(AuthSession).where(AuthSession.github_user_id == user_id))
-    session.execute(delete(UserAccess).where(UserAccess.github_user_id == user_id))
+    # Removed users stay removed: keep only their numeric ID and status, so deleting the account
+    # and signing in again cannot put them back on the waitlist.
+    session.execute(
+        delete(UserAccess).where(
+            UserAccess.github_user_id == user_id, UserAccess.status != "removed"
+        )
+    )
+    session.execute(
+        update(UserAccess)
+        .where(UserAccess.github_user_id == user_id)
+        .values(github_login="deleted")
+    )
     return len(run_ids)
 
 
