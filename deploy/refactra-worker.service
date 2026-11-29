@@ -13,25 +13,29 @@ User=refactra
 Group=refactra
 # The docker group lets the worker start sandboxed test containers.
 SupplementaryGroups=docker
-WorkingDirectory=/opt/refactra
+# Root owns /opt/refactra and its Python environment; the worker only reads them.
+WorkingDirectory=/var/lib/refactra
 EnvironmentFile=/etc/refactra/refactra.env
 # Worker-only settings (the OpenAI key); the API container never receives them.
 EnvironmentFile=/etc/refactra/worker.env
 # Without --candidate-source the worker reads each run's pinned commit from GitHub.
-# The environment is synced at deploy time (deploy/README.md), so start-up never changes it.
-ExecStart=/usr/local/bin/uv run --project /opt/refactra/services/backend --no-sync python -m refactra.worker --repository-workflow --candidate-artifacts /var/lib/refactra/artifacts
+# Root syncs the environment at deploy time (deploy/README.md); the worker runs its Python directly.
+ExecStart=/opt/refactra/services/backend/.venv/bin/python -m refactra.worker --repository-workflow --candidate-artifacts /var/lib/refactra/artifacts
 # Exit code 2 means invalid settings, which a restart cannot fix.
 Restart=on-failure
 RestartSec=10
 RestartPreventExitStatus=2
 StateDirectory=refactra
-# Hardening that still allows Docker access and the artifact directory.
+# Hardening that still allows Docker access and the state directory. The code is read-only even
+# if its ownership is changed by mistake, so a compromised worker cannot rewrite what it runs.
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=full
 ProtectHome=yes
+ReadOnlyPaths=/opt/refactra
 ReadWritePaths=/var/lib/refactra
-Environment=UV_CACHE_DIR=/var/lib/refactra/uv-cache
+# The code is read-only, so Python must not try to write bytecode next to it.
+Environment=PYTHONDONTWRITEBYTECODE=1
 
 [Install]
 WantedBy=multi-user.target
