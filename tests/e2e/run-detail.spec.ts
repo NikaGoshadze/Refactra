@@ -111,19 +111,16 @@ test("a run shows its title and can be renamed in place", async ({ page, authPro
   await page.route(`**${RUN_PATH}/timeline`, (route) => route.fulfill({
     json: { ...RUN_DETAIL, summary: { ...RUN_DETAIL.summary, title: "Extract the cart helper" } },
   }));
-  let sent: unknown = null;
-  await page.route(`**${RUN_PATH}`, (route) => {
-    if (route.request().method() !== "PATCH") return route.fallback();
-    sent = route.request().postDataJSON();
-    return route.fulfill({ json: { title: "Split the cart total" } });
-  });
+  // The rename goes through the real website proxy to the fixture API, not a browser stub.
   await page.goto(`${authProxy.origin}/runs/${RUN_ID}`);
   await expect(page.getByRole("heading", { name: "Extract the cart helper" })).toBeVisible();
   // The task stays visible under the title.
   await expect(page.locator(".run-task")).toContainText("Extract the cart calculation");
   await page.getByRole("button", { name: "Rename run" }).click();
-  await page.getByLabel("Run title").fill("Split the cart total");
+  await page.getByLabel("Run title").fill("  Split the cart total ");
   await page.getByRole("button", { name: "Save title" }).click();
   await expect(page.getByRole("heading", { name: "Split the cart total" })).toBeVisible();
-  expect(sent).toEqual({ title: "Split the cart total" });
+  const rename = authProxy.calls.find((call) => call.method === "PATCH");
+  expect(rename?.url).toBe(RUN_PATH);
+  expect(JSON.parse(rename!.body!)).toEqual({ title: "  Split the cart total " });
 });

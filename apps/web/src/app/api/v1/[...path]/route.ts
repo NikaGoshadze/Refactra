@@ -81,17 +81,23 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const isCheckWaiver = isRun && section === "result" && action === "waivers"
     && path.length === 4 && request.method === "POST";
   const isResultWrite = isPublicationApproval || isCheckWaiver;
-  const sessionOnly = isAccountDeletion || isRepository || isAnalysisSubmit || isRunRead || isPlanWrite || isResultWrite;
+  // PATCH runs/{id} renames the run; it is the only PATCH route.
+  const isRunRename = isRun && path.length === 2 && request.method === "PATCH";
+  const isSessionWrite = isAccountDeletion || isAnalysisSubmit || isPlanWrite || isResultWrite || isRunRename;
+  const sessionOnly = isSessionWrite || isRepository || isRunRead;
   // GET runs is the user's run history; POST runs submits a new analysis.
   const readAllowed = isRepository || isRunRead || isAnalysisSubmit || AUTH_READ_ROUTES.has(relative)
     || relative === "capabilities" || /^mock\/runs\/[0-9a-f-]{36}(\/events)?$/i.test(relative);
   const writeAllowed = isAccountDeletion || isAnalysisSubmit || isPlanWrite || isResultWrite
     || relative === "mock/runs" || relative === "auth/logout";
-  if (!(request.method === "GET" ? readAllowed : request.method === "POST" && writeAllowed)) {
+  const allowed = request.method === "GET" ? readAllowed
+    : request.method === "POST" ? writeAllowed
+    : isRunRename;
+  if (!allowed) {
     return NextResponse.json({ error: { code: "unavailable_route", message: "This route is not available in the foundation build." } }, { status: 404, headers: { "Cache-Control": "no-store" } });
   }
   let body: string | undefined;
-  if (request.method === "POST") {
+  if (request.method !== "GET") {
     try {
       body = await readBody(request, isPlan ? PLAN_BODY_LIMIT : BODY_LIMIT);
     } catch (error) {
@@ -109,7 +115,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
         .filter((item) => allowedCookies.has(item.slice(0, item.indexOf("=")))).join("; ");
       if (cookies) headers.set("Cookie", cookies);
     }
-    if (isAuth || isAccountDeletion || isAnalysisSubmit || isPlanWrite || isResultWrite) {
+    if (isAuth || isSessionWrite) {
       // Preserve browser-supplied values; inventing a trusted Origin would bypass CSRF checks.
       for (const name of ["Origin", "X-Refactra-CSRF"]) {
         const value = request.headers.get(name);
@@ -142,3 +148,4 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
 
 export const GET = proxy;
 export const POST = proxy;
+export const PATCH = proxy;
