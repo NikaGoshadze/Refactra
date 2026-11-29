@@ -13,7 +13,8 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
 | `Caddyfile` | HTTPS for the domain; webhooks go straight to the API |
 | `refactra-worker.service` | systemd unit for the host worker |
 | `backup.sh`, `refactra-backup.service`, `refactra-backup.timer` | nightly database backup, 14 days kept |
-| `refactra.env.example` | every production setting, with no values |
+| `refactra.env.example` | settings shared by the API and the worker, with no values |
+| `worker.env.example` | the OpenAI key, which only the worker reads |
 
 ## 1. Server and domain
 
@@ -81,11 +82,15 @@ sudo mkdir -p /etc/refactra
 sudo cp /opt/refactra/deploy/refactra.env.example /etc/refactra/refactra.env
 sudo chown root:refactra /etc/refactra/refactra.env && sudo chmod 640 /etc/refactra/refactra.env
 sudo nano /etc/refactra/refactra.env       # fill every value
+# The OpenAI key goes in its own file. Only the host worker reads it; the API container never does.
+sudo cp /opt/refactra/deploy/worker.env.example /etc/refactra/worker.env
+sudo chown root:refactra /etc/refactra/worker.env && sudo chmod 640 /etc/refactra/worker.env
+sudo nano /etc/refactra/worker.env         # REFACTRA_OPENAI_API_KEY
 # Copy the App's private key from your computer, then (10001 is the API container's user):
 sudo install -o 10001 -g refactra -m 440 github-app.pem /etc/refactra/github-app.pem
 ```
 
-`REFACTRA_DATABASE_URL` must repeat the PostgreSQL password; the API and website containers use their own internal address.
+`REFACTRA_DATABASE_URL` must repeat the PostgreSQL password; the API and website containers use their own internal address. The migration container receives only that database address; the API receives `refactra.env`.
 
 ## 3. GitHub App for production
 

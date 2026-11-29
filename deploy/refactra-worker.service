@@ -15,6 +15,8 @@ Group=refactra
 SupplementaryGroups=docker
 WorkingDirectory=/opt/refactra
 EnvironmentFile=/etc/refactra/refactra.env
+# Worker-only settings (the OpenAI key); the API container never receives them.
+EnvironmentFile=/etc/refactra/worker.env
 # Without --candidate-source the worker reads each run's pinned commit from GitHub.
 # The environment is synced at deploy time (deploy/README.md), so start-up never changes it.
 ExecStart=/usr/local/bin/uv run --project /opt/refactra/services/backend --no-sync python -m refactra.worker --repository-workflow --candidate-artifacts /var/lib/refactra/artifacts
