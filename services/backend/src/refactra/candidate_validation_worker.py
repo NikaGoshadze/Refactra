@@ -124,7 +124,7 @@ def _file_operation_candidate(session, run_id, plan, content, operation, artifac
 
 
 def process_candidate_validation(
-    session_factory, command_id: UUID, worker_id: str, *, source: Path, artifacts: Path
+    session_factory, command_id: UUID, worker_id: str, *, source: Path | None, artifacts: Path
 ) -> bool:
     with session_factory.begin() as session:
         command = _claimed_command(session, command_id, worker_id)

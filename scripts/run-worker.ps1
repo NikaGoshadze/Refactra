@@ -9,7 +9,7 @@ Any other exit restarts the worker after a delay that doubles up to 60 seconds a
 after five minutes of uptime. Press Ctrl+C to stop.
 
 .EXAMPLE
-.\scripts\run-worker.ps1 --repository-workflow --candidate-source $source --candidate-artifacts $artifacts
+.\scripts\run-worker.ps1 --repository-workflow --candidate-artifacts $artifacts
 #>
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$WorkerArgs)
 

@@ -175,7 +175,11 @@ def main():
         action="store_true",
         help="Process the full repository workflow with both artifact flags set.",
     )
-    parser.add_argument("--candidate-source", type=Path, help="Trusted local Git clone.")
+    parser.add_argument(
+        "--candidate-source",
+        type=Path,
+        help="Optional trusted local Git clone; without it the pinned commit is read from GitHub.",
+    )
     parser.add_argument(
         "--candidate-artifacts", type=Path, help="Directory for prepared artifacts."
     )
@@ -195,13 +199,13 @@ def main():
     if args.repository_workflow or args.candidate_source or args.candidate_artifacts:
         if not (
             (args.repository_candidate or args.repository_workflow)
-            and args.candidate_source
             and args.candidate_artifacts
-            and args.candidate_source.is_dir()
             and args.candidate_artifacts.is_dir()
+            and (args.candidate_source is None or args.candidate_source.is_dir())
         ):
             parser.error(
-                "Validation requires a candidate or workflow mode and both existing directories."
+                "Validation requires a candidate or workflow mode, an existing artifact directory"
+                " and, if given, an existing source clone."
             )
     try:
         require_production_ready("worker")

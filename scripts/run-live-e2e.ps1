@@ -6,8 +6,9 @@ Run the live end-to-end browser test: a real task from analysis to a draft pull 
 Uses the real stack, GitHub App and OpenAI, so each run costs model tokens and opens a draft
 pull request on the chosen repository (AI-Hub by default). The script:
 
-1. creates a disposable base branch at the pinned AI-Hub commit and fetches it into the clone;
-2. starts the protected stack and a host worker in repository-workflow mode;
+1. creates a disposable base branch at the pinned AI-Hub commit;
+2. starts the protected stack and a host worker in repository-workflow mode, which reads the
+   pinned commit from GitHub as in production (or from -Source, a local clone, when given);
 3. issues a test session for the allowlisted user (written to a file, never printed);
 4. runs tests/e2e-live with playwright.live.config.ts and checks the published draft PR;
 5. always revokes the session and stops the worker, and unless -KeepPullRequest is given,
@@ -23,7 +24,8 @@ Results, the worker log, the Playwright trace and screenshots go to .runtime/e2e
 param(
     # The repository to pick in the workspace; the App must be installed on it.
     [string]$Repository = 'NikaGoshadze/AI-Hub',
-    [string]$Source = '../AI-Hub',
+    # Optional trusted local clone for the worker; by default it reads commits from GitHub.
+    [string]$Source = '',
     [string]$BaseCommit = '82b3f25a17cf72cf25d92e0e9726818fcec8831d',
     [string]$Task,
     [switch]$AllowWaivers,
@@ -65,7 +67,7 @@ try {
     }
     $key = Join-Path $root '.runtime/secrets/github-app.pem'
     if (-not (Test-Path $key)) { throw 'The GitHub App key .runtime/secrets/github-app.pem is missing.' }
-    $Source = (Resolve-Path $Source).Path
+    if ($Source) { $Source = (Resolve-Path $Source).Path }
     New-Item -ItemType Directory -Path $runDir -Force | Out-Null
     $artifacts = (New-Item -ItemType Directory -Path (Join-Path $runDir 'artifacts') -Force).FullName
 
@@ -79,7 +81,9 @@ try {
         gh api "repos/$subject/git/refs" -f "ref=refs/heads/$baseBranch" -f "sha=$BaseCommit" > $null
     }
     $baseCreated = $true
-    Invoke-Checked 'Fetching the base branch' { git -C $Source fetch --quiet origin $baseBranch }
+    if ($Source) {
+        Invoke-Checked 'Fetching the base branch' { git -C $Source fetch --quiet origin $baseBranch }
+    }
 
     # This harness runs many times a day as the same user, so it raises the per-user limits for
     # its own stack unless they are set. REFACTRA_MONTHLY_USD, the overall budget, still applies.
@@ -100,8 +104,9 @@ try {
     $env:REFACTRA_GITHUB_PRIVATE_KEY_PATH = $key
     $workerArgs = @(
         '-NoProfile', '-File', (Join-Path $PSScriptRoot 'run-worker.ps1'),
-        '--repository-workflow', '--candidate-source', $Source, '--candidate-artifacts', $artifacts
+        '--repository-workflow', '--candidate-artifacts', $artifacts
     )
+    if ($Source) { $workerArgs += @('--candidate-source', $Source) }
     $worker = Start-Process pwsh -ArgumentList $workerArgs -PassThru -NoNewWindow `
         -RedirectStandardOutput $workerLog -RedirectStandardError "$workerLog.err"
     Write-Host "Worker started (log: $workerLog)."
@@ -144,7 +149,7 @@ try {
         if ($baseCreated) {
             gh api -X DELETE "repos/$subject/git/refs/heads/$baseBranch" *> $null
             if ($LASTEXITCODE -ne 0) { Write-Warning "Could not delete $baseBranch; delete it by hand." }
-            git -C $Source branch --quiet --delete --remotes "origin/$baseBranch" *> $null
+            if ($Source) { git -C $Source branch --quiet --delete --remotes "origin/$baseBranch" *> $null }
         }
         Write-Host 'Draft pull request and branches cleaned up.'
     } elseif ($KeepPullRequest) {

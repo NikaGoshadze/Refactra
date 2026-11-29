@@ -302,13 +302,13 @@ $env:REFACTRA_ENABLE_REPOSITORY_ANALYSIS = 'true'
 .\scripts\start-local.ps1 -RepositoryApi
 ```
 
-With a clone of the configured repository alongside Refactra, launch the worker on the Docker host and leave it running. Fetch your selected base branch in that clone so the worker can build the review commit from the pinned source.
+Launch the worker on the Docker host and leave it running. To build the review commit, it reads each run's pinned base commit from GitHub with a short-lived read token for that run's repository, so any repository with the App installed works. `--candidate-source` is optional: point it at a trusted local clone (with the base branch fetched) to read the commit from disk instead, as the live end-to-end test does.
 
 ```powershell
-$source = (Resolve-Path '../AI-Hub').Path
 $env:REFACTRA_GITHUB_PRIVATE_KEY_PATH = (Resolve-Path '.runtime/secrets/github-app.pem').Path
 $artifacts = (New-Item -ItemType Directory -Path '.runtime/demo-artifacts' -Force).FullName
-.\scripts\run-worker.ps1 --repository-workflow --candidate-source $source --candidate-artifacts $artifacts
+.\scripts\run-worker.ps1 --repository-workflow --candidate-artifacts $artifacts
+# Optional: add --candidate-source (Resolve-Path '../AI-Hub').Path to read commits from a local clone.
 ```
 
 1. Open [the local workspace](http://localhost:3000), sign in, and choose the repository in **Repository connection**.

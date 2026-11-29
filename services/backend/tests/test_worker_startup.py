@@ -150,6 +150,22 @@ def test_each_mode_claims_its_stages_in_order(
     assert recorded["reconciled"] == (1 if with_directories else 0)
 
 
+def test_the_workflow_worker_runs_without_a_local_clone(monkeypatch, database, recorded, tmp_path):
+    """On a server the worker reads each run's pinned commit from GitHub, so no clone is needed."""
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    run_main(
+        monkeypatch,
+        database,
+        "--once",
+        "--repository-workflow",
+        "--candidate-artifacts",
+        str(artifacts),
+    )
+    assert recorded["modes"] == ["repository_workflow"]
+    assert recorded["reconciled"] == 1
+
+
 @pytest.mark.parametrize(
     ("flags", "kind", "processor"),
     [

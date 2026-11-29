@@ -99,7 +99,6 @@ jobs:
           CLIENT_ID: ${{ vars.REFACTRA_GITHUB_CLIENT_ID }}
           ALLOWED_USER_IDS: ${{ vars.REFACTRA_ALLOWED_GITHUB_USER_IDS }}
         run: |
-          git clone --quiet "https://github.com/$SUBJECT_REPOSITORY.git" "$RUNNER_TEMP/AI-Hub"
           mkdir -p .runtime/secrets
           printf '%s\n' "$GITHUB_APP_PRIVATE_KEY" > .runtime/secrets/github-app.pem
           # The API container's non-root user reads the key through a read-only bind mount.
@@ -121,7 +120,8 @@ jobs:
           # The host worker starts check containers under gVisor and verifies the runtime.
           REFACTRA_VALIDATION_RUNTIME: runsc
         run: |
-          $options = @{ Source = "$env:RUNNER_TEMP/AI-Hub"; Repository = $env:SUBJECT_REPOSITORY }
+          # No local clone: the worker reads the pinned commit from GitHub, as in production.
+          $options = @{ Repository = $env:SUBJECT_REPOSITORY }
           if ($env:TASK) { $options.Task = $env:TASK }
           if ($env:KEEP_PULL_REQUEST -eq 'true') { $options.KeepPullRequest = $true }
           if ($env:ALLOW_WAIVERS -eq 'true') { $options.AllowWaivers = $true }
