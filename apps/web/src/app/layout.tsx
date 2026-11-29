@@ -4,6 +4,7 @@ import "@fontsource-variable/mona-sans";
 import "@fontsource/monaspace-neon/400.css";
 import "@fontsource/monaspace-neon/600.css";
 import "./globals.css";
+import { NavigationProgress } from "@/components/navigation-progress";
 
 export const metadata: Metadata = {
   title: "Refactra · Local workspace",
@@ -11,5 +12,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en"><body>{children}</body></html>;
+  return <html lang="en"><body><NavigationProgress />{children}</body></html>;
 }

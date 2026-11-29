@@ -1,4 +1,4 @@
-import { USER_REPOSITORIES, chooseRepository, test, expect } from "../fixtures/auth-proxy";
+import { USER_REPOSITORIES, chooseRepository, repositoryCard, signOut, test, expect } from "../fixtures/auth-proxy";
 
 const metadata = {
   repository_id: 1001132861, full_name: "fixture/example", default_branch: "main", access: "read-only",
@@ -16,6 +16,10 @@ async function signIn(context: import("@playwright/test").BrowserContext, origin
   await context.addCookies([{ name: "refactra_session", value: "fixture-session", url: origin, httpOnly: true }]);
 }
 
+function repositoryList(page: import("@playwright/test").Page) {
+  return repositoryCard(page).getByRole("list", { name: "Your repositories" });
+}
+
 test("signed-out visitors are sent to sign in and nothing is requested", async ({ page, authProxy }) => {
   await page.goto(authProxy.origin);
   await expect(page).toHaveURL(`${authProxy.origin}/sign-in`);
@@ -27,38 +31,58 @@ test("a signed-in user picks a writable repository and sign-out clears it", asyn
   await signIn(context, authProxy.origin);
   await page.setViewportSize({ width: 1280, height: 1000 });
   await page.goto(authProxy.origin);
-  const panel = page.getByRole("region", { name: "Repository connection" });
-  await expect(panel.getByRole("status")).toHaveText("Choose a repository to refactor.");
-  const select = panel.getByLabel("Repository", { exact: true });
-  await expect(select.locator("option")).toHaveText(["Choose a repository…", "fixture/example", "fixture/read-only (read-only)"]);
-  await expect(select.locator("option", { hasText: "fixture/read-only" })).toBeDisabled();
-  await expect(panel.getByRole("link", { name: "Install Refactra on more repositories" }))
+  const card = repositoryCard(page);
+  await expect(card.getByRole("heading", { name: "Choose a repository" })).toBeVisible();
+  const rows = repositoryList(page).getByRole("button");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText("fixture/example");
+  await expect(rows.nth(1)).toContainText("Read-only");
+  await expect(rows.nth(1)).toBeDisabled();
+  await expect(card.getByRole("link", { name: "Install on more repositories" }))
     .toHaveAttribute("href", USER_REPOSITORIES.install_url);
-  await expect(panel.getByRole("link", { name: "Choose which fixture repositories Refactra can access" }))
+  await expect(card.getByRole("link", { name: "Manage which fixture repositories Refactra can access" }))
     .toHaveAttribute("href", "https://github.com/settings/installations/7");
   await chooseRepository(page);
-  await expect(panel.locator(".repository-target")).toHaveText("fixture/example");
-  await expect(panel.getByRole("definition").filter({ hasText: "main" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Repository analysis" })).toBeVisible();
+  await expect(card.getByRole("heading", { name: "fixture/example" })).toBeVisible();
+  await expect(card.getByText("default branch main", { exact: false })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Describe the change" })).toBeVisible();
   expect(authProxy.calls.filter((call) => call.url === "/api/v1/repositories/1001132861")).toHaveLength(1);
   expect(await page.evaluate(() => document.cookie)).not.toContain("refactra_session");
   await page.screenshot({ path: testInfo.outputPath("repository-desktop.png"), fullPage: true });
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await signOut(page);
   await expect(page).toHaveURL(`${authProxy.origin}/sign-in`);
   await expect(page.getByText("fixture/example", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Repository analysis" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Describe the change" })).toHaveCount(0);
+});
+
+test("a repository checked once in this tab opens again without waiting", async ({ page, context, authProxy }) => {
+  await signIn(context, authProxy.origin);
+  await page.goto(authProxy.origin);
+  await chooseRepository(page);
+  await repositoryCard(page).getByRole("button", { name: "Change" }).click();
+  let checks = 0;
+  await page.route(repositoryUrl, async (route) => {
+    checks += 1;
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await route.fulfill({ json: metadata });
+  });
+  await repositoryList(page).getByRole("button", { name: /^fixture\/example/ }).click();
+  // The earlier result shows at once while a fresh check runs quietly.
+  await expect(repositoryCard(page).getByText("Write access verified", { exact: false })).toBeVisible({ timeout: 1000 });
+  await expect.poll(() => checks).toBe(1);
 });
 
 test("the filter narrows the repository list", async ({ page, context, authProxy }) => {
   await signIn(context, authProxy.origin);
   await page.goto(authProxy.origin);
-  const panel = page.getByRole("region", { name: "Repository connection" });
-  await panel.getByLabel("Filter repositories").fill("READ");
-  await expect(panel.getByLabel("Repository", { exact: true }).locator("option"))
-    .toHaveText(["Choose a repository…", "fixture/read-only (read-only)"]);
+  await repositoryCard(page).getByLabel("Filter repositories").fill("READ");
+  await expect(repositoryList(page).getByRole("button")).toHaveCount(1);
+  await expect(repositoryList(page).getByRole("button")).toContainText("fixture/read-only");
+  await repositoryCard(page).getByLabel("Filter repositories").fill("nothing-matches");
+  await expect(repositoryCard(page).getByText("No repository matches", { exact: false })).toBeVisible();
 });
 
-test("a failed list can be refreshed and the page stays usable on mobile", async ({ page, context, authProxy }, testInfo) => {
+test("a failed list can be retried and the page stays usable on mobile", async ({ page, context, authProxy }, testInfo) => {
   await signIn(context, authProxy.origin);
   await page.setViewportSize({ width: 390, height: 844 });
   let attempts = 0;
@@ -66,10 +90,10 @@ test("a failed list can be refreshed and the page stays usable on mobile", async
     ? route.fulfill({ status: 502, json: { error: { message: "Your repositories could not be loaded from GitHub. Try again." } } })
     : route.fulfill({ json: USER_REPOSITORIES }));
   await page.goto(authProxy.origin);
-  const panel = page.getByRole("region", { name: "Repository connection" });
-  await expect(panel.getByRole("alert")).toHaveText("Your repositories could not be loaded from GitHub. Try again.");
-  await panel.getByRole("button", { name: "Refresh list" }).click();
-  await expect(panel.getByRole("status")).toHaveText("Choose a repository to refactor.");
+  const card = repositoryCard(page);
+  await expect(card.getByRole("alert")).toHaveText("Your repositories could not be loaded from GitHub. Try again.");
+  await card.getByRole("button", { name: "Try again" }).click();
+  await expect(repositoryList(page).getByRole("button")).toHaveCount(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("repository-mobile.png"), fullPage: true });
 });
@@ -78,10 +102,10 @@ test("users without usable repositories are pointed to the install link", async 
   await signIn(context, authProxy.origin);
   await page.route(listUrl, (route) => route.fulfill({ json: { ...USER_REPOSITORIES, installations: [], repositories: [] } }));
   await page.goto(authProxy.origin);
-  const panel = page.getByRole("region", { name: "Repository connection" });
-  await expect(panel.getByRole("status")).toContainText("Install Refactra on the repositories you want to refactor.");
-  await expect(panel.getByLabel("Repository", { exact: true })).toHaveCount(0);
-  await expect(panel.getByRole("link", { name: "Install Refactra on more repositories" })).toBeVisible();
+  const card = repositoryCard(page);
+  await expect(card.getByRole("heading", { name: "Install Refactra on a repository" })).toBeVisible();
+  await expect(repositoryList(page)).toHaveCount(0);
+  await expect(card.getByRole("link", { name: "Install on GitHub" })).toHaveAttribute("href", USER_REPOSITORIES.install_url);
 });
 
 test("a refused access check is explained and another choice can follow", async ({ page, context, authProxy }) => {
@@ -91,12 +115,11 @@ test("a refused access check is explained and another choice can follow", async 
     ? route.fulfill({ status: 403, json: { error: { message: "Refactra is not installed on this repository. Install it on GitHub first." } } })
     : route.fulfill({ json: metadata }));
   await page.goto(authProxy.origin);
-  const panel = page.getByRole("region", { name: "Repository connection" });
-  const select = panel.getByLabel("Repository", { exact: true });
-  await select.selectOption({ label: "fixture/example" });
-  await expect(panel.getByRole("alert")).toHaveText("Refactra is not installed on this repository. Install it on GitHub first.");
-  await expect(page.getByRole("region", { name: "Repository analysis" })).toHaveCount(0);
-  await select.selectOption("");
+  const card = repositoryCard(page);
+  await repositoryList(page).getByRole("button", { name: /^fixture\/example/ }).click();
+  await expect(card.getByRole("alert")).toHaveText("Refactra is not installed on this repository. Install it on GitHub first.");
+  await expect(page.getByRole("region", { name: "Describe the change" })).toHaveCount(0);
+  await card.getByRole("button", { name: "Change" }).click();
   await chooseRepository(page);
 });
 
@@ -122,13 +145,12 @@ test("sign-out cancels a pending check and a late result does not come back", as
     delivered();
   });
   await page.goto(authProxy.origin);
-  const panel = page.getByRole("region", { name: "Repository connection" });
   const started = page.waitForRequest((request) => request.url().endsWith("/api/v1/repositories/1001132861"));
-  await panel.getByLabel("Repository", { exact: true }).selectOption({ label: "fixture/example" });
+  await repositoryList(page).getByRole("button", { name: /^fixture\/example/ }).click();
   await started;
-  await expect(panel.getByRole("status")).toHaveText("Checking your access…");
+  await expect(repositoryCard(page).getByText("Checking your access", { exact: false })).toBeVisible();
   const cancelled = page.waitForEvent("requestfailed", { predicate: (request) => request.url().endsWith("/api/v1/repositories/1001132861") });
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await signOut(page);
   await cancelled;
   release();
   await lateResponse;
@@ -144,7 +166,7 @@ test("a repository with too many branches to list takes a typed branch", async (
   await page.route(repositoryUrl, (route) => route.fulfill({ json: { ...metadata, branches_truncated: true } }));
   await page.goto(authProxy.origin);
   await chooseRepository(page);
-  const branch = page.getByRole("region", { name: "Repository analysis" }).getByLabel("Base branch", { exact: true });
+  const branch = page.getByRole("region", { name: "Describe the change" }).getByLabel("Base branch", { exact: true });
   await expect(branch).toHaveJSProperty("tagName", "INPUT");
   await expect(branch).toHaveValue("main");
 });
@@ -156,9 +178,9 @@ test("the analysis form explains when no analysis worker is running", async ({ p
   }));
   await page.goto(authProxy.origin);
   await chooseRepository(page);
-  const analysis = page.getByRole("region", { name: "Repository analysis" });
+  const analysis = page.getByRole("region", { name: "Describe the change" });
   await expect(analysis.getByText("No analysis worker is running.", { exact: false })).toBeVisible();
-  await expect(analysis.getByRole("button", { name: "Start analysis" })).toBeVisible();
+  await expect(analysis.getByRole("button", { name: "Generate plan" })).toBeVisible();
 });
 
 test("a waitlisted user is sent to the waitlist page instead of repositories", async ({ page, context, authProxy }) => {
@@ -169,7 +191,7 @@ test("a waitlisted user is sent to the waitlist page instead of repositories", a
   await page.goto(authProxy.origin);
   await expect(page).toHaveURL(`${authProxy.origin}/waitlist`);
   await expect(page.getByRole("heading", { name: "You're on the waitlist" })).toBeVisible();
-  await expect(page.getByLabel("Repository", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Your repositories" })).toHaveCount(0);
   await page.goto(`${authProxy.origin}/history`);
   await expect(page).toHaveURL(`${authProxy.origin}/waitlist`);
   expect(authProxy.calls.some((call) => call.url.startsWith("/api/v1/user/repositories")

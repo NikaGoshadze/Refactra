@@ -21,16 +21,18 @@ test("the history lists runs with their stage, PR link and details", async ({ pa
   const published = page.getByRole("article", { name: `Run ${RUN_ID}` });
   await expect(published.getByText("fixture/example")).toBeVisible();
   await expect(published.getByText("Extract the cart calculation")).toBeVisible();
-  await expect(published.getByText("Published")).toBeVisible();
+  await expect(published.getByText("Published", { exact: true })).toBeVisible();
   await expect(published.getByRole("link", { name: "Draft PR #7" }))
     .toHaveAttribute("href", "https://github.com/fixture/example/pull/7");
-  await expect(published.getByRole("definition").filter({ hasText: "$0.0421" })).toBeVisible();
-  await expect(published.getByRole("definition").filter({ hasText: "main @ aaaaaaa" })).toBeVisible();
+  await expect(published.getByText("$0.0421")).toBeVisible();
+  await expect(published.getByText("aaaaaaa", { exact: true })).toBeVisible();
+  await expect(published.getByRole("button", { name: "Copy full run" })).toBeVisible();
   const failed = page.getByRole("article", { name: `Run ${RUN_HISTORY.runs[1].run_id}` });
   await expect(failed.getByText("Repository 1001132861")).toBeVisible();
-  await expect(failed.getByText("Failed")).toBeVisible();
+  await expect(failed.getByText("Failed", { exact: true })).toBeVisible();
   await expect(failed.getByText("Candidate validation failed.", { exact: false })).toBeVisible();
-  expect(authProxy.calls.find((call) => call.url.startsWith("/api/v1/runs"))?.url).toBe("/api/v1/runs?limit=20");
+  // The workspace sidebar asked for three recent runs; the History page asks for a full page.
+  expect(authProxy.calls.some((call) => call.url === "/api/v1/runs?limit=20")).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("history-desktop.png"), fullPage: true });
 });
 
@@ -76,11 +78,15 @@ test("the proxy forwards history reads with only the session cookie", async ({ a
   expect(authProxy.calls[0].headers.authorization).toBeUndefined();
 });
 
-test("the account bar shows the remaining allowance", async ({ page, context, authProxy }) => {
+test("the workspace sidebar shows recent runs and the remaining allowance", async ({ page, context, authProxy }) => {
   await signIn(context, authProxy.origin);
-  await page.goto(`${authProxy.origin}/history`);
-  await expect(page.getByRole("region", { name: "GitHub account" }))
-    .toContainText("Today: 2 of 5 runs · This month: $0.40 of $3.00");
+  await page.goto(authProxy.origin);
+  const allowance = page.getByRole("region", { name: "Your allowance" });
+  await expect(allowance.getByText("2 of 5")).toBeVisible();
+  await expect(allowance.getByText("$0.40 of $3.00")).toBeVisible();
+  const recent = page.getByRole("region", { name: "Recent runs" });
+  await expect(recent.getByText("Extract the cart calculation")).toBeVisible();
+  await expect(recent.getByRole("link", { name: "View all" })).toHaveAttribute("href", "/history");
 });
 
 test("the proxy forwards usage reads with only the session cookie", async ({ authProxy, request }) => {

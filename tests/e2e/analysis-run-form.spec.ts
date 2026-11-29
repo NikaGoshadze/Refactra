@@ -1,4 +1,4 @@
-import { PLAN, PLAN_APPROVAL_PATH, PLAN_PATH, PUBLICATION_APPROVAL_PATH, RESULT, RESULT_PATH, REVISED_ARTIFACT, RUN_ID, RUN_PATH, WAIVER_PATH, chooseRepository, expect, test } from "../fixtures/auth-proxy";
+import { PLAN, PLAN_APPROVAL_PATH, PLAN_PATH, PUBLICATION_APPROVAL_PATH, RESULT, RESULT_PATH, REVISED_ARTIFACT, RUN_ID, RUN_PATH, WAIVER_PATH, chooseRepository, expect, signOut, test } from "../fixtures/auth-proxy";
 
 const REPOSITORY_ID = 1001132861;
 const receipt = { run_id: RUN_ID, base_branch: "feature/cart", base_sha: "a".repeat(40) };
@@ -10,18 +10,18 @@ test.beforeEach(async ({ context, page, authProxy }) => {
     json: { mock_enabled: true, repository_analysis_enabled: true },
   }));
   await page.goto(authProxy.origin);
-  await expect(page.getByRole("region", { name: "Repository analysis" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Describe the change" })).toHaveCount(0);
   await chooseRepository(page);
 });
 
 test("verified repository submits a selected branch and shows the saved read-only analysis", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const panel = page.getByRole("region", { name: "Repository analysis" });
+  const panel = page.getByRole("region", { name: "Describe the change" });
   const branch = panel.getByLabel("Base branch", { exact: true });
   await expect(branch).toHaveValue("main");
   // The repository's branches are offered with the default first.
   await expect(branch.locator("option")).toHaveText(["main", "feature/cart"]);
-  await expect(panel.getByRole("button", { name: "Start analysis" })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: "Generate plan" })).toBeDisabled();
   await branch.selectOption(receipt.base_branch);
   await panel.getByLabel("What would you like to refactor?").fill("  Review cart  ");
   await page.route("**/api/v1/runs", async (route) => {
@@ -43,15 +43,15 @@ test("verified repository submits a selected branch and shows the saved read-onl
       readiness: { has_required_supported_check: true, unsupported_check_ids: ["VC1"], scope_errors: [] },
     },
   }));
-  await panel.getByRole("button", { name: "Start analysis" }).click();
-  await expect(panel.getByRole("status")).toHaveText("Preparing plan…");
-  await expect(panel.getByText(receipt.base_sha, { exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: "Generate plan" }).click();
+  await expect(panel.getByRole("status")).toHaveText("Preparing your plan");
+  await expect(panel.getByTitle(receipt.base_sha)).toBeVisible();
   await expect(panel.locator("p").filter({ hasText: PLAN.content.summary })).toBeVisible({ timeout: 10000 });
   await expect(panel.getByRole("button", { name: "Approve plan revision 1" })).toBeEnabled();
   await expect(panel.getByText("No runner available for VC1")).toBeVisible();
   await expect(panel.getByText(analysis, { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await signOut(page);
   await expect(panel).toHaveCount(0);
 });
 
@@ -73,8 +73,8 @@ test("a missing deletion target shows a saved result without an approval action"
 });
 
 test("submission retry reuses its key and a failed run shows the backend reason", async ({ page }) => {
-  const panel = page.getByRole("region", { name: "Repository analysis" });
-  const start = panel.getByRole("button", { name: "Start analysis" });
+  const panel = page.getByRole("region", { name: "Describe the change" });
+  const start = panel.getByRole("button", { name: "Generate plan" });
   const keys: string[] = [];
   await panel.getByLabel("What would you like to refactor?").fill("Review cart");
   await page.route("**/api/v1/runs", (route) => {
@@ -108,9 +108,10 @@ test("opens, revises, and approves a saved plan", async ({ page, authProxy }) =>
     status: 404, json: { error: { code: "plan_pending" } },
   }), { times: 1 });
   await page.getByRole("button", { name: "Open run", exact: true }).click();
-  await expect(plan.getByRole("status")).toHaveText("Preparing plan…");
+  await expect(plan.getByRole("status")).toHaveText("Writing the plan");
   await expect(plan.locator("p").filter({ hasText: PLAN.content.summary })).toBeVisible();
-  await expect(plan.getByText(PLAN.artifact.sha256, { exact: true })).toBeVisible();
+  // Long hashes show short, with the full value on hover.
+  await expect(plan.getByTitle(PLAN.artifact.sha256)).toBeVisible();
   await expect(plan.getByText("src/cart.py", { exact: true })).toBeVisible();
   await expect(plan.getByText("No runner available for VC1")).toBeVisible();
   await expect(plan.getByText("Resolve the blocking questions.")).toBeVisible();
@@ -157,11 +158,11 @@ test("opens, revises, and approves a saved plan", async ({ page, authProxy }) =>
   });
   await answer.fill("Round half to even.");
   await update.click();
-  await expect(plan.getByText("Updating plan…")).toBeVisible();
+  await expect(plan.getByText("Updating the plan")).toBeVisible();
   await expect(update).toBeDisabled();
   await expect(plan.getByRole("button", { name: "Approve plan revision 1" })).toBeDisabled();
   await expect(plan.getByText("Round half to even.", { exact: true })).toBeVisible();
-  await expect(plan.getByText(REVISED_ARTIFACT.sha256, { exact: true })).toBeVisible();
+  await expect(plan.getByTitle(REVISED_ARTIFACT.sha256)).toBeVisible();
   await expect(plan.getByText("No runner available for VC1")).toHaveCount(0);
 
   const approve = plan.getByRole("button", { name: "Approve plan revision 2" });
@@ -192,22 +193,23 @@ test("opens, revises, and approves a saved plan", async ({ page, authProxy }) =>
     plan_id: REVISED_ARTIFACT.id, revision: 2, sha256: REVISED_ARTIFACT.sha256,
   });
 
-  await expect(result.getByRole("status")).toHaveText("Running validation checks.");
+  await expect(result.getByRole("status")).toHaveText("Run the checks in the sandbox");
   phase = "preparing";
-  await expect(result.getByRole("status")).toHaveText("Preparing the commit for review.", { timeout: 10000 });
+  await expect(result.getByRole("status")).toHaveText("Prepare the commit for review", { timeout: 10000 });
   await expect(result.getByRole("button", { name: "Approve publication" })).toHaveCount(0);
   phase = "review";
-  await expect(result.getByText(RESULT.sha256, { exact: true })).toBeVisible();
+  await expect(result.getByTitle(RESULT.sha256)).toBeVisible();
+  await result.getByText("Show output").first().click();
   await expect(result.getByText("3 passed", { exact: true })).toBeVisible();
   await expect(result.getByText("Exit code 0", { exact: false })).toBeVisible();
   const diff = result.getByRole("table", { name: "Changes to src/cart.py" });
   await expect(diff.getByText('<strong>cart</strong>', { exact: false })).toBeVisible();
   await expect(diff.locator("strong")).toHaveCount(0);
-  await expect(result.getByText(RESULT.publication_target.commit_sha, { exact: true })).toBeVisible({ timeout: 10000 });
+  await expect(result.getByTitle(RESULT.publication_target.commit_sha)).toBeVisible({ timeout: 10000 });
   await expect(result.getByText(RESULT.publication_target.destination.head_branch, { exact: true })).toBeVisible();
   await expect(result.getByRole("status")).toHaveText("Candidate ready for review.");
   await result.getByRole("button", { name: "Approve publication" }).click();
-  await expect(result.getByRole("status")).toHaveText("Publishing the draft PR.");
+  await expect(result.getByRole("status")).toHaveText("Push the new branch");
   const publication = authProxy.calls.findLast((call) => call.method === "POST" && call.url === PUBLICATION_APPROVAL_PATH)!;
   expect(publication.headers.cookie).toBe("refactra_session=fixture-session");
   expect(JSON.parse(publication.body!)).toEqual({
@@ -216,7 +218,7 @@ test("opens, revises, and approves a saved plan", async ({ page, authProxy }) =>
   phase = "draft";
   await expect(result.getByRole("link", { name: "View draft PR #7 on GitHub" })).toHaveAttribute("href", link, { timeout: 10000 });
 
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await signOut(page);
   await expect(plan).toHaveCount(0);
 });
 
@@ -233,7 +235,8 @@ test("an unavailable required check must be waived before publication approval",
   await page.getByRole("button", { name: "Open run", exact: true }).click();
   const result = page.getByRole("region", { name: "Candidate result" });
   const approve = result.getByRole("button", { name: "Approve publication" });
-  await expect(result.getByText("UNAVAILABLE · Required", { exact: false })).toBeVisible();
+  await expect(result.getByText("Unavailable", { exact: true })).toBeVisible();
+  await expect(result.getByText("Required", { exact: false }).first()).toBeVisible();
   await expect(approve).toBeDisabled();
   await expect(result.getByText("Waive each required check that could not run before approving publication.")).toBeVisible();
   const waive = result.getByRole("button", { name: "Waive check 1" });
@@ -288,9 +291,12 @@ test("the AI-written publication text is shown before approval", async ({ page }
   await page.getByRole("button", { name: "Open run", exact: true }).click();
   const result = page.getByRole("region", { name: "Candidate result" });
   await expect(result.getByText("refactra/extract-cart-367dfc44")).toBeVisible();
-  await expect(result.getByText("Extract the cart calculation", { exact: true })).toBeVisible();
+  await expect(result.locator(".pr-title")).toHaveText("Extract the cart calculation");
+  await result.getByText("Commit message", { exact: true }).click();
   await expect(result.getByText("Move it into a helper.", { exact: false })).toBeVisible();
-  await expect(result.getByText("Moves the total into `cart_total()`.", { exact: false })).toBeVisible();
+  // The description's Markdown is rendered: backticks become code, not literal marks.
+  await expect(result.getByText("Moves the total into", { exact: false })).toBeVisible();
+  await expect(result.locator(".pr-body code", { hasText: "cart_total()" })).toBeVisible();
   await expect(result.getByRole("button", { name: "Approve publication" })).toBeEnabled();
 });
 
@@ -308,7 +314,7 @@ test("candidate polling backs off while progress stays the same", async ({ page 
   await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
   await page.getByRole("button", { name: "Open run", exact: true }).click();
   const result = page.getByRole("region", { name: "Candidate result" });
-  await expect(result.getByRole("status")).toHaveText("Running validation checks.");
+  await expect(result.getByRole("status")).toHaveText("Run the checks in the sandbox");
   for (let second = 0; second < 60; second += 1) {
     await page.clock.runFor(1000);
     await page.waitForTimeout(25); // Let each poll's response arrive before advancing.
@@ -339,9 +345,9 @@ test("a refused submission explains the limit", async ({ page }) => {
     headers: { "Retry-After": "3600" },
     json: { error: { code: "daily_run_limit", message: "You have started 5 runs today, the daily limit. You can start more after midnight UTC." } },
   }));
-  const panel = page.getByRole("region", { name: "Repository analysis" });
+  const panel = page.getByRole("region", { name: "Describe the change" });
   await panel.getByLabel("What would you like to refactor?").fill("Review cart");
-  await panel.getByRole("button", { name: "Start analysis" }).click();
+  await panel.getByRole("button", { name: "Generate plan" }).click();
   await expect(panel.getByRole("alert")).toHaveText(/the daily limit\. You can start more after midnight UTC\./);
 });
 

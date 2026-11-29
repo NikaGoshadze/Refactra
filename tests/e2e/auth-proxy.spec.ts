@@ -129,6 +129,7 @@ test.describe("account controls", () => {
     await context.addCookies([{ name: "refactra_session", value: "fixture-session", url: authProxy.origin, httpOnly: true, sameSite: "Lax" }]);
     await page.goto(authProxy.origin);
     const account = page.getByRole("region", { name: "GitHub account" });
+    await account.locator("summary").click();
     await expect(account.getByText("Signed in as fixture-user")).toBeVisible();
     expect(await page.evaluate(() => document.cookie)).not.toContain("refactra_session");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -147,6 +148,7 @@ test.describe("account controls", () => {
     await page.route("**/api/v1/auth/logout", (route) => route.fulfill({ status: 403, json: { error: { message: "Logout was rejected." } } }));
     await page.goto(authProxy.origin);
     const account = page.getByRole("region", { name: "GitHub account" });
+    await account.locator("summary").click();
     await account.getByRole("button", { name: "Sign out", exact: true }).click();
     await expect(account.getByRole("alert")).toHaveText("Logout was rejected.");
     await expect(account.getByText("Signed in as fixture-user")).toBeVisible();

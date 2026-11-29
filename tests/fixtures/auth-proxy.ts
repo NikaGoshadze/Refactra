@@ -77,10 +77,24 @@ export const RUN_DETAIL = {
 };
 
 /** Choose the fixture repository in the picker and wait for its access check. */
+/** The workspace's repository card: a list of repositories, or the chosen one. */
+export function repositoryCard(page: import("@playwright/test").Page) {
+  return page.locator("section.repository-card").filter({ has: page.locator("#repository-title") });
+}
+
+/** Picks a repository from the list and waits for the access check. */
 export async function chooseRepository(page: import("@playwright/test").Page, name = "fixture/example") {
-  const panel = page.getByRole("region", { name: "Repository connection" });
-  await panel.getByLabel("Repository", { exact: true }).selectOption({ label: name });
-  await expect(panel.getByRole("status")).toHaveText("Write access verified.", { timeout: 12000 });
+  const card = repositoryCard(page);
+  await card.getByRole("list", { name: "Your repositories" })
+    .getByRole("button", { name: new RegExp(`^${name.replace(/[/.-]/g, "\\$&")}(?![\\w/-])`) }).click();
+  await expect(card.getByText("Write access verified", { exact: false })).toBeVisible({ timeout: 12000 });
+}
+
+/** Signs out through the avatar menu in the top bar. */
+export async function signOut(page: import("@playwright/test").Page) {
+  const account = page.getByRole("region", { name: "GitHub account" });
+  await account.locator("summary").click();
+  await account.getByRole("button", { name: "Sign out", exact: true }).click();
 }
 export const SAVED_RUN = {
   run_id: RUN_ID, repository_id: 1001132861, base_branch: "main", base_sha: "a".repeat(40),

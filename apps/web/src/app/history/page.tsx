@@ -9,10 +9,7 @@ export default function HistoryPage() {
     <div className="workspace">
       <TopBar />
       <main>
-        <section className="intro">
-          <p className="eyebrow">YOUR HISTORY</p>
-          <h1>Your refactoring runs</h1>
-        </section>
+        <h1 className="page-title">History</h1>
         <RunHistory />
       </main>
       <footer><span>Refactra</span><span>Run history</span></footer>

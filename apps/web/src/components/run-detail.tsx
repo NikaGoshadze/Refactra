@@ -3,9 +3,12 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AuthControls } from "@/components/auth-controls";
-import { STAGE_LABELS, formatDate, type RunSummary, type Stage } from "@/components/run-history";
+import { RichText } from "@/components/rich-text";
+import { IdChip } from "@/components/working";
+import { STAGE_LABELS, STAGE_TONE, formatDate, type RunSummary, type Stage } from "@/components/run-history";
 import { SavedPlanPanel } from "@/components/saved-plan-panel";
 import { accessNotice, request, type SessionStatus } from "@/lib/api";
+import { cached } from "@/lib/cache";
 import { nextUnchanged, pollDelay } from "@/lib/polling";
 
 type Detail = {
@@ -57,18 +60,22 @@ function RunDetailBody({ runId }: { runId: string }) {
     <p role="alert">{error}</p>
     <button type="button" onClick={() => { setError(null); setRetry((value) => value + 1); }}>Retry</button>
   </div>;
-  if (!detail) return <p role="status">Loading this run…</p>;
+  if (!detail) return <section className="repository-card">
+    <p className="sr-only" role="status">Loading this run…</p>
+    <div className="skeleton-list run-skeleton" aria-hidden="true"><span /><span /><span /><span /></div>
+  </section>;
+  const live = MOVING.includes(detail.summary.stage);
   const { summary } = detail;
   // The plan panel continues through approval, the candidate and publication.
   const hasPlan = summary.plan_revisions > 0;
 
   return <>
-    <section className="repository-card" aria-labelledby="run-title">
+    <section className="repository-card appear" aria-labelledby="run-title">
       <p className="history-repository">{summary.repository_full_name ?? `Repository ${summary.repository_id}`}</p>
       <h2 id="run-title">Run</h2>
-      <p className="run-task">{detail.task_text}</p>
-      <p><strong className={`history-stage stage-${summary.stage}`}>{STAGE_LABELS[summary.stage]}</strong>
-        {summary.stop_reason && <> — {summary.stop_reason}</>}
+      <p className="run-task"><RichText text={detail.task_text} /></p>
+      <p className="run-stage"><span className={`label ${STAGE_TONE[summary.stage] ?? ""}`}>{STAGE_LABELS[summary.stage]}</span>
+        {summary.stop_reason && <span className="history-stop"><RichText text={summary.stop_reason} /></span>}
         {summary.pull_request && <> — <a href={summary.pull_request.url}>Draft PR #{summary.pull_request.number}</a></>}</p>
       <dl className="repository-details">
         <div><dt>Branch</dt><dd>{summary.base_branch} @ <code>{summary.base_sha.slice(0, 7)}</code></dd></div>
@@ -76,7 +83,7 @@ function RunDetailBody({ runId }: { runId: string }) {
         <div><dt>Model cost</dt><dd>${summary.cost_usd}</dd></div>
         <div><dt>Started</dt><dd>{formatDate(summary.created_at)}</dd></div>
         <div><dt>Last activity</dt><dd>{formatDate(summary.last_activity_at)}</dd></div>
-        <div><dt>Run ID</dt><dd><code>{summary.run_id}</code></dd></div>
+        <div><dt>Run ID</dt><dd><IdChip label="Run" value={summary.run_id} length={8} /></dd></div>
       </dl>
       <p className="run-actions">
         <Link href={similarTaskHref(summary, detail.task_text)}>Start a similar task</Link>
@@ -86,7 +93,9 @@ function RunDetailBody({ runId }: { runId: string }) {
     <section className="repository-card" aria-labelledby="timeline-title">
       <h2 id="timeline-title">Timeline</h2>
       <ol className="run-timeline">
-        {detail.timeline.map((entry, index) => <li key={index}>
+        {detail.timeline.map((entry, index) => <li key={index}
+          className={live && index === detail.timeline.length - 1 ? "timeline-live" : undefined}>
+          {live && index === detail.timeline.length - 1 && <span className="live-dot" aria-hidden="true" />}
           <time dateTime={entry.at}>{formatDate(entry.at)}</time>{" "}
           {entry.link ? <a href={entry.link}>{entry.label}</a> : entry.label}
         </li>)}
@@ -99,7 +108,7 @@ function RunDetailBody({ runId }: { runId: string }) {
 }
 
 export function RunDetail({ runId }: { runId: string }) {
-  const [session, setSession] = useState<SessionStatus | null>(null);
+  const [session, setSession] = useState<SessionStatus | null>(() => cached<SessionStatus>("session") ?? null);
   const notice = accessNotice(session);
   return <>
     <AuthControls session={session} onSessionChange={setSession} gate />

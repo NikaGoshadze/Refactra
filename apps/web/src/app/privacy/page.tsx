@@ -2,8 +2,10 @@
 
 import { useState, type FormEvent } from "react";
 import { AuthControls } from "@/components/auth-controls";
+import { Spinner } from "@/components/working";
 import { TopBar } from "@/components/top-bar";
 import { request, type SessionStatus } from "@/lib/api";
+import { forgetAll } from "@/lib/cache";
 
 export default function PrivacyPage() {
   const [session, setSession] = useState<SessionStatus | null>(null);
@@ -24,6 +26,7 @@ export default function PrivacyPage() {
         body: JSON.stringify({ confirm_login: confirmation }),
         signal: AbortSignal.timeout(60000),
       });
+      forgetAll();
       setSession({ authenticated: false, user: null });
       setConfirmation("");
       setDeleted(true);
@@ -53,7 +56,7 @@ export default function PrivacyPage() {
               <input id="confirm-login" autoComplete="off" spellCheck={false} value={confirmation}
                 disabled={busy} onChange={(event) => setConfirmation(event.target.value)} />
               <button type="submit" className="primary-button" disabled={!confirmed || busy}>
-                {busy ? "Deleting account…" : "Permanently delete my account"}
+                {busy ? <><Spinner />Deleting account…</> : "Permanently delete my account"}
               </button>
               {error && <p role="alert">{error}</p>}
             </form>

@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CheckCircleFillIcon, GitPullRequestDraftIcon } from "@primer/octicons-react";
+import {
+  BeakerIcon, CheckCircleFillIcon, ChecklistIcon, CommentIcon, GitPullRequestDraftIcon, PersonIcon,
+} from "@primer/octicons-react";
 import { SignInCard } from "@/components/sign-in-card";
 import { safeNext } from "@/lib/navigation";
 
@@ -30,6 +32,28 @@ function Side({ line, kind, sign }: { line: Line; kind: Row["kind"]; sign: "-" |
       {line && <><span className="diff-sign" aria-hidden="true">{kind === "context" ? " " : sign}</span>{line.text}</>}
     </td>
   </>;
+}
+
+// The workflow as a small job graph, like GitHub Actions: four steps, two human checkpoints.
+const STEPS = [
+  { icon: CommentIcon, title: "Describe", detail: "Your task, your repo" },
+  { icon: ChecklistIcon, title: "Plan", detail: "Refactra proposes", approve: true },
+  { icon: BeakerIcon, title: "Code + tests", detail: "Run in a sandbox" },
+  { icon: GitPullRequestDraftIcon, title: "Draft PR", detail: "Opened on GitHub", approve: true },
+];
+
+function Flow() {
+  return (
+    <ol className="signin-flow" aria-label="How Refactra works">
+      {STEPS.map(({ icon: Icon, title, detail, approve }) => <li key={title}>
+        <div className="flow-node">
+          <Icon size={16} aria-hidden="true" />
+          <span><strong>{title}</strong><small>{detail}</small></span>
+        </div>
+        {approve && <span className="flow-approve"><PersonIcon size={12} aria-hidden="true" />You approve</span>}
+      </li>)}
+    </ol>
+  );
 }
 
 function SampleDiff() {
@@ -85,10 +109,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
       <main className="signin-grid">
         <section className="signin-pitch" aria-labelledby="signin-title">
           <h1 id="signin-title">Refactoring you review before it reaches GitHub.</h1>
-          <p className="signin-copy">
-            Describe a change. Refactra reads the repository, proposes a plan, writes the code and runs
-            the tests in a sandbox. You approve the plan and the pull request.
-          </p>
+          <Flow />
           <SampleDiff />
         </section>
         <SignInCard next={target} />

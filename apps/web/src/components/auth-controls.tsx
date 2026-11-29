@@ -1,28 +1,50 @@
 "use client";
 
-import { MarkGithubIcon } from "@primer/octicons-react";
+import { MarkGithubIcon, ShieldLockIcon, SignOutIcon, TriangleDownIcon } from "@primer/octicons-react";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { UsageSummary } from "@/components/usage-summary";
+import { useEffect, useRef, useState } from "react";
+import { Spinner } from "@/components/working";
 import { accessNotice, request, type SessionStatus } from "@/lib/api";
+import { forgetAll, remember } from "@/lib/cache";
 import { loginHref, signInPath } from "@/lib/navigation";
 
-/** The account bar. On app pages (`gate`), signed-out visitors go to the sign-in page and
+/** The account menu, shown in the top bar. On app pages (`gate`), signed-out visitors go to the sign-in page and
  * users without access go to the waitlist page. */
 export function AuthControls({ session, onSessionChange, gate = false }: {
   session: SessionStatus | null; onSessionChange: (session: SessionStatus) => void; gate?: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const [loading, setLoading] = useState(true);
+  // A session known from earlier in this tab shows at once while it is checked again.
+  const [loading, setLoading] = useState(session === null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
+  const menu = useRef<HTMLDetailsElement>(null);
+
+  // Close the account menu on an outside click or Escape, like GitHub's menus.
+  useEffect(() => {
+    function close(event: MouseEvent | KeyboardEvent) {
+      const current = menu.current;
+      if (!current?.open) return;
+      if (event instanceof KeyboardEvent ? event.key === "Escape" : !current.contains(event.target as Node)) {
+        current.open = false;
+      }
+    }
+    document.addEventListener("click", close);
+    document.addEventListener("keydown", close);
+    return () => { document.removeEventListener("click", close); document.removeEventListener("keydown", close); };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     request<SessionStatus>("auth/session", { signal: controller.signal })
-      .then((current) => { if (!controller.signal.aborted) onSessionChange(current); })
+      .then((current) => {
+        if (controller.signal.aborted) return;
+        if (!current.authenticated) forgetAll();
+        onSessionChange(remember("session", current));
+      })
       .catch((err: unknown) => {
         if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Could not load your account.");
       })
@@ -47,6 +69,7 @@ export function AuthControls({ session, onSessionChange, gate = false }: {
     setError(null);
     try {
       await request<void>("auth/logout", { method: "POST", headers: { "X-Refactra-CSRF": "1" } });
+      forgetAll();
       onSessionChange({ authenticated: false, user: null });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign out failed. Please try again.");
@@ -55,12 +78,24 @@ export function AuthControls({ session, onSessionChange, gate = false }: {
 
   return (
     <section className="account-bar" aria-label="GitHub account">
-      {loading ? <span role="status">Checking account…</span> : session?.authenticated ? <>
-        <span role="status">Signed in as <strong>{session.user.login}</strong></span>
-        {!accessNotice(session) && <UsageSummary key={session.user.user_id} />}
-        <button type="button" disabled={busy} onClick={signOut}>{busy ? "Signing out…" : "Sign out"}</button>
-      </> : session ? <>
-        <span role="status">Not signed in</span>
+      {loading ? <span className="avatar-skeleton" role="status"><span className="sr-only">Checking account…</span></span> : session?.authenticated ? (
+        <details className="account-menu" ref={menu}>
+          <summary aria-label={`Account menu for ${session.user.login}`}>
+            {/* GitHub serves the avatar; the user ID is already public on GitHub. */}
+            {/* eslint-disable-next-line @next/next/no-img-element -- a small external avatar needs no optimisation. */}
+            <img src={`https://avatars.githubusercontent.com/u/${session.user.user_id}?s=64&v=4`} alt="" width={32} height={32} />
+            <TriangleDownIcon size={16} aria-hidden="true" />
+          </summary>
+          <div className="account-dropdown">
+            <p role="status">Signed in as <strong>{session.user.login}</strong></p>
+            <Link href="/privacy"><ShieldLockIcon size={16} aria-hidden="true" />Privacy and your data</Link>
+            <button type="button" disabled={busy} onClick={signOut}>
+              {busy ? <><Spinner />Signing out…</> : <><SignOutIcon size={16} aria-hidden="true" />Sign out</>}
+            </button>
+          </div>
+        </details>
+      ) : session ? <>
+        <span className="sr-only" role="status">Not signed in</span>
         {/* A plain link: OAuth needs full navigation without prefetching. */}
         <a className="account-signin" href={loginHref(pathname)}>
           <MarkGithubIcon size={16} aria-hidden="true" />Sign in with GitHub

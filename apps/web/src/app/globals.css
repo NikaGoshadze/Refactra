@@ -203,6 +203,16 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 .signin-note a, .waitlist-card a { color: var(--link); }
 .signin-note a:hover, .waitlist-card a:hover { text-decoration: underline; }
 
+/* How it works: a small job graph in the style of GitHub Actions. */
+.signin-flow { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; margin: 8px 0 28px; padding: 0; }
+.signin-flow li { min-width: 0; }
+.flow-node { position: relative; display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.flow-node svg { flex-shrink: 0; color: var(--muted); }
+.flow-node strong { display: block; font-size: 13px; font-weight: 600; }
+.flow-node small { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); }
+.signin-flow li:not(:last-child) .flow-node::after { content: ""; position: absolute; top: 50%; left: 100%; width: 25px; height: 1px; background: var(--border); }
+.flow-approve { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; padding: 2px 8px; border: 1px solid rgba(63, 185, 80, 0.4); border-radius: 999px; background: rgba(46, 160, 67, 0.1); color: var(--success); font-size: 11px; font-weight: 600; }
+
 /* A GitHub-style diff. D3 turns this into the shared viewer. */
 .sample-diff { margin: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--canvas); }
 .diff-file { display: flex; justify-content: space-between; gap: 12px; padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--border); font: 12px var(--font-mono); }
@@ -236,4 +246,362 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 .waitlist-card strong { color: var(--fg); }
 
 @media (max-width: 960px) { .signin-grid { grid-template-columns: 1fr; gap: 32px; padding: 40px 0 48px; } .signin-card { max-width: 480px; } }
-@media (max-width: 760px) { .diff-split { display: none; } .diff-unified { display: table; } .signin-card { padding: 22px; } .waitlist-card { margin: 32px 0; padding: 22px; } .diff-file, .diff-hunk, .diff-footer { padding-left: 12px; padding-right: 12px; } }
+@media (max-width: 760px) { .signin-flow { grid-template-columns: 1fr; gap: 12px; } .signin-flow li { display: flex; align-items: center; gap: 12px; } .signin-flow .flow-node { flex: 1; } .signin-flow li:not(:last-child) .flow-node::after { top: 100%; left: 20px; width: 1px; height: 13px; } .flow-approve { margin-top: 0; white-space: nowrap; } .diff-split { display: none; } .diff-unified { display: table; } .signin-card { padding: 22px; } .waitlist-card { margin: 32px 0; padding: 22px; } .diff-file, .diff-hunk, .diff-footer { padding-left: 12px; padding-right: 12px; } }
+
+/* ---- Workspace (D4) ---- */
+.workspace { position: relative; }
+.topbar { height: 64px; justify-content: flex-start; gap: 32px; padding-right: 64px; }
+.brand { font-size: 20px; }
+.brand-mark { width: 30px; height: 30px; font-size: 16px; border-radius: 7px; }
+.topnav { gap: 4px; }
+.topnav a { padding: 6px 10px; border-radius: var(--radius); }
+.topnav a:hover { background: var(--surface-hover); color: var(--fg); }
+
+/* The account sits in the top bar's right corner on every page. */
+.account-bar { position: absolute; top: 0; right: 56px; height: 64px; margin: 0; z-index: 20; flex-wrap: nowrap; }
+.account-bar .account-error { position: absolute; top: 58px; right: 0; width: max-content; max-width: 320px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--danger-border); border-radius: var(--radius); }
+.account-loading { font-size: 12px; }
+.account-menu { position: relative; }
+.account-menu summary { display: flex; align-items: center; gap: 4px; list-style: none; cursor: pointer; color: var(--muted); border-radius: 999px; }
+.account-menu summary::-webkit-details-marker { display: none; }
+.account-menu summary:hover { color: var(--fg); }
+.account-menu img { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); }
+.account-dropdown { position: absolute; right: 0; top: calc(100% + 8px); width: 240px; padding: 8px 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-large); box-shadow: 0 8px 24px rgba(1, 4, 9, 0.75); }
+.account-dropdown p { margin: 0; padding: 6px 16px 10px; border-bottom: 1px solid var(--border-muted); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.account-bar .account-dropdown a, .account-bar .account-dropdown button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 16px; border: 0; border-radius: 0; background: none; color: var(--fg); font-size: 13px; font-weight: 400; text-align: left; }
+.account-bar .account-dropdown a:hover, .account-bar .account-dropdown button:hover:enabled { background: var(--surface-hover); color: var(--fg); }
+.account-dropdown svg { color: var(--muted); }
+
+.page-title { margin: 28px 0 16px; }
+.workspace-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; margin-bottom: 48px; }
+.workspace-main { min-width: 0; }
+.workspace-main .repository-card { padding: 20px 24px; margin-bottom: 16px; }
+.repository-subtitle { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+
+/* Step bar: the same four steps as the sign-in page. */
+.workspace-steps { list-style: none; display: flex; align-items: center; margin: 0 0 16px; padding: 0; font-size: 13px; }
+.workspace-steps li { display: flex; align-items: center; gap: 8px; color: var(--muted); white-space: nowrap; }
+.workspace-steps li:not(:last-child)::after { content: ""; width: 40px; height: 1px; margin: 0 12px; background: var(--border); }
+.step-marker { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--border); font: 600 11px var(--font-mono); }
+.step-current { color: var(--fg); font-weight: 600; }
+.step-current .step-marker { border-color: var(--focus); color: #fff; background: var(--focus); }
+.step-done .step-marker { border-color: rgba(63, 185, 80, 0.4); color: var(--success); background: rgba(46, 160, 67, 0.15); }
+
+/* Repository list, like the GitHub repositories list. */
+.icon-button { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-hover); color: var(--muted); }
+.icon-button:hover:enabled { color: var(--fg); border-color: #8b949e; }
+.repo-search { position: relative; display: flex; align-items: center; margin-top: 16px; }
+.repo-search svg { position: absolute; left: 10px; color: var(--muted); pointer-events: none; }
+.repo-search input { width: 100%; padding: 7px 36px 7px 34px; font-size: 14px; }
+.repo-search kbd { position: absolute; right: 8px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-size: 11px; line-height: 18px; }
+.repo-list { list-style: none; margin: 12px 0 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.repo-list li + li { border-top: 1px solid var(--border-muted); }
+.repo-list button { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; width: 100%; padding: 12px 16px; border: 0; background: var(--canvas); color: var(--fg); text-align: left; }
+.repo-list button:hover:enabled, .repo-list button:focus-visible { background: var(--surface-hover); outline-offset: -2px; }
+.repo-list button:disabled { opacity: 1; color: var(--muted); }
+.repo-icon { display: flex; color: var(--muted); }
+.repo-name { min-width: 0; font-size: 14px; font-weight: 600; color: var(--link); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-list button:disabled .repo-name { color: var(--muted); font-weight: 400; }
+.repo-owner { font-weight: 400; }
+.repo-branch { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font: 12px var(--font-mono); }
+.label { display: inline-flex; align-items: center; padding: 0 7px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 12px; font-weight: 500; line-height: 20px; white-space: nowrap; }
+.label-success { color: var(--success); border-color: rgba(63, 185, 80, 0.4); }
+.label-danger { color: var(--danger); border-color: var(--danger-border); }
+.label-attention { color: var(--attention); border-color: var(--attention-border); }
+.repository-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 16px 0 0; padding: 0; }
+.repository-links .button-secondary, .button-secondary { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-hover); color: var(--fg); font-size: 13px; font-weight: 500; text-decoration: none; }
+.repository-links .button-secondary:hover, .button-secondary:hover { border-color: #8b949e; background: #262c36; color: var(--fg); text-decoration: none; }
+.text-link { color: var(--link); font-size: 13px; }
+.text-link:hover { text-decoration: underline; }
+.chosen-repository { display: flex; align-items: center; gap: 12px; }
+.chosen-repository .repo-icon { width: 36px; height: 36px; display: grid; place-items: center; flex-shrink: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--canvas); }
+.chosen-text { flex: 1; min-width: 0; }
+.chosen-text h2 { font-size: 16px; overflow-wrap: anywhere; }
+.chosen-text .repository-target { margin-top: 4px; font-family: var(--font-sans); }
+.access-ok { color: var(--success); margin-right: 6px; vertical-align: -1px; }
+.install-card { margin-top: 16px; padding: 32px 24px; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius); background: var(--canvas); }
+.install-card svg { color: var(--muted); }
+.install-card h3 { margin: 12px 0 6px; font-size: 16px; }
+.install-card p { max-width: 420px; margin: 0 auto 18px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.primary-link { display: inline-flex; padding: 7px 16px; border: 1px solid rgba(240, 246, 252, 0.1); border-radius: var(--radius); background: var(--green); color: #fff; font-size: 14px; font-weight: 600; }
+.primary-link:hover { background: var(--green-hover); color: #fff; }
+.skeleton-list { display: grid; gap: 8px; margin-top: 12px; }
+.skeleton-list span { height: 44px; border-radius: var(--radius); background: linear-gradient(90deg, var(--surface-hover), #21262d, var(--surface-hover)); background-size: 200% 100%; animation: shimmer 1.4s ease-in-out infinite; }
+.repo-skeleton span { height: 46px; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .skeleton-list span { animation: none; } }
+
+/* Task composer, like writing a GitHub comment. */
+.analysis-card h2 { font-size: 16px; }
+.branch-picker { position: relative; display: inline-flex; align-items: center; margin-top: 16px; max-width: 100%; }
+.branch-picker svg { position: absolute; left: 10px; color: var(--muted); pointer-events: none; }
+.analysis-card .branch-picker select, .analysis-card .branch-picker input { width: auto; min-width: 180px; max-width: 100%; padding: 5px 12px 5px 32px; background-color: var(--surface-hover); font: 600 13px var(--font-sans); }
+.task-box { margin-top: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--canvas); }
+.task-box:focus-within { border-color: var(--focus); box-shadow: 0 0 0 3px rgba(31, 111, 235, 0.3); }
+.analysis-card .task-box label { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--border-muted); font-size: 13px; font-weight: 600; }
+.task-box textarea { display: block; min-height: 120px; border: 0; border-radius: 0; background: transparent; font-size: 14px; }
+.task-box textarea:focus { box-shadow: none; }
+.task-footer { display: flex; justify-content: space-between; gap: 12px; padding: 6px 12px; border-top: 1px dashed var(--border-muted); color: var(--muted); font-size: 12px; }
+.task-footer span:first-child { display: inline-flex; align-items: center; gap: 6px; }
+.task-count { font-family: var(--font-mono); }
+.examples { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }
+.example-chip { padding: 3px 12px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; }
+.example-chip:hover:enabled { border-color: #8b949e; color: var(--fg); }
+.generate-button { justify-content: center; gap: 8px; width: auto; padding: 8px 20px; }
+
+/* Sidebar */
+.workspace-sidebar { display: grid; gap: 16px; }
+.side-card { padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-large); }
+.side-card h2 { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 14px; }
+.side-card h2 svg { color: var(--muted); }
+.side-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.side-heading a { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 12px; color: var(--link); font-size: 12px; }
+.side-empty { margin: 8px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.recent-runs { list-style: none; margin: 0 -8px; padding: 0; }
+.recent-runs a { display: grid; gap: 6px; padding: 8px; border-radius: var(--radius); }
+.recent-runs a:hover { background: var(--surface-hover); color: var(--fg); }
+.recent-task { font-size: 13px; font-weight: 500; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.recent-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--muted); font-size: 12px; }
+.meter + .meter { margin-top: 14px; }
+.meter-row { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 12px; color: var(--muted); }
+.meter-value { color: var(--fg); font-family: var(--font-mono); }
+.meter-track { height: 8px; border-radius: 999px; background: var(--border-muted); overflow: hidden; }
+.meter-track span { display: block; height: 100%; border-radius: inherit; background: var(--success); }
+.meter-high span { background: var(--attention); }
+
+@media (max-width: 960px) { .workspace-grid { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  .topbar { height: auto; min-height: 64px; padding: 12px 52px 12px 0; gap: 8px 16px; }
+  .topnav { order: 0; width: auto; }
+  .account-bar { right: 22px; }
+  .workspace-main .repository-card { padding: 16px; }
+  .workspace-steps { font-size: 12px; }
+  .workspace-steps li:not(:last-child)::after { width: 12px; margin: 0 6px; }
+  .workspace-steps li:not(.step-current) .step-label { display: none; }
+  .repo-list button { grid-template-columns: 16px minmax(0, 1fr) auto; padding: 12px; }
+  .repo-list .repo-branch { display: none; }
+  .task-footer span:first-child { display: none; }
+  .generate-button { width: 100%; }
+}
+
+/* Workspace polish */
+.access-ok { display: inline-block; }
+.meter-value { font-family: var(--font-sans); font-weight: 600; font-variant-numeric: tabular-nums; }
+.analysis-card .saved-run summary { color: var(--muted); font-size: 13px; font-weight: 400; }
+.analysis-card .saved-run summary:hover { color: var(--fg); }
+@media (min-width: 961px) { .workspace-sidebar { margin-top: 38px; } }
+@media (max-width: 760px) { .workspace-main .repository-heading { flex-direction: row; align-items: flex-start; } }
+
+/* Work in progress: never a frozen screen. */
+.working { position: relative; display: flex; align-items: center; gap: 12px; margin-top: 16px; padding: 14px 16px; overflow: hidden; border: 1px solid rgba(56, 139, 253, 0.4); border-radius: var(--radius); background: var(--accent-surface); }
+.working-icon { position: relative; display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; border-radius: 50%; color: var(--link); background: rgba(56, 139, 253, 0.15); }
+.working-icon::before { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--link); animation: spin 1s linear infinite; }
+.working-icon svg { animation: sparkle-pulse 1.6s ease-in-out infinite; }
+.working-text { flex: 1; min-width: 0; }
+.working-text p { margin: 0; font-size: 14px; }
+.working-detail { margin-top: 2px !important; color: var(--muted); font-size: 12px !important; line-height: 1.5; }
+.working-dots::after { content: ""; display: inline-block; width: 1.2em; text-align: left; animation: dots 1.4s steps(4, end) infinite; }
+.working-clock { flex-shrink: 0; color: var(--muted); font: 12px var(--font-mono); font-variant-numeric: tabular-nums; }
+.working-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--link), transparent); background-size: 40% 100%; background-repeat: no-repeat; animation: slide 1.6s ease-in-out infinite; }
+.spin { animation: spin 1.2s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes sparkle-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(.85); } }
+@keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+@keyframes slide { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+@media (prefers-reduced-motion: reduce) { .working-icon::before, .working-icon svg, .working-dots::after, .working-bar, .spin { animation: none; } .working-dots::after { content: "..."; } }
+
+/* Short identifiers in small frames, like commit SHAs on GitHub. */
+.run-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.id-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 4px 2px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--canvas); color: var(--muted); font-size: 12px; line-height: 20px; }
+.id-chip:not(:has(button)) { padding-right: 8px; }
+.id-chip code { color: var(--fg); font-size: 12px; }
+.id-label { color: var(--muted); }
+.id-chip button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); }
+.id-chip button:hover { background: var(--surface-hover); color: var(--fg); }
+
+/* A white glimmer sweeping across a box while it waits on the server. */
+.glimmer { position: relative; overflow: hidden; }
+.glimmer::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 30%, rgba(255, 255, 255, 0.05) 42%, rgba(255, 255, 255, 0.12) 50%, rgba(255, 255, 255, 0.05) 58%, transparent 70%); transform: translateX(-100%); animation: glimmer 1.6s ease-in-out infinite; }
+@keyframes glimmer { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .glimmer::after { animation: none; display: none; } }
+
+/* ---- Waiting states and transitions ---- */
+.spinner { display: inline-block; flex-shrink: 0; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; }
+button:has(.spinner), .signin-button:has(.spinner) { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.primary-button:has(.spinner) { justify-content: center; }
+
+/* Things that arrive slide up into place; saved ticks pop. */
+.appear { animation: appear .35s ease-out both; }
+.pop { animation: pop .45s cubic-bezier(.2, 1.4, .4, 1) both; }
+@keyframes appear { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes pop { 0% { transform: scale(0); } 100% { transform: scale(1); } }
+.saved-note { display: flex; align-items: center; gap: 8px; margin: 12px 0; color: var(--fg); font-size: 13px; }
+.saved-note svg { color: var(--success); flex-shrink: 0; }
+
+/* Step bar changes are animated rather than instant. */
+.step-marker { transition: background-color .3s, border-color .3s, color .3s; }
+.workspace-steps li::after { transition: background-color .4s; }
+.workspace-steps li.step-done::after { background: rgba(63, 185, 80, 0.5); }
+.step-current .step-marker { animation: pop .4s cubic-bezier(.2, 1.4, .4, 1); }
+
+/* Live stage list for the long candidate job, like a GitHub Actions run. */
+.stage-card { position: relative; margin-top: 16px; padding: 8px 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--canvas); }
+.stage-list { list-style: none; margin: 0; padding: 0; }
+.stage-list li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 7px 16px; font-size: 13px; transition: color .3s; }
+.stage-icon { display: grid; place-items: center; width: 16px; height: 16px; }
+.stage-done { color: var(--muted); }
+.stage-done .stage-icon { color: var(--success); animation: pop .4s cubic-bezier(.2, 1.4, .4, 1); }
+.stage-current { color: var(--fg); font-weight: 600; background: var(--accent-surface); }
+.stage-current .stage-icon { color: var(--attention); }
+.stage-current .spinner { width: 13px; height: 13px; }
+.stage-next { color: var(--subtle); }
+.stage-time { color: var(--muted); font: 400 12px var(--font-mono); font-variant-numeric: tabular-nums; }
+
+/* Draft PR opened. */
+.success-card { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-top: 16px; padding: 16px; border: 1px solid rgba(63, 185, 80, 0.4); border-radius: var(--radius); background: rgba(46, 160, 67, 0.1); }
+.success-card > div { flex: 1; min-width: 200px; }
+.success-card p { margin: 0; }
+.success-icon { display: grid; color: var(--success); }
+.success-detail { display: flex; align-items: center; gap: 6px; margin-top: 4px !important; color: var(--muted); font-size: 13px; }
+.success-card .primary-link { align-items: center; gap: 8px; }
+
+/* Placeholders shaped like what is coming. */
+.skeleton-composer { display: grid; gap: 12px; margin-top: 16px; }
+.skeleton-composer span, .skeleton-meters span, .avatar-skeleton { background: linear-gradient(90deg, var(--surface-hover), #262c36, var(--surface-hover)); background-size: 200% 100%; animation: shimmer 1.4s ease-in-out infinite; }
+.skeleton-composer span { height: 32px; width: 180px; border-radius: var(--radius); }
+.skeleton-composer span:nth-child(2) { width: 100%; height: 150px; }
+.skeleton-composer span:nth-child(3) { width: 140px; height: 36px; }
+.skeleton-meters { margin: 0; }
+.skeleton-meters span { height: 12px; border-radius: 999px; }
+.skeleton-meters span:first-child { width: 50%; height: 16px; margin-bottom: 6px; }
+.avatar-skeleton { display: block; width: 32px; height: 32px; border-radius: 50%; }
+.history-skeleton span { height: 132px; }
+.run-skeleton span:first-child { width: 40%; height: 16px; }
+.run-skeleton span:nth-child(2) { height: 48px; }
+.run-skeleton span:nth-child(3) { width: 70%; height: 16px; }
+.run-skeleton span:nth-child(4) { height: 64px; }
+
+/* Usage bars grow from zero. */
+.meter-track span { transform-origin: left; animation: grow .8s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+/* The newest timeline entry of a run that is still working pulses. */
+.run-timeline li.timeline-live { position: relative; list-style: none; }
+.live-dot { position: absolute; left: -16px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: #d29922; animation: live-ping 1.6s ease-out infinite; }
+@keyframes live-ping { 0% { box-shadow: 0 0 0 0 rgba(210, 153, 34, 0.6); } 100% { box-shadow: 0 0 0 8px rgba(210, 153, 34, 0); } }
+
+/* Sign-in hand-off to GitHub. */
+.signin-button.is-redirecting { cursor: progress; background: var(--green-hover); }
+
+/* Page-load bar at the very top, like GitHub. */
+.nav-progress { position: fixed; top: 0; left: 0; z-index: 100; height: 2px; width: 0; background: var(--link); box-shadow: 0 0 8px rgba(68, 147, 248, 0.6); opacity: 0; pointer-events: none; }
+.nav-loading { opacity: 1; animation: nav-load 8s cubic-bezier(.1, .7, .2, 1) forwards; }
+.nav-done { opacity: 0; width: 100%; transition: width .2s ease-out, opacity .3s .15s; }
+@keyframes nav-load { from { width: 0; } to { width: 85%; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner, .appear, .pop, .stage-done .stage-icon, .step-current .step-marker, .meter-track span,
+  .skeleton-composer span, .skeleton-meters span, .avatar-skeleton, .live-dot { animation: none; }
+  .nav-loading { animation: none; width: 85%; }
+}
+
+/* Pages whose first card follows the account menu keep a gap below the header. */
+main > .account-bar + .repository-card, main > .account-bar + p { margin-top: 24px; }
+
+/* ---- Plan text: calm hierarchy. File names first, then descriptions, then IDs. ---- */
+.working-icon svg { animation: none; }
+.inline-code { padding: 1px 5px; border-radius: 4px; background: rgba(110, 118, 129, 0.2); color: var(--fg); font-size: .86em; font-family: var(--font-mono); white-space: normal; overflow-wrap: anywhere; }
+.plan-review { margin-top: 12px; }
+.plan-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.plan-revision { color: var(--muted); font-size: 12px; }
+.saved-plan .plan-summary { margin: 14px 0 4px; color: var(--fg); font-size: 15px; line-height: 1.65; }
+.plan-section { margin-top: 22px; }
+.saved-plan .plan-section h4 { margin: 0 0 10px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.saved-plan ul.plan-rows { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-muted); border-radius: var(--radius); }
+.plan-rows > li { padding: 10px 14px; }
+.plan-rows > li + li { border-top: 1px solid var(--border-muted); }
+.saved-plan .plan-rows p { margin: 6px 0 0; color: #adbac7; font-size: 13px; line-height: 1.6; }
+.plan-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.plan-criteria > li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: baseline; }
+.saved-plan .plan-criteria p { margin: 0; }
+.plan-files { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; }
+.saved-plan ul.plan-notes { margin: 0; padding-left: 20px; color: #adbac7; font-size: 13px; line-height: 1.6; }
+.plan-notes li + li { margin-top: 6px; }
+.plan-notes li::marker { color: var(--subtle); }
+.saved-plan .plan-muted { margin: 0; color: var(--muted); font-size: 12px; }
+.plan-muted .ref-chip { margin-left: 4px; }
+.file-path { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); }
+.file-path code { font-size: 13px; overflow-wrap: anywhere; }
+.file-dir { color: var(--muted); }
+.file-name { color: var(--fg); font-weight: 600; }
+.action-label { display: inline-block; min-width: 54px; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; color: var(--muted); background: rgba(110, 118, 129, 0.15); }
+.action-create { color: var(--success); background: rgba(46, 160, 67, 0.12); }
+.action-delete { color: var(--danger); background: var(--danger-surface); }
+.ref-chip { display: inline-block; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font: 11px/17px var(--font-mono); }
+.label-quiet { border-style: dashed; }
+.inline-code { font-weight: 400; }
+.plan-row-head .inline-code { font-size: 12px; }
+.plan-files .file-name { font-weight: 400; }
+.plan-files .file-path code { font-size: 12px; }
+.inline-code, .plan-files .file-name { color: #c9d1d9; }
+
+/* ---- History rows, like the GitHub pull request list ---- */
+.history-list { gap: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.history-list > li + li { border-top: 1px solid var(--border-muted); }
+.history-list article.history-row { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 12px; padding: 14px 16px; border: 0; border-radius: 0; background: var(--canvas); transition: background-color .15s; }
+.history-row:hover { background: var(--surface-hover); }
+.history-icon { padding-top: 2px; }
+.tone-success { color: var(--success); }
+.tone-danger { color: var(--danger); }
+.tone-attention { color: var(--attention); }
+.tone-muted { color: var(--muted); }
+.history-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.history-title { color: var(--fg); font-size: 14px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.history-title:hover { color: var(--link); }
+.history-head .label { flex-shrink: 0; margin-top: 1px; }
+.history-stop { margin: 4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.history-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; color: var(--muted); font-size: 12px; }
+.history-meta > span:first-child { display: inline-flex; align-items: center; gap: 4px; }
+.history-meta .id-chip { line-height: 18px; }
+.history-pr { display: inline-flex; align-items: center; gap: 4px; color: var(--link); }
+.history-pr:hover { text-decoration: underline; }
+.run-stage { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.run-stage .history-stop { margin: 0; }
+.run-task { font-size: 15px; line-height: 1.6; }
+@media (max-width: 760px) { .history-head { flex-direction: column; gap: 6px; } }
+
+/* ---- Candidate result: same calm hierarchy as the plan ---- */
+.candidate-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.saved-plan .candidate-head h4 { margin: 0; color: var(--fg); font-size: 15px; }
+.candidate .plan-meta { margin-top: 10px; }
+.check-output { margin-top: 8px; }
+.check-output summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.check-output summary:hover { color: var(--fg); }
+.check-output pre { margin: 8px 0 0; padding: 10px 12px; max-height: 280px; overflow: auto; border: 1px solid var(--border-muted); border-radius: var(--radius); background: var(--canvas-inset); color: #adbac7; font: 12px/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.waiver-form { display: grid; gap: 8px; margin-top: 10px; }
+.waiver-form label { font-size: 13px; }
+.waiver-form button { justify-self: start; }
+.plan-criteria .coverage { margin-top: 6px; font-size: 11px; line-height: 18px; }
+
+/* Pull request preview. */
+.publish-block { margin-top: 8px; }
+.pr-preview { padding: 14px 16px; border: 1px solid var(--border-muted); border-radius: var(--radius); }
+.saved-plan .pr-title { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--fg); font-size: 15px; font-weight: 600; line-height: 1.5; }
+.pr-title svg { margin-top: 4px; flex-shrink: 0; color: var(--muted); }
+.pr-branches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 10px; }
+.pr-body { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-muted); }
+.markdown { color: #adbac7; font-size: 13px; line-height: 1.6; }
+.saved-plan .markdown p { margin: 6px 0 0; }
+.markdown h6 { margin: 14px 0 4px; color: var(--fg); font-size: 13px; font-weight: 600; }
+.markdown h6:first-child { margin-top: 0; }
+.saved-plan .markdown ul { margin: 4px 0 0; padding-left: 20px; list-style: disc; }
+.markdown li::marker { color: var(--subtle); }
+.markdown hr { margin: 14px 0 10px; border: 0; border-top: 1px solid var(--border-muted); }
+.markdown hr ~ p { color: var(--muted); font-size: 12px; }
+.commit-message { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--border-muted); border-radius: var(--radius); background: var(--canvas-inset); }
+.saved-plan .commit-subject { margin: 0; color: var(--fg); font: 600 13px var(--font-mono); }
+.saved-plan .commit-body { margin: 8px 0 0; color: #adbac7; font: 12px/1.6 var(--font-mono); white-space: pre-wrap; }
+.approve-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-top: 18px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-hover); }
+.approve-bar p { margin: 0; }
+.approve-bar p + p { margin-top: 4px; }
+.approve-bar .generate-button { flex-shrink: 0; }

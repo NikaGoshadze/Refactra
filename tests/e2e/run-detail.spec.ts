@@ -1,4 +1,4 @@
-import { PLAN, PLAN_PATH, RUN_DETAIL, RUN_HISTORY, RUN_ID, RUN_PATH, test, expect } from "../fixtures/auth-proxy";
+import { PLAN, PLAN_PATH, RUN_DETAIL, RUN_HISTORY, RUN_ID, RUN_PATH, repositoryCard, test, expect } from "../fixtures/auth-proxy";
 
 const TIMELINE = `**${RUN_PATH}/timeline`;
 
@@ -80,19 +80,19 @@ test("a malformed run address shows the not-found page", async ({ page, authProx
 test("a similar-task link preselects the repository, branch and task", async ({ page, authProxy }) => {
   const params = new URLSearchParams({ repository: "1001132861", branch: "feature/cart", task: "Extract the helper" });
   await page.goto(`${authProxy.origin}/?${params}`);
-  const picker = page.getByRole("region", { name: "Repository connection" });
-  await expect(picker.getByRole("status")).toHaveText("Write access verified.");
-  await expect(picker.getByLabel("Repository", { exact: true })).toHaveValue("1001132861");
-  const analysis = page.getByRole("region", { name: "Repository analysis" });
+  const picker = repositoryCard(page);
+  await expect(picker.getByText("Write access verified", { exact: false })).toBeVisible();
+  await expect(picker.getByRole("heading", { name: "fixture/example" })).toBeVisible();
+  const analysis = page.getByRole("region", { name: "Describe the change" });
   await expect(analysis.getByLabel("Base branch", { exact: true })).toHaveValue("feature/cart");
   await expect(analysis.getByLabel("What would you like to refactor?")).toHaveValue("Extract the helper");
 });
 
 test("a similar-task link for an unavailable repository changes nothing", async ({ page, authProxy }) => {
   await page.goto(`${authProxy.origin}/?repository=1001132862&branch=main&task=Hidden`);
-  const picker = page.getByRole("region", { name: "Repository connection" });
-  await expect(picker.getByRole("status")).toHaveText("Choose a repository to refactor.");
-  await expect(page.getByRole("region", { name: "Repository analysis" })).toHaveCount(0);
+  const picker = repositoryCard(page);
+  await expect(picker.getByRole("heading", { name: "Choose a repository" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Describe the change" })).toHaveCount(0);
 });
 
 test("the proxy forwards timeline reads with only the session cookie", async ({ authProxy, request }) => {

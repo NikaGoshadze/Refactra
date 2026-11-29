@@ -55,16 +55,17 @@ async function connect(page: Page, outcome: Outcome) {
     },
   }));
   await page.reload();
-  const repository = page.getByRole("region", { name: "Repository connection" });
-  const picker = repository.getByLabel("Repository", { exact: true });
-  await expect(picker.locator("option", { hasText: repositoryName })).toHaveCount(1, { timeout: 90_000 });
-  await picker.selectOption({ label: repositoryName! });
-  await expect(repository.getByRole("status")).toHaveText("Write access verified.", { timeout: 90_000 });
-  outcome.repository = (await repository.locator(".repository-target").innerText()).trim();
+  const repository = page.locator("section.repository-card").filter({ has: page.locator("#repository-title") });
+  const row = repository.getByRole("list", { name: "Your repositories" })
+    .getByRole("button").filter({ hasText: repositoryName! });
+  await expect(row).toHaveCount(1, { timeout: 90_000 });
+  await row.click();
+  await expect(repository.getByText("Write access verified", { exact: false })).toBeVisible({ timeout: 90_000 });
+  outcome.repository = (await repository.locator("#repository-title").innerText()).trim();
 }
 
 async function analyseAndApprovePlan(page: Page, outcome: Outcome) {
-  const analysis = page.getByRole("region", { name: "Repository analysis" });
+  const analysis = page.getByRole("region", { name: "Describe the change" });
   const branch = analysis.getByLabel("Base branch", { exact: true });
   // A dropdown when the branch list is complete, a text box otherwise.
   if (await branch.evaluate((element) => element.tagName === "SELECT")) await branch.selectOption(baseBranch!);
@@ -72,7 +73,7 @@ async function analyseAndApprovePlan(page: Page, outcome: Outcome) {
   await analysis.getByLabel("What would you like to refactor?").fill(task);
   const submitted = page.waitForResponse((response) =>
     response.url().endsWith("/api/v1/runs") && response.request().method() === "POST");
-  await analysis.getByRole("button", { name: "Start analysis" }).click();
+  await analysis.getByRole("button", { name: "Generate plan" }).click();
   const response = await submitted;
   const receipt = await response.json();
   expect(response.status(), JSON.stringify(receipt)).toBe(202);
