@@ -62,6 +62,50 @@ def plan_retry_attempt_id(run_id: UUID) -> UUID:
 VALIDATE_CANDIDATE = "VALIDATE_CANDIDATE"
 PLAN_FEEDBACK_REQUESTED = "PLAN_FEEDBACK_REQUESTED"
 PROTECTED_PYTHON_FILES = {"conftest.py", "setup.py", "sitecustomize.py", "usercustomize.py"}
+# Files whose contents CI services or build tools run as commands. AI-written changes are pushed
+# to a branch of the user's repository, where CI runs with the repository's secrets, so these
+# stay out of scope wherever they are. Dot-directories such as .github are blocked already.
+EXECUTED_CONFIG_FILES = {
+    # CI services that read their pipeline from a root file.
+    ".gitlab-ci.yml",
+    ".travis.yml",
+    ".drone.yml",
+    ".appveyor.yml",
+    "appveyor.yml",
+    "azure-pipelines.yml",
+    "bitbucket-pipelines.yml",
+    "cloudbuild.yaml",
+    "cloudbuild.yml",
+    "codemagic.yaml",
+    "jenkinsfile",
+    # Build and task runners whose targets CI calls.
+    "makefile",
+    "gnumakefile",
+    "justfile",
+    "taskfile.yml",
+    "taskfile.yaml",
+    "noxfile.py",
+    "tox.ini",
+    "setup.cfg",
+    "pyproject.toml",
+    "package.json",
+    "dockerfile",
+    "procfile",
+}
+# Dotfiles that hold data only. Others (.pre-commit-config.yaml, .gitattributes filters, .envrc,
+# .npmrc) can make tools run commands, so only these may be edited.
+EDITABLE_DOTFILES = {
+    ".gitignore",
+    ".dockerignore",
+    ".editorconfig",
+    ".prettierignore",
+    ".eslintignore",
+    # Prettier reads these as JSON or YAML; its .js variants run code and stay blocked.
+    ".prettierrc",
+    ".prettierrc.json",
+    ".prettierrc.yaml",
+    ".prettierrc.yml",
+}
 PlanText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 Identifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")]
 
@@ -210,7 +254,12 @@ def plan_edit_kind(value: str, action: str) -> Literal["text", "env_delete", "en
         ):
             return "env_template"
         return None
-    if path.name.casefold() in PROTECTED_PYTHON_FILES or is_excluded_source_path(path):
+    name = path.name.casefold()
+    if name in PROTECTED_PYTHON_FILES or name in EXECUTED_CONFIG_FILES:
+        return None
+    if name.startswith(".") and name not in EDITABLE_DOTFILES:
+        return None
+    if name.startswith("dockerfile.") or is_excluded_source_path(path):
         return None
     return "text"
 
