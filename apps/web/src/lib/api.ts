@@ -48,7 +48,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (response.status === 204) return undefined as T;
   const body = await response.json();
   if (!response.ok) {
-    throw new ApiError(body.error?.message ?? "The local API could not handle the request.", body.error?.code);
+    throw new ApiError(body.error?.message ?? "Refactra could not complete the request. Try again.", body.error?.code);
   }
   return body as T;
 }
