@@ -1,3 +1,4 @@
+import { request as httpRequest } from "node:http";
 import { PLAN, PLAN_APPROVAL_PATH, PLAN_PATH, PUBLICATION_APPROVAL_PATH, RESULT, RESULT_PATH, RUN_ID, RUN_PATH, SAVED_RUN, WAIVER_PATH, expect, test } from "../fixtures/auth-proxy";
 
 const SUBMIT = "/api/v1/runs";
@@ -48,16 +49,12 @@ for (const origin of [undefined, "https://untrusted.example"]) {
 
 const WRITE_HEADERS = { "Content-Type": "application/json", "X-Refactra-CSRF": "1" };
 
-function streamed(chunks: string[], gapMs = 0) {
+function streamed(chunks: string[]) {
   const encoder = new TextEncoder();
-  let first = true;
   return new ReadableStream<Uint8Array>({
-    async pull(controller) {
+    pull(controller) {
       const next = chunks.shift();
       if (next === undefined) return controller.close();
-      // The first chunk starts the request; later chunks arrive after the gap.
-      if (gapMs && !first) await new Promise((resolve) => setTimeout(resolve, gapMs));
-      first = false;
       controller.enqueue(encoder.encode(next));
     },
   });
@@ -84,12 +81,37 @@ test("a chunked body without Content-Length is still bounded", async ({ authProx
   expect(authProxy.calls).toHaveLength(0);
 });
 
+/**
+ * Send the start of a chunked body and never finish it, then read the response as soon as it
+ * arrives. fetch() with a streamed body is half-duplex: it may only hand over the response after
+ * sending the whole body, so once the proxy has answered and closed the connection, sending the
+ * rest could fail with ECONNRESET first. Node's own client reads the response independently.
+ */
+function postStalledBody(url: string, start: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const outgoing = httpRequest(url, { method: "POST", headers: { ...WRITE_HEADERS, "Transfer-Encoding": "chunked" } });
+    outgoing.on("response", (response) => {
+      let body = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk) => { body += chunk; });
+      response.on("end", () => {
+        resolve({ status: response.statusCode ?? 0, body });
+        outgoing.destroy();
+      });
+    });
+    // The proxy may close the connection once it has answered; that is the expected cut-off.
+    outgoing.on("error", (error) => { if (!outgoing.destroyed) reject(error); });
+    outgoing.write(start);
+  });
+}
+
 test("a slow body is cut off at the read deadline", async ({ authProxy }) => {
   const started = Date.now();
-  const response = await postStream(authProxy.origin + SUBMIT, streamed(['{"repository_id": 42,', '"task_text": "late"}'], 2500));
+  // The fixture sets the proxy's body deadline to one second; the rest of this body never comes.
+  const response = await postStalledBody(authProxy.origin + SUBMIT, '{"repository_id": 42,');
   expect(response.status).toBe(408);
-  expect((await response.json()).error.code).toBe("request_timeout");
-  expect(Date.now() - started).toBeLessThan(2500);
+  expect(JSON.parse(response.body).error.code).toBe("request_timeout");
+  expect(Date.now() - started).toBeLessThan(5000);
   expect(authProxy.calls).toHaveLength(0);
 });
 
