@@ -2,13 +2,22 @@
 {$REFACTRA_DOMAIN} {
 	encode zstd gzip
 
+	# Request bodies are capped here, before they reach the website or API (413 above the cap).
+	# The largest legitimate bodies are a webhook (the API accepts 1 MiB) and a plan edit (128 KiB).
+
 	# GitHub App webhooks go straight to the API, which checks the HMAC signature and size.
 	handle /api/v1/github/webhook {
+		request_body {
+			max_size 1MiB
+		}
 		reverse_proxy api:8000
 	}
 
 	# Everything else, including /api/v1/*, goes through the website's own API proxy.
 	handle {
+		request_body {
+			max_size 256KiB
+		}
 		reverse_proxy web:3000
 	}
 
