@@ -6,27 +6,33 @@ them anyway at their next access re-check; this makes it immediate and visible.
 
 Every delivery must carry a valid X-Hub-Signature-256 for REFACTRA_GITHUB_WEBHOOK_SECRET.
 Point the App's webhook straight at the API, not through the web proxy, so the signed bytes
-arrive unchanged. Handling is idempotent, so GitHub's redeliveries are harmless.
+arrive unchanged. Each delivery ID is remembered for REPLAY_WINDOW, so a captured delivery sent
+again (for example an old uninstall after the App was reinstalled) is ignored rather than acted on.
 """
 
 import hmac
 import json
 import os
+import re
+from datetime import timedelta
 from hashlib import sha256
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import exists, select, update
+from sqlalchemy import delete, exists, func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from refactra.diagnostics import workflow_log
-from refactra.models import Run, RunCommand, RunEvent
+from refactra.models import GitHubWebhookDelivery, Run, RunCommand, RunEvent
 from refactra.publication_target import PUBLICATION_PR_OPENED
 from refactra.request_limits import WEBHOOK_PATH
 
 SECRET_ENV = "REFACTRA_GITHUB_WEBHOOK_SECRET"
 WORKFLOW = "repository-v0.1"  # Same as repository_analysis_worker.WORKFLOW.
 STOP_CODE = "github_access_removed"
+REPLAY_WINDOW = timedelta(days=30)
+DELIVERY_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
 
 
 def webhook_secret() -> str | None:
@@ -71,6 +77,22 @@ def stop_runs(session: Session, installation_id: int, repository_ids: list[int] 
     return len(runs)
 
 
+def first_delivery(session: Session, delivery: str) -> bool:
+    """Record a delivery ID; False when it was already seen within REPLAY_WINDOW."""
+    session.execute(
+        delete(GitHubWebhookDelivery).where(
+            GitHubWebhookDelivery.received_at < func.now() - REPLAY_WINDOW
+        )
+    )
+    inserted = session.execute(
+        insert(GitHubWebhookDelivery)
+        .values(delivery_id=delivery)
+        .on_conflict_do_nothing()
+        .returning(GitHubWebhookDelivery.delivery_id)
+    ).first()
+    return inserted is not None
+
+
 def _positive_ids(values) -> list[int]:
     ids = [item.get("id") for item in values if isinstance(item, dict)]
     return [value for value in ids if type(value) is int and value > 0]
@@ -95,7 +117,12 @@ def create_github_webhook_router(session_factory) -> APIRouter:
                 401, {"error": {"code": "invalid_signature", "message": "Signature mismatch."}}
             )
         event = request.headers.get("x-github-event", "")
-        delivery = request.headers.get("x-github-delivery", "")[:64]
+        delivery = request.headers.get("x-github-delivery", "")
+        # GitHub sends a unique ID with every delivery; without one a replay can't be recognised.
+        if not DELIVERY_ID.fullmatch(delivery):
+            return reply(
+                400, {"error": {"code": "invalid_delivery", "message": "Missing delivery ID."}}
+            )
         try:
             payload = json.loads(body)
             action = payload.get("action") if isinstance(payload, dict) else None
@@ -117,6 +144,9 @@ def create_github_webhook_router(session_factory) -> APIRouter:
                 400, {"error": {"code": "invalid_payload", "message": "Unreadable event."}}
             )
         with session_factory.begin() as session:
+            if not first_delivery(session, delivery):
+                workflow_log("github_webhook_replayed", github_event=event, delivery=delivery)
+                return reply(200, {"status": "duplicate"})
             stopped = stop_runs(session, installation, repositories)
         workflow_log(
             "github_webhook",

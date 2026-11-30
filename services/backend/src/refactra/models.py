@@ -49,6 +49,18 @@ class AuthSession(Base):
     github_refresh_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class GitHubWebhookDelivery(Base):
+    """A webhook delivery ID seen in the last few weeks; a replay of it is ignored."""
+
+    __tablename__ = "github_webhook_deliveries"
+    __table_args__ = (Index("ix_github_webhook_deliveries_received", "received_at"),)
+
+    delivery_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class DeletedUsage(Base):
     """This month's usage of a deleted account, keyed by a one-way fingerprint of its user ID.
 
