@@ -15,6 +15,7 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
 | `backup.sh`, `refactra-backup.service`, `refactra-backup.timer` | nightly database backup, 14 days kept |
 | `refactra.env.example` | settings shared by the API and the worker, with no values |
 | `worker.env.example` | the OpenAI key, which only the worker reads |
+| `refactra-monitor.service`, `refactra-monitor.timer`, `monitor.env.example` | health check every 5 minutes, with push alerts |
 
 ## 1. Server and domain
 
@@ -95,6 +96,10 @@ sudo nano /etc/refactra/refactra.env       # fill every value
 sudo cp /opt/refactra/deploy/worker.env.example /etc/refactra/worker.env
 sudo chown root:refactra /etc/refactra/worker.env && sudo chmod 640 /etc/refactra/worker.env
 sudo nano /etc/refactra/worker.env         # REFACTRA_OPENAI_API_KEY
+# Where health alerts go (a private ntfy topic URL); see "Alerts" below.
+sudo cp /opt/refactra/deploy/monitor.env.example /etc/refactra/monitor.env
+sudo chown root:refactra /etc/refactra/monitor.env && sudo chmod 640 /etc/refactra/monitor.env
+sudo nano /etc/refactra/monitor.env        # REFACTRA_ALERT_URL
 # Copy the App's private key from your computer, then (10001 is the API container's user):
 sudo install -o 10001 -g refactra -m 440 github-app.pem /etc/refactra/github-app.pem
 ```
@@ -125,9 +130,9 @@ On the App's settings page on GitHub:
 ```bash
 cd /opt/refactra
 sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env up -d --build --wait
-sudo cp deploy/refactra-worker.service deploy/refactra-backup.service deploy/refactra-backup.timer /etc/systemd/system/
+sudo cp deploy/refactra-worker.service deploy/refactra-backup.service deploy/refactra-backup.timer \n  deploy/refactra-monitor.service deploy/refactra-monitor.timer /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now refactra-worker refactra-backup.timer
+sudo systemctl enable --now refactra-worker refactra-backup.timer refactra-monitor.timer
 ```
 
 The API and worker refuse to start in production mode if a setting is unsafe or missing, and print only the setting's name. Check them with:
@@ -136,6 +141,26 @@ The API and worker refuse to start in production mode if a setting is unsafe or 
 sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env logs --tail 50 api
 journalctl -u refactra-worker -n 50
 ```
+
+## Alerts
+
+`refactra-monitor.timer` runs a health check every 5 minutes. It checks:
+- the site answers at `https://<domain>/sign-in`;
+- the worker's heartbeat is fresh and queued work is moving;
+- the disk is less than 85% full;
+- this month's model spending is under 80% of `REFACTRA_MONTHLY_USD` (it alerts again at 100%);
+- a database backup succeeded in the last 26 hours.
+
+When the set of problems changes, it pushes one notification to `REFACTRA_ALERT_URL`. A lasting problem alerts once, and an "all clear" follows when it's fixed. Alerts name the problem only, never secrets or user data.
+
+To receive them, install the ntfy app on your phone (or open ntfy.sh in a browser), subscribe to the same topic, then send a test:
+
+```bash
+sudo -u refactra sh -c '. /etc/refactra/monitor.env; curl -fsS -H "Title: Refactra test" -d "Alerts work." "$REFACTRA_ALERT_URL"'
+sudo systemctl start refactra-monitor && journalctl -u refactra-monitor -n 20
+```
+
+Anyone who knows the topic name can read and post to it, so use a long random one. The first backup runs at night, so until then the check reports a missing backup. Run `sudo systemctl start refactra-backup` once to clear it.
 
 ## 5. Check the live site
 

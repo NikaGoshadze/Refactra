@@ -17,6 +17,9 @@ target="$backup_dir/refactra-$(date -u +%Y%m%dT%H%M%SZ).dump"
 "${compose[@]}" exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom' > "$target.partial"
 mv "$target.partial" "$target"
 chmod 600 "$target"
+# A timestamp only, readable by the health check, which cannot read the dumps themselves.
+touch /var/backups/refactra.last-success
+chmod 644 /var/backups/refactra.last-success
 
 find "$backup_dir" -name 'refactra-*.dump' -type f -mtime +"$keep_days" -delete
 echo "Backup written: $target"
