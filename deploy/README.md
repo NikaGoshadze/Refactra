@@ -10,7 +10,7 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
 | File | Purpose |
 |---|---|
 | `compose.production.yaml` | PostgreSQL, migrations, API, website, Caddy |
-| `Caddyfile` | HTTPS for the domain; webhooks go straight to the API |
+| `Caddyfile` | HTTPS for the domain; request bodies capped at 256 KiB (1 MiB for webhooks, which go straight to the API) |
 | `refactra-worker.service` | systemd unit for the host worker |
 | `backup.sh`, `refactra-backup.service`, `refactra-backup.timer`, `backup.env.example` | nightly database backup, encrypted and copied off the server, 14 days kept locally |
 | `refactra.env.example` | settings shared by the API and the worker, with no values |
