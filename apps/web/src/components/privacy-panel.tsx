@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertIcon, CheckCircleFillIcon } from "@primer/octicons-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { AuthControls } from "@/components/auth-controls";
 import { TopBar } from "@/components/top-bar";
 import { Spinner } from "@/components/working";
@@ -14,6 +14,18 @@ export function PrivacyPanel() {
   const [busy, setBusy] = useState(false);
   const [deleted, setDeleted] = useState(false);
   const [error, setError] = useState("");
+  // How long run content is kept, as this deployment is configured (GET /api/v1/capabilities).
+  const [retentionDays, setRetentionDays] = useState<number | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    request<{ run_retention_days?: number }>("capabilities", { signal: controller.signal })
+      .then((capabilities) => {
+        if (typeof capabilities.run_retention_days === "number") setRetentionDays(capabilities.run_retention_days);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
   const confirmed = session?.authenticated && confirmation.trim().toLowerCase() === session.user.login.toLowerCase();
 
   async function deleteAccount(event: FormEvent<HTMLFormElement>) {
@@ -50,7 +62,8 @@ export function PrivacyPanel() {
           </div>
           <div>
             <dt>For each run</dt>
-            <dd>The repository and branch, task, selected source excerpts, plan, approvals, diff and validation results.</dd>
+            <dd>The repository and branch, task, selected source excerpts, plan, approvals, diff and validation results.
+              {retentionDays !== null && ` Refactra deletes this content ${retentionDays} days after a run's last activity, keeping only the run's ID and model cost for the budget.`}</dd>
           </div>
           <div>
             <dt>Shared with GitHub</dt>

@@ -42,6 +42,7 @@ def test_liveness_and_disabled_features_do_not_require_a_database():
             "worker": {"status": "unknown", "mode": None},
             "analysis_worker_available": False,
             "publication_worker_available": False,
+            "run_retention_days": 90,
         }
         assert submit(client).json()["error"]["code"] == "mock_disabled"
         assert client.post("/api/v1/runs").json()["error"]["code"] == "live_execution_disabled"

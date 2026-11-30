@@ -11,7 +11,7 @@ from sqlalchemy import Engine, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from refactra.access_logs import install_auth_query_redaction
-from refactra.account import create_account_router
+from refactra.account import create_account_router, retention_days
 from refactra.config import Settings
 from refactra.db import make_engine, sessions
 from refactra.diagnostics import database_error_details, workflow_log
@@ -47,6 +47,8 @@ def create_app(
     # In production, unsafe settings stop the API here instead of on a user's first request.
     environment = require_production_ready("api")
     settings = settings or Settings.from_env()
+    # Shown on the privacy page; an invalid value stops the API here, like the usage limits.
+    run_retention_days = retention_days()
     owns_engine = engine is None
     engine = engine or make_engine(settings.database_url)
     session_factory = sessions(engine)
@@ -208,6 +210,7 @@ def create_app(
             "worker": {"status": status, "mode": mode},
             "analysis_worker_available": running and mode in ANALYSIS_WORKER_MODES,
             "publication_worker_available": running and mode in PUBLICATION_WORKER_MODES,
+            "run_retention_days": run_retention_days,
         }
 
     if not settings.enable_repository_analysis:

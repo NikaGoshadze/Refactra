@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from refactra import repository_routes
 from refactra.account import (
@@ -10,7 +10,9 @@ from refactra.account import (
     RunInProgress,
     clean_deleted_artifacts,
     delete_account,
+    expire_inactive_runs,
     prune_old_artifacts,
+    retention_days,
 )
 from refactra.analysis_context import save_analysis_context
 from refactra.api import create_app
@@ -165,6 +167,74 @@ def test_other_users_and_in_progress_runs_are_protected(session_factory, proposa
         assert delete_account(session, 999) == 0
     with session_factory() as session:
         assert session.get(Run, mine).task_text == "Refactor the secret cart"
+
+
+def age(session_factory, run_id, days, *, finished=True):
+    """Move a run's creation and events into the past; optionally finish its queued work."""
+    with session_factory.begin() as session:
+        past = func.now() - func.make_interval(0, 0, 0, days)
+        session.execute(update(Run).where(Run.id == run_id).values(created_at=past))
+        session.execute(update(RunEvent).where(RunEvent.run_id == run_id).values(occurred_at=past))
+        if finished:
+            session.execute(
+                update(RunCommand)
+                .where(RunCommand.run_id == run_id, RunCommand.status == "PENDING")
+                .values(status="DONE", completed_at=func.now())
+            )
+
+
+def test_runs_without_activity_for_the_retention_period_are_cleared(session_factory, proposal):
+    old = full_run(session_factory, proposal, task="Old secret task")
+    recent = full_run(session_factory, proposal, task="Recent task")
+    queued = full_run(session_factory, proposal, task="Old but still queued")
+    age(session_factory, old, 100)
+    age(session_factory, queued, 100, finished=False)
+    with session_factory() as session:
+        month = session.scalar(select(ModelReservation.budget_month).limit(1))
+        before = monthly_cost(session, month)
+    with session_factory.begin() as session:
+        assert expire_inactive_runs(session, 90) == 1
+    with session_factory() as session:
+        run = session.get(Run, old)
+        assert (run.requested_by, run.repository_full_name, run.task_text) == (
+            0,
+            None,
+            "Removed after 90 days without activity.",
+        )
+        for table in (RunCandidateResult, RunPlanApproval, RunPlan, RunEvent, RunCommand):
+            assert count(session, table, old) == 0, table.__name__
+        assert session.get(RunAnalysisContext, old).payload == EMPTY_CONTEXT
+        # Costs stay, so the budget is unchanged; the run leaves its owner's history.
+        assert monthly_cost(session, month) == before
+        assert old not in {item.run_id for item in list_runs(session, OWNER).runs}
+        # Recent runs and runs with queued work keep everything.
+        assert session.get(Run, recent).task_text == "Recent task"
+        assert session.get(Run, queued).task_text == "Old but still queued"
+        assert count(session, RunPlan, queued) == 1
+    with session_factory.begin() as session:
+        assert expire_inactive_runs(session, 90) == 0
+
+
+def test_the_retention_setting_has_a_safe_minimum(monkeypatch):
+    monkeypatch.delenv("REFACTRA_RUN_RETENTION_DAYS", raising=False)
+    assert retention_days() == 90
+    monkeypatch.setenv("REFACTRA_RUN_RETENTION_DAYS", "45")
+    assert retention_days() == 45
+    # Below a month, expiry could drop runs the usage limits still count.
+    for value in ("31", "0", "-5", "ninety"):
+        monkeypatch.setenv("REFACTRA_RUN_RETENTION_DAYS", value)
+        with pytest.raises(ValueError):
+            retention_days()
+
+
+def test_the_api_reports_its_retention_period_and_refuses_a_bad_one(monkeypatch):
+    unreachable = Settings("postgresql+psycopg://unused:unused@127.0.0.1:1/unused")
+    monkeypatch.setenv("REFACTRA_RUN_RETENTION_DAYS", "60")
+    with TestClient(create_app(unreachable)) as client:
+        assert client.get("/api/v1/capabilities").json()["run_retention_days"] == 60
+    monkeypatch.setenv("REFACTRA_RUN_RETENTION_DAYS", "7")
+    with pytest.raises(ValueError, match="at least 32"):
+        create_app(unreachable)
 
 
 def test_worker_cleans_only_deleted_owners_artifacts(session_factory, tmp_path):
