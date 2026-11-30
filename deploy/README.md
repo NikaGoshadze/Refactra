@@ -12,7 +12,7 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
 | `compose.production.yaml` | PostgreSQL, migrations, API, website, Caddy |
 | `Caddyfile` | HTTPS for the domain; webhooks go straight to the API |
 | `refactra-worker.service` | systemd unit for the host worker |
-| `backup.sh`, `refactra-backup.service`, `refactra-backup.timer` | nightly database backup, 14 days kept |
+| `backup.sh`, `refactra-backup.service`, `refactra-backup.timer`, `backup.env.example` | nightly database backup, encrypted and copied off the server, 14 days kept locally |
 | `refactra.env.example` | settings shared by the API and the worker, with no values |
 | `worker.env.example` | the OpenAI key, which only the worker reads |
 | `refactra-monitor.service`, `refactra-monitor.timer`, `monitor.env.example` | health check every 5 minutes, with push alerts |
@@ -47,10 +47,10 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
    echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
    ```
 
-5. Install Docker Engine from Docker's apt repository ([instructions](https://docs.docker.com/engine/install/ubuntu/)), plus Git:
+5. Install Docker Engine from Docker's apt repository ([instructions](https://docs.docker.com/engine/install/ubuntu/)), plus Git, and age and rclone for encrypted off-server backups:
 
    ```bash
-   sudo apt-get install -y git
+   sudo apt-get install -y git age rclone
    ```
 
 6. Install gVisor. Use the same pinned release and checksum as CI (`.github/workflows/ci.yml`):
@@ -100,6 +100,9 @@ sudo nano /etc/refactra/worker.env         # REFACTRA_OPENAI_API_KEY
 sudo cp /opt/refactra/deploy/monitor.env.example /etc/refactra/monitor.env
 sudo chown root:refactra /etc/refactra/monitor.env && sudo chmod 640 /etc/refactra/monitor.env
 sudo nano /etc/refactra/monitor.env        # REFACTRA_ALERT_URL
+# Backup encryption key and off-server copy; see "Backups and restore" below.
+sudo install -m 600 /opt/refactra/deploy/backup.env.example /etc/refactra/backup.env
+sudo nano /etc/refactra/backup.env         # REFACTRA_BACKUP_AGE_RECIPIENT, REFACTRA_BACKUP_REMOTE
 # Copy the App's private key from your computer, then (10001 is the API container's user):
 sudo install -o 10001 -g refactra -m 440 github-app.pem /etc/refactra/github-app.pem
 ```
@@ -200,15 +203,22 @@ Disk space: each container keeps at most five 10 MB log files (`logging` in the 
 
 ## Backups and restore
 
-`refactra-backup.timer` writes a dump to `/var/backups/refactra` every night at about 03:30 UTC and keeps 14 days. Run one now with `sudo systemctl start refactra-backup`. Copy dumps off the server regularly; a backup on the same disk does not survive losing the server.
+`refactra-backup.timer` writes a dump every night at about 03:30 UTC and keeps 14 days in `/var/backups/refactra`. Run one now with `sudo systemctl start refactra-backup`. `/etc/refactra/backup.env` configures two things:
 
-To restore into the running database:
+- **Encryption (`REFACTRA_BACKUP_AGE_RECIPIENT`).** Each dump is encrypted to your [age](https://age-encryption.org) public key as it's written, so no unencrypted copy touches the disk. The private key never goes on the server. Create the pair on your own computer with `age-keygen -o refactra-backup.key`, keep that file somewhere safe and offline (a password manager), and put the printed public key (`age1…`) in `backup.env`. **Without the private key the backups can't be restored.**
+- **Off-server copy (`REFACTRA_BACKUP_REMOTE`).** Each encrypted dump is copied to an rclone remote, such as a storage box over SFTP or an S3 bucket, and remote copies older than `REFACTRA_BACKUP_REMOTE_KEEP_DAYS` (30) are deleted. Set the remote up with `sudo rclone config --config /etc/refactra/rclone.conf`; that file holds its credentials and only root can read it. Unencrypted dumps never leave the server: a remote without a recipient is refused.
+
+The health check counts a backup as done only after every configured step succeeded, so a failed off-server copy shows up as a backup alert. Without `backup.env`, dumps stay unencrypted on this server only, and the log warns about it.
+
+To restore, stop the worker, decrypt with your private key and stream the dump into PostgreSQL:
 
 ```bash
 sudo systemctl stop refactra-worker
-sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env exec -T postgres \
-  sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < /var/backups/refactra/<file>.dump
+# From the server's copy, or fetch one first: sudo rclone --config /etc/refactra/rclone.conf copy <remote>/<file> .
+age -d -i refactra-backup.key /var/backups/refactra/<file>.dump.age |   sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env exec -T postgres   sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists'
 sudo systemctl start refactra-worker
 ```
 
-Account deletion clears live data only. Dumps keep deleted accounts until they age out after 14 days.
+Copy the private key to the server only for the restore, then delete it (`shred -u refactra-backup.key`). An unencrypted `.dump` restores the same way, without `age -d`.
+
+Account deletion clears live data only. Dumps keep deleted accounts until they age out: 14 days on the server, and `REFACTRA_BACKUP_REMOTE_KEEP_DAYS` off it.
