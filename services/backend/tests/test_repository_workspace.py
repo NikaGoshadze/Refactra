@@ -302,9 +302,16 @@ def test_workspace_requires_verified_approval_and_stages_pinned_source(
         if scenario.startswith("validation_") and retrying:
             assert "Startup requires GOOGLE_API_KEY" in prompt["repair_detail"]
             assert "synthetic-test-secret" not in payload["input"]
+            # The repair sees the test file its failed attempt wrote, exactly as written.
+            assert prompt["previous_attempt_tests"] == {
+                "tests/test_cart.py": edits["tests/test_cart.py"]
+            }
             edits["tests/test_cart.py"] += (
                 "\n# Set any required fixture environment before imports.\n"
             )
+        else:
+            # Only a validation repair gets the previous attempt's tests.
+            assert "previous_attempt_tests" not in prompt
         result["output"][0]["content"][0]["text"] = json.dumps({"edits": edits})
         return httpx.Response(200, json=result)
 
