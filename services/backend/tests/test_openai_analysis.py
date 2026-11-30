@@ -12,8 +12,10 @@ from refactra.models import ModelReservation
 from refactra.openai_analysis import (
     PRICING,
     AnalysisProviderError,
+    ModelPricing,
     OpenAIAnalysisProvider,
     execute_read_only_analysis,
+    pricing_from_env,
 )
 from refactra.repository_analysis_worker import (
     WORKFLOW,
@@ -247,3 +249,69 @@ def test_transport_failures_are_sanitized_and_never_retried(status, content):
     with pytest.raises(AnalysisProviderError) as error:
         provider.count_input_tokens(AnalysisModelInput(PRICING.model, "private source", "{}", 3000))
     assert "private" not in str(error.value) and len(calls) == 1
+
+
+MODEL_SETTINGS = (
+    "REFACTRA_OPENAI_MODEL",
+    "REFACTRA_OPENAI_INPUT_USD_PER_MILLION",
+    "REFACTRA_OPENAI_OUTPUT_USD_PER_MILLION",
+    "REFACTRA_OPENAI_CONTEXT_TOKENS",
+)
+
+
+@pytest.fixture
+def model_env(monkeypatch):
+    for name in MODEL_SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    return monkeypatch
+
+
+def test_the_default_model_and_prices_apply_without_settings(model_env):
+    assert pricing_from_env() == PRICING
+    assert OpenAIAnalysisProvider("key").pricing == PRICING
+
+
+def test_another_model_comes_with_its_own_prices(model_env):
+    model_env.setenv("REFACTRA_OPENAI_MODEL", "gpt-6-mini-2027-01-10")
+    model_env.setenv("REFACTRA_OPENAI_INPUT_USD_PER_MILLION", "0.50")
+    model_env.setenv("REFACTRA_OPENAI_OUTPUT_USD_PER_MILLION", "3")
+    model_env.setenv("REFACTRA_OPENAI_CONTEXT_TOKENS", "200000")
+    expected = ModelPricing("gpt-6-mini-2027-01-10", 200_000, Decimal("0.50"), Decimal("3"))
+    assert pricing_from_env() == expected
+    # Requests are built for, and checked against, the configured model.
+    provider = OpenAIAnalysisProvider("key")
+    assert provider.pricing == expected
+    assert provider._input(AnalysisModelInput(expected.model, "x", "{}", 100))["model"] == (
+        expected.model
+    )
+    with pytest.raises(ValueError, match="Unsupported"):
+        provider._input(AnalysisModelInput(PRICING.model, "x", "{}", 100))
+
+
+def test_the_default_model_can_be_repriced_alone(model_env):
+    model_env.setenv("REFACTRA_OPENAI_OUTPUT_USD_PER_MILLION", "5.00")
+    assert pricing_from_env() == replace(PRICING, output_usd_per_million=Decimal("5.00"))
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"REFACTRA_OPENAI_MODEL": "gpt-6-mini"}, "needs"),
+        (
+            {"REFACTRA_OPENAI_MODEL": "gpt-6-mini", "REFACTRA_OPENAI_INPUT_USD_PER_MILLION": "1"},
+            "needs",
+        ),
+        ({"REFACTRA_OPENAI_MODEL": "gpt 6; rm -rf"}, "model name"),
+        ({"REFACTRA_OPENAI_INPUT_USD_PER_MILLION": "cheap"}, "numbers"),
+        ({"REFACTRA_OPENAI_INPUT_USD_PER_MILLION": "0"}, "positive"),
+        ({"REFACTRA_OPENAI_OUTPUT_USD_PER_MILLION": "-1"}, "positive"),
+        ({"REFACTRA_OPENAI_OUTPUT_USD_PER_MILLION": "Infinity"}, "positive"),
+        ({"REFACTRA_OPENAI_CONTEXT_TOKENS": "0"}, "positive"),
+        ({"REFACTRA_OPENAI_CONTEXT_TOKENS": "1.5"}, "numbers"),
+    ],
+)
+def test_unusable_model_settings_are_refused(model_env, settings, message):
+    for name, value in settings.items():
+        model_env.setenv(name, value)
+    with pytest.raises(ValueError, match=message):
+        pricing_from_env()

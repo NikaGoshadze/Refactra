@@ -1,7 +1,9 @@
 """Operator-invoked read-only analysis; no automatic retries or workflow scheduling."""
 
+import os
+import re
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from time import monotonic
 from typing import ClassVar
 from uuid import UUID
@@ -28,8 +30,43 @@ from refactra.diagnostics import diagnostic_id, workflow_log
 from refactra.model_reservations import reserve_analysis_request, settle_model_usage
 from refactra.planning_request import PLAN_INSTRUCTIONS, PLAN_TEXT_CONFIG, load_planning_context
 
-# Standard, uncached USD rates verified against OpenAI documentation on 2026-11-19.
+# The default model. Standard, uncached USD rates verified against OpenAI documentation on
+# 2026-11-19. Operators can switch models without a code change (pricing_from_env).
 PRICING = ModelPricing("gpt-5.4-mini-2026-03-17", 400_000, Decimal("0.75"), Decimal("4.50"))
+MODEL_ENV = "REFACTRA_OPENAI_MODEL"
+INPUT_PRICE_ENV = "REFACTRA_OPENAI_INPUT_USD_PER_MILLION"
+OUTPUT_PRICE_ENV = "REFACTRA_OPENAI_OUTPUT_USD_PER_MILLION"
+CONTEXT_ENV = "REFACTRA_OPENAI_CONTEXT_TOKENS"
+_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}")
+
+
+def pricing_from_env() -> ModelPricing:
+    """The model and its prices, from settings or the default above.
+
+    Every budget check and recorded cost uses these prices, so another model must come with its
+    own: changing REFACTRA_OPENAI_MODEL without both price settings is refused rather than
+    billing the new model at the old one's rates.
+    """
+    model = os.getenv(MODEL_ENV, "").strip() or PRICING.model
+    raw_input = os.getenv(INPUT_PRICE_ENV, "").strip()
+    raw_output = os.getenv(OUTPUT_PRICE_ENV, "").strip()
+    raw_context = os.getenv(CONTEXT_ENV, "").strip()
+    if not _MODEL_NAME.fullmatch(model):
+        raise ValueError(f"{MODEL_ENV} must be an OpenAI model name.")
+    if model != PRICING.model and not (raw_input and raw_output):
+        raise ValueError(
+            f"{MODEL_ENV} needs {INPUT_PRICE_ENV} and {OUTPUT_PRICE_ENV}: "
+            "costs and budget limits use the model's own prices."
+        )
+    try:
+        input_rate = Decimal(raw_input) if raw_input else PRICING.input_usd_per_million
+        output_rate = Decimal(raw_output) if raw_output else PRICING.output_usd_per_million
+        context = int(raw_context) if raw_context else PRICING.context_tokens
+    except (InvalidOperation, ValueError):
+        raise ValueError("Model prices and context size must be numbers.") from None
+    if not all(rate.is_finite() and rate > 0 for rate in (input_rate, output_rate)) or context <= 0:
+        raise ValueError("Model prices and context size must be positive.")
+    return ModelPricing(model, context, input_rate, output_rate)
 
 
 class AnalysisProviderError(RuntimeError):
@@ -56,10 +93,11 @@ class AnalysisResult:
 
 @dataclass(frozen=True)
 class OpenAIAnalysisProvider:
-    pricing: ClassVar[ModelPricing] = PRICING
     responses_url: ClassVar[str] = "https://api.openai.com/v1/responses"
     api_key: str = field(repr=False)
     transport: httpx.BaseTransport | None = field(default=None, repr=False)
+    # Read once when the worker starts; see pricing_from_env.
+    pricing: ModelPricing = field(default_factory=pricing_from_env)
 
     def __post_init__(self):
         if not isinstance(self.api_key, str) or not self.api_key.strip():
