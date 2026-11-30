@@ -12,7 +12,7 @@ const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 const NO_NEWLINE = "\\ No newline at end of file";
 
 /** Parse the unified diff saved by the worker. Hunk lengths distinguish edits from file headers. */
-function parseDiff(diff: string): DiffFile[] {
+export function parseDiff(diff: string): DiffFile[] {
   const rows = diff.replace(/\n$/, "").split("\n");
   const files: DiffFile[] = [];
   let file: DiffFile | undefined;
