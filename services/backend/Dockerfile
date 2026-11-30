@@ -4,7 +4,7 @@ COPY package.json package-lock.json ./
 COPY apps/web/package.json ./apps/web/package.json
 RUN npm ci --ignore-scripts --no-audit --no-fund
 
-FROM python:3.12.16-slim AS runtime
+FROM python:3.15.1-slim AS runtime
 COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/uv
 COPY --from=typescript-tools /usr/local/bin/node /usr/local/bin/node
 COPY --from=typescript-tools /tools/node_modules/typescript /node_modules/typescript
