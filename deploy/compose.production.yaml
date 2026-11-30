@@ -14,8 +14,14 @@ x-logging: &logging
     max-size: "10m"
     max-file: "5"
 
+# Memory caps keep one busy service from starving the rest on a 4 GB server. A service over its
+# cap is restarted on its own instead of the kernel picking a victim. Idle use is far below these.
 x-backend: &backend
   logging: *logging
+  deploy:
+    resources:
+      limits:
+        memory: 512m
   # The worker builds its test sandboxes on top of this exact tag (repository_validation.IMAGE).
   image: refactra-backend:local
   build:
@@ -32,6 +38,12 @@ services:
   postgres:
     image: postgres:17.12-alpine
     logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+    # If the server still runs out of memory, the kernel stops other processes before the database.
+    oom_score_adj: -500
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in /etc/refactra/refactra.env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in /etc/refactra/refactra.env}
@@ -81,6 +93,10 @@ services:
   web:
     image: refactra-web:production
     logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512m
     build:
       context: ..
       dockerfile: apps/web/Dockerfile
@@ -101,6 +117,10 @@ services:
   caddy:
     image: caddy:2.10.2-alpine
     logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128m
     environment:
       REFACTRA_DOMAIN: ${REFACTRA_DOMAIN:?Set REFACTRA_DOMAIN in /etc/refactra/refactra.env}
     ports:

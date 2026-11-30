@@ -39,13 +39,20 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
    sudo dpkg-reconfigure -f noninteractive unattended-upgrades
    ```
 
-4. Install Docker Engine from Docker's apt repository ([instructions](https://docs.docker.com/engine/install/ubuntu/)), plus Git:
+4. Add 2 GB of swap. The services are capped at about 3 GB together (PostgreSQL 1 GB, API and website 512 MB each, Caddy 128 MB, worker 1 GB), and each run's test container can use 2 GB more. Swap absorbs the rare moment when they peak together, instead of the kernel stopping a process:
+
+   ```bash
+   sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+   ```
+
+5. Install Docker Engine from Docker's apt repository ([instructions](https://docs.docker.com/engine/install/ubuntu/)), plus Git:
 
    ```bash
    sudo apt-get install -y git
    ```
 
-5. Install gVisor. Use the same pinned release and checksum as CI (`.github/workflows/ci.yml`):
+6. Install gVisor. Use the same pinned release and checksum as CI (`.github/workflows/ci.yml`):
 
    ```bash
    GVISOR_RELEASE=20261109
@@ -57,7 +64,7 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
    docker info --format '{{json .Runtimes}}' | grep -q '"runsc"' && echo "gVisor ready"
    ```
 
-6. Install uv 0.13.9 (the version CI uses) to `/usr/local/bin`:
+7. Install uv 0.13.9 (the version CI uses) to `/usr/local/bin`:
 
    ```bash
    curl -LsSf https://astral.sh/uv/0.13.9/install.sh | sudo env UV_INSTALL_DIR=/usr/local/bin sh
