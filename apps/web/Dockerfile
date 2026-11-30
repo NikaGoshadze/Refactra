@@ -1,4 +1,4 @@
-FROM node:24.22.3-bookworm-slim AS build
+FROM node:26.13.1-bookworm-slim AS build
 ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -7,7 +7,7 @@ RUN npm ci
 COPY apps/web ./apps/web
 RUN npm run build
 
-FROM node:24.22.3-bookworm-slim
+FROM node:26.13.1-bookworm-slim
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
 COPY --from=build --chown=node:node /app/package.json /app/package-lock.json ./
