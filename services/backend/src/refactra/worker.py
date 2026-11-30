@@ -227,7 +227,12 @@ def main():
         key = os.getenv("REFACTRA_OPENAI_API_KEY", "").strip()
         if not key:
             raise SystemExit("Repository model work requires REFACTRA_OPENAI_API_KEY.")
-        provider = OpenAIAnalysisProvider(key)
+        try:
+            provider = OpenAIAnalysisProvider(key)
+        except ValueError as error:
+            # A settings mistake; exit code 2 stops run-worker.ps1 and systemd from restarting.
+            print(error, file=sys.stderr)
+            raise SystemExit(2) from None
         mode = "repository_analysis"
     elif args.repository_approval:
         mode = "repository_approval"
