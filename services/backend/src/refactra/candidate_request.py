@@ -15,7 +15,7 @@ from refactra.candidate_references import collect_candidate_references, valid_ca
 from refactra.environment_template import template_preview
 from refactra.models import Run
 from refactra.refactoring_plan import is_env_path, load_approved_plan, plan_edit_kind
-from refactra.repository_content import SECRET_MARKERS
+from refactra.repository_content import contains_secret
 
 if TYPE_CHECKING:
     from refactra.repository_workspace import ApprovedWorkspace
@@ -203,7 +203,7 @@ def approved_source(workspace: "ApprovedWorkspace") -> dict[str, str]:
                 # Templates expose only assignment names, so check what the model would receive.
                 raw = template_preview(raw)
             text = raw.decode("utf-8")
-            if SECRET_MARKERS.search(text):
+            if contains_secret(text):
                 raise CandidateSourceWithheld(change.path)
             source[change.path] = text
     return source
