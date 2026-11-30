@@ -10,8 +10,8 @@ import { NavigationProgress } from "@/components/navigation-progress";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Refactra · Local workspace",
-  description: "A local foundation for approval-driven repository refactoring.",
+  title: "Refactra",
+  description: "Refactra plans a refactoring of your GitHub repository, writes the change and its tests, and opens a draft pull request once you approve each step.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

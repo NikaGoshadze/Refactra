@@ -217,6 +217,9 @@ for (const [method, route, status] of [
   test(`blocks ${method} ${route}`, async ({ authProxy, request }) => {
     const response = await request.fetch(authProxy.origin + route, { method });
     expect(response.status()).toBe(status);
+    if (status === 404) {
+      expect((await response.json()).error.message).toBe("This address is not part of Refactra's API.");
+    }
     expect(authProxy.calls).toHaveLength(0);
   });
 }

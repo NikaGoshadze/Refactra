@@ -92,5 +92,9 @@ test("an unreachable repository upstream returns a sanitized uncached 503", asyn
   const response = await request.get(`${authProxy.origin}/api/v1/repositories/47`);
   expect(response.status()).toBe(503);
   expect(response.headers()["cache-control"]).toBe("no-store");
-  expect((await response.json()).error.code).toBe("api_unavailable");
+  // Visitors see a plain message, not developer instructions.
+  expect((await response.json()).error).toEqual({
+    code: "api_unavailable",
+    message: "Refactra's server is not responding right now. Try again in a moment.",
+  });
 });
