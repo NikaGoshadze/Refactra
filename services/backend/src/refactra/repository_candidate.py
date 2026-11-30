@@ -19,6 +19,7 @@ from refactra.candidate_request import (
     CandidateSourceWithheld,
     patch_from_contents,
     prepare_candidate_context,
+    previous_attempt_tests,
     without_candidate_references,
 )
 from refactra.config import Settings
@@ -152,8 +153,19 @@ def generate_candidate(
                 return CandidatePatch.model_validate_json(saved.document)
             if session.get(ModelReservation, attempt_id) is not None:
                 raise CandidatePatchError("A candidate attempt is already recorded for this plan.")
+            # A validation repair sees the tests its failed attempt wrote, not just the error line.
+            previous_tests = (
+                previous_attempt_tests(CandidatePatch.model_validate_json(saved.document))
+                if mode == "validation_repair"
+                else None
+            )
             context = prepare_candidate_context(
-                session, run_id, workspace, retry=mode != "initial", repair_detail=repair_detail
+                session,
+                run_id,
+                workspace,
+                retry=mode != "initial",
+                repair_detail=repair_detail,
+                previous_tests=previous_tests,
             )
             output_limit = _output_limit(session, run_id, mode)
         patch = None

@@ -399,6 +399,12 @@ To generate that JSON from a verified plan, run `uv run python -m refactra.repos
 
 The `--repository-candidate` worker verifies queued approvals and saves generated patches in PostgreSQL with model settlement. After migration `0014_candidate_validation`, run it on the Docker host with `--candidate-source <local-clone> --candidate-artifacts <existing-artifact-directory>` to process validation jobs too. It runs isolated pytest, saves passing evidence, and prepares the commit and publication target. A reclaimed job reuses saved validation evidence. Each artifact directory is named `<run-id>-r<result-revision>`. Use the approved repository's clone and a directory under an ignored location such as `.runtime`.
 
+When a required check fails, the worker queues one automatic repair. The repair call gets a short, safe summary of the failure: the check, its exit code, the failing test and the first error line reduced to safe characters. Raw test output is never sent. It also gets the test files the failed attempt wrote, up to 24,000 characters, so the model fixes its own tests instead of rewriting them blind. The candidate prompt also lists test-writing rules drawn from earlier live failures:
+- import only the standard library, pytest and the repository's declared dependencies;
+- test a new helper through its own module, not through an entry point that loads external libraries;
+- patch only attributes that exist, and patch built-ins such as `input` through `builtins`;
+- call code with the signatures shown in the source.
+
 The candidate call also asks the model for publication text: a branch slug, a commit subject and body, a pull request title, and a Markdown summary. This costs a few more output tokens and no extra call. The server treats the text as untrusted:
 - it caps the lengths;
 - it removes control and direction-changing characters;
