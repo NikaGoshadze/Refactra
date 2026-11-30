@@ -26,6 +26,8 @@ Restart=on-failure
 RestartSec=10
 RestartPreventExitStatus=2
 StateDirectory=refactra
+# The worker process itself; each run's test container has its own 2 GB cap from Docker.
+MemoryMax=1G
 # Hardening that still allows Docker access and the state directory. The code is read-only even
 # if its ownership is changed by mistake, so a compromised worker cannot rewrite what it runs.
 NoNewPrivileges=yes
