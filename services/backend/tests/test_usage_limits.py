@@ -20,6 +20,7 @@ from refactra.usage_limits import (
     check_new_run,
     limit_response,
     read_usage,
+    usage_key,
 )
 
 from .test_analysis_context import prepare
@@ -129,6 +130,18 @@ def test_invited_users_stop_short_of_the_owner_reserve(session_factory, monkeypa
     # The owner can still start runs from the reserve.
     with session_factory() as session:
         check_new_run(session, owner, limits)
+
+
+def test_the_usage_fingerprint_survives_rotating_the_sign_in_secret(monkeypatch):
+    monkeypatch.setenv("REFACTRA_USAGE_SECRET", "u" * 43)
+    monkeypatch.setenv("REFACTRA_OAUTH_STATE_SECRET", "first-sign-in-secret-" + "x" * 20)
+    before = usage_key(OWNER)
+    monkeypatch.setenv("REFACTRA_OAUTH_STATE_SECRET", "rotated-after-a-leak-" + "y" * 20)
+    assert usage_key(OWNER) == before
+    assert usage_key(OWNER + 1) != before
+    # Without its own secret (development), the fingerprint falls back to the sign-in secret.
+    monkeypatch.delenv("REFACTRA_USAGE_SECRET")
+    assert usage_key(OWNER) != before
 
 
 def test_the_limit_response_says_when_to_retry():

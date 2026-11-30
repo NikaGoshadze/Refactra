@@ -4,9 +4,13 @@ import os
 import secrets
 from pathlib import Path
 
-# Each gets 32 random bytes in URL-safe base64: the OAuth state signing key and the key that
-# encrypts signed-in users' GitHub tokens.
-GENERATED_KEYS = ("REFACTRA_OAUTH_STATE_SECRET=", "REFACTRA_TOKEN_ENCRYPTION_KEY=")
+# Each gets 32 random bytes in URL-safe base64: the OAuth state signing key, the usage
+# fingerprint key and the key that encrypts signed-in users' GitHub tokens.
+GENERATED_KEYS = (
+    "REFACTRA_OAUTH_STATE_SECRET=",
+    "REFACTRA_USAGE_SECRET=",
+    "REFACTRA_TOKEN_ENCRYPTION_KEY=",
+)
 
 
 def prepare_local_env(root: Path) -> bool:
