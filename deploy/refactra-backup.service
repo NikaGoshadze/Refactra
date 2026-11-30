@@ -5,4 +5,8 @@ After=docker.service
 
 [Service]
 Type=oneshot
+# Optional: encryption key and off-server copy (deploy/backup.env.example).
+EnvironmentFile=-/etc/refactra/backup.env
+# The rclone remote's credentials, readable only by root.
+Environment=RCLONE_CONFIG=/etc/refactra/rclone.conf
 ExecStart=/opt/refactra/deploy/backup.sh
