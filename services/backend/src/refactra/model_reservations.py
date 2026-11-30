@@ -204,7 +204,7 @@ def reserve_analysis_request(
         (inputs + request.input_tokens <= input_limit, "run_input_tokens"),
         (outputs + request.model_input.max_output_tokens <= output_limit, "run_output_tokens"),
         (run_cost + cost <= MAX_RUN_USD, "run_cost"),
-        (month_cost + cost <= limits.monthly_usd, "monthly_cost"),
+        (month_cost + cost <= limits.monthly_limit_for(owner), "monthly_cost"),
         (owner <= 0 or user_cost + cost <= limits.user_monthly_usd, "user_monthly_cost"),
     )
     for allowed, code in checks:
