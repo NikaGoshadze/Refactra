@@ -1,0 +1,51 @@
+# Weekly dependency updates. Minor and patch updates are grouped into one pull request per
+# ecosystem; major updates arrive one by one, since they may need code changes. Every update runs
+# the normal CI. Security fixes come separately once Dependabot security updates are enabled in
+# the repository's settings (Code security → Dependabot).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: uv
+    directory: /services/backend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      python-minor-and-patch:
+        update-types: [minor, patch]
+
+  # Actions are pinned by commit SHA with the version in a comment; Dependabot updates both.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Base images of the backend (and validation sandbox) and the website.
+  - package-ecosystem: docker
+    directories:
+      - /services/backend
+      - /apps/web
+    schedule:
+      interval: weekly
+      day: monday
+
+  # PostgreSQL and Caddy images in the production stack.
+  - package-ecosystem: docker-compose
+    directory: /deploy
+    schedule:
+      interval: weekly
+      day: monday
