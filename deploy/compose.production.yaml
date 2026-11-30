@@ -36,7 +36,7 @@ x-backend: &backend
 
 services:
   postgres:
-    image: postgres:17.12-alpine
+    image: postgres:19.0-alpine
     logging: *logging
     deploy:
       resources:
