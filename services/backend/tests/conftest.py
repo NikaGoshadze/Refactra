@@ -23,6 +23,12 @@ def migration_config(connection) -> Config:
 
 
 @pytest.fixture(autouse=True)
+def no_owner_reserve(monkeypatch):
+    """Budget tests use small totals; the owner reserve is tested on its own (test_usage_limits)."""
+    monkeypatch.setenv("REFACTRA_OWNER_RESERVE_USD", "0")
+
+
+@pytest.fixture(autouse=True)
 def no_leftover_invite_store():
     """worker.main registers its session factory for invite checks; never let it outlive a test."""
     yield

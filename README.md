@@ -569,13 +569,14 @@ docker compose exec api uv run --no-sync python -m refactra.access list
 
 ### Usage limits
 
-The owner pays for model usage, so three settings cap spending. Days and months are UTC.
+The owner pays for model usage, so these settings cap spending. Days and months are UTC.
 
 | Setting | Default | What it limits |
 |---|---|---|
 | `REFACTRA_USER_DAILY_RUNS` | `5` | New runs each user may start per day |
 | `REFACTRA_USER_MONTHLY_USD` | `3` | Model cost per user per month, across all of their runs |
 | `REFACTRA_MONTHLY_USD` | `12` | Total model cost per month for everyone (keep it below your OpenAI hard limit) |
+| `REFACTRA_OWNER_RESERVE_USD` | `2` | The last part of that total that only owners (`REFACTRA_ALLOWED_GITHUB_USER_IDS`) can spend. Invited users stop at the total minus the reserve, so a few of them can't lock the owner out for the month. It must be at least 0 and below the total. |
 
 - **Ledger:** cost uses the model reservation ledger, counting settled usage or the reserved maximum while a call is unsettled.
 - **Starting a run:** if a limit is reached, `POST /api/v1/runs` returns `429` with `daily_run_limit`, `user_monthly_cost` or `monthly_cost`, a message saying when the limit resets, `resets_at`, and a `Retry-After` header. Retrying an accepted submission with its idempotency key is never refused. A per-user database lock makes simultaneous submissions take turns, so they cannot both pass the daily limit.

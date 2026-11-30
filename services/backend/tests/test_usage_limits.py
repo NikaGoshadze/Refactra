@@ -52,9 +52,14 @@ def run_with_context(session_factory):
 
 
 def test_limits_come_from_settings_with_safe_defaults(monkeypatch):
-    for name in ("REFACTRA_USER_DAILY_RUNS", "REFACTRA_USER_MONTHLY_USD", "REFACTRA_MONTHLY_USD"):
+    for name in (
+        "REFACTRA_USER_DAILY_RUNS",
+        "REFACTRA_USER_MONTHLY_USD",
+        "REFACTRA_MONTHLY_USD",
+        "REFACTRA_OWNER_RESERVE_USD",
+    ):
         monkeypatch.delenv(name, raising=False)
-    assert UsageLimits.from_env() == UsageLimits(5, Decimal("3"), Decimal("12"))
+    assert UsageLimits.from_env() == UsageLimits(5, Decimal("3"), Decimal("12"), Decimal("2"))
     monkeypatch.setenv("REFACTRA_USER_DAILY_RUNS", "0")
     with pytest.raises(ValueError, match="positive"):
         UsageLimits.from_env()
@@ -99,6 +104,31 @@ def test_a_new_run_is_refused_at_each_limit(session_factory, limits, code):
     assert reached.value.code == code
     with session_factory() as session:
         check_new_run(session, OWNER, UsageLimits(5, Decimal("3"), Decimal("12")))
+
+
+@pytest.mark.parametrize("reserve", ["-1", "12", "20", "nan", "two"])
+def test_the_owner_reserve_must_leave_part_of_the_budget(monkeypatch, reserve):
+    monkeypatch.setenv("REFACTRA_MONTHLY_USD", "12")
+    monkeypatch.setenv("REFACTRA_OWNER_RESERVE_USD", reserve)
+    with pytest.raises(ValueError):
+        UsageLimits.from_env()
+
+
+def test_invited_users_stop_short_of_the_owner_reserve(session_factory, monkeypatch):
+    owner = 777
+    monkeypatch.setenv("REFACTRA_ALLOWED_GITHUB_USER_IDS", str(owner))
+    limits = UsageLimits(5, Decimal("3"), Decimal("1"), Decimal("0.50"))
+    assert limits.monthly_limit_for(OWNER) == Decimal("0.50")
+    assert limits.monthly_limit_for(owner) == limits.monthly_limit_for(0) == Decimal("1")
+    run = run_with_context(session_factory)
+    spend(session_factory, run.id, "0.60")
+    # $0.60 of the $1 budget is spent: the invited user (OWNER) is past the $0.50 they may use.
+    with session_factory() as session, pytest.raises(UsageLimitReached) as reached:
+        check_new_run(session, OWNER, limits)
+    assert reached.value.code == "monthly_cost"
+    # The owner can still start runs from the reserve.
+    with session_factory() as session:
+        check_new_run(session, owner, limits)
 
 
 def test_the_limit_response_says_when_to_retry():

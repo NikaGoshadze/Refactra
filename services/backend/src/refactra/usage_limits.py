@@ -29,6 +29,8 @@ DEFAULTS = {
     "REFACTRA_USER_DAILY_RUNS": "5",
     "REFACTRA_USER_MONTHLY_USD": "3",
     "REFACTRA_MONTHLY_USD": "12",
+    # The last part of the monthly budget that only owners can spend, so the demo keeps working.
+    "REFACTRA_OWNER_RESERVE_USD": "2",
 }
 
 
@@ -37,6 +39,7 @@ class UsageLimits:
     daily_runs: int
     user_monthly_usd: Decimal
     monthly_usd: Decimal
+    owner_reserve_usd: Decimal = Decimal(0)
 
     @classmethod
     def from_env(cls) -> "UsageLimits":
@@ -45,9 +48,10 @@ class UsageLimits:
         }
         try:
             runs = int(values["REFACTRA_USER_DAILY_RUNS"])
-            user, total = (
+            user, total, reserve = (
                 Decimal(values["REFACTRA_USER_MONTHLY_USD"]),
                 Decimal(values["REFACTRA_MONTHLY_USD"]),
+                Decimal(values["REFACTRA_OWNER_RESERVE_USD"]),
             )
         except (ValueError, InvalidOperation):
             raise ValueError(
@@ -55,7 +59,22 @@ class UsageLimits:
             ) from None
         if runs < 1 or not all(value.is_finite() and value > 0 for value in (user, total)):
             raise ValueError("Usage limits must be positive.")
-        return cls(runs, user, total)
+        if not reserve.is_finite() or not 0 <= reserve < total:
+            raise ValueError(
+                "REFACTRA_OWNER_RESERVE_USD must be at least 0 and below REFACTRA_MONTHLY_USD."
+            )
+        return cls(runs, user, total, reserve)
+
+    def monthly_limit_for(self, user_id: int) -> Decimal:
+        """The overall monthly budget this user's runs may draw on.
+
+        Owners (REFACTRA_ALLOWED_GITHUB_USER_IDS) may use all of it; invited users stop
+        owner_reserve_usd short, so a few invited users cannot lock the owner out for the month.
+        Runs without an owner (mock runs, benchmarks) use the whole budget.
+        """
+        if user_id <= 0 or user_id in RepositoryAccessPolicy.from_env().allowed_user_ids:
+            return self.monthly_usd
+        return self.monthly_usd - self.owner_reserve_usd
 
 
 class UsageLimitReached(Exception):
@@ -191,7 +210,7 @@ def check_new_run(session: Session, user_id: int, limits: UsageLimits) -> None:
             "It renews on the first of next month (UTC).",
             usage.month_resets_at,
         )
-    if monthly_cost(session, month_start(_now(session))) >= limits.monthly_usd:
+    if monthly_cost(session, month_start(_now(session))) >= limits.monthly_limit_for(user_id):
         raise UsageLimitReached(
             "monthly_cost",
             "Refactra has used this month's model budget. New runs can start next month.",

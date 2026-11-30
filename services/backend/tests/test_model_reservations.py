@@ -168,6 +168,18 @@ def test_the_overall_monthly_cap_is_configurable(session_factory, monkeypatch):
         reserve(session_factory, prepare(session_factory, expensive=True))
 
 
+def test_every_model_call_keeps_the_owner_reserve(session_factory, monkeypatch):
+    """Plan revisions and repairs of an invited user's run cannot spend the owner's reserve."""
+    monkeypatch.setenv("REFACTRA_MONTHLY_USD", "1")
+    monkeypatch.setenv("REFACTRA_OWNER_RESERVE_USD", "0.50")
+    monkeypatch.setenv("REFACTRA_ALLOWED_GITHUB_USER_IDS", "777")
+    with pytest.raises(BudgetExceeded, match="monthly_cost"):
+        reserve(session_factory, prepare(session_factory, expensive=True))
+    # The same call is allowed once the run's owner (user 123) is an owner.
+    monkeypatch.setenv("REFACTRA_ALLOWED_GITHUB_USER_IDS", "123")
+    reserve(session_factory, prepare(session_factory, expensive=True))
+
+
 @pytest.mark.parametrize("isolation", ["REPEATABLE READ", "AUTOCOMMIT"])
 def test_unsupported_isolation_is_rejected_and_migration_preserves_contexts(
     session_factory, database, isolation
