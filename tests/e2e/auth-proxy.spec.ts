@@ -213,3 +213,23 @@ test("injected markup cannot run script", async ({ authProxy: proxy, context }) 
   await blocked;
   expect(await page.evaluate(() => (window as unknown as { __injected?: boolean }).__injected)).toBeUndefined();
 });
+
+test("the privacy page states how long run content is kept", async ({ authProxy: proxy, page }, testInfo) => {
+  await page.route("**/api/v1/capabilities", (route) => route.fulfill({ json: { run_retention_days: 90 } }));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`${proxy.origin}/privacy`);
+  const perRun = page.locator("dd", { hasText: "selected source excerpts" });
+  await expect(perRun).toContainText("Refactra deletes this content 90 days after a run's last activity");
+  await page.locator(".privacy-facts").screenshot({ path: testInfo.outputPath("privacy-retention-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator(".privacy-facts").screenshot({ path: testInfo.outputPath("privacy-retention-mobile.png") });
+});
+
+test("without the retention period the privacy page claims none", async ({ authProxy: proxy, page }) => {
+  // The fixture API has no capabilities route, like an API that cannot be reached.
+  await page.goto(`${proxy.origin}/privacy`);
+  const perRun = page.locator("dd", { hasText: "selected source excerpts" });
+  await expect(perRun).toBeVisible();
+  await expect(perRun).not.toContainText("deletes this content");
+});

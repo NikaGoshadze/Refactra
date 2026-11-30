@@ -16,6 +16,8 @@ x-backend: &backend
     REFACTRA_USER_MONTHLY_USD: ${REFACTRA_USER_MONTHLY_USD:-3}
     REFACTRA_MONTHLY_USD: ${REFACTRA_MONTHLY_USD:-12}
     REFACTRA_OWNER_RESERVE_USD: ${REFACTRA_OWNER_RESERVE_USD:-2}
+    # Days a run's content is kept after its last activity (at least 32); shown on the privacy page.
+    REFACTRA_RUN_RETENTION_DAYS: ${REFACTRA_RUN_RETENTION_DAYS:-90}
     # runsc (gVisor) in production; empty uses Docker's default runtime (Docker Desktop).
     REFACTRA_VALIDATION_RUNTIME: ${REFACTRA_VALIDATION_RUNTIME:-}
 

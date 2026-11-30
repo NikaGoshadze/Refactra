@@ -8,6 +8,7 @@ The shared budget keeps run IDs and model cost records with the account and repo
 fields cleared. Published branches and draft pull requests belong to the GitHub repository.
 """
 
+import os
 import re
 import shutil
 import stat
@@ -60,6 +61,48 @@ def lock_account(session: Session, user_id: int) -> None:
     session.execute(select(func.pg_advisory_xact_lock(ACCOUNT_LOCK, user_id % 2**31)))
 
 
+def _clear_runs(session: Session, run_ids, note: str) -> None:
+    """Remove the runs' content and owner, keeping their IDs and model costs for the budget."""
+    if not run_ids:
+        return
+    results = select(RunCandidateResult.id).where(RunCandidateResult.run_id.in_(run_ids))
+    # Children before parents: the foreign keys do not cascade.
+    session.execute(delete(RunPublicationTarget).where(RunPublicationTarget.result_id.in_(results)))
+    for table in (
+        RunCandidateResult,
+        RunGeneratedCandidate,
+        RunPlanApproval,
+        RunPlan,
+        RunAnalysisResult,
+        RunEvent,
+        RunCommand,
+    ):
+        session.execute(delete(table).where(table.run_id.in_(run_ids)))
+    # The context and its model cost entries stay so the monthly budget remains accurate,
+    # but the saved source excerpts are removed.
+    session.execute(
+        update(RunAnalysisContext)
+        .where(RunAnalysisContext.run_id.in_(run_ids))
+        .values(payload=EMPTY_CONTEXT)
+    )
+    session.execute(
+        update(Run)
+        .where(Run.id.in_(run_ids))
+        .values(
+            requested_by=0,
+            github_installation_id=0,
+            github_repository_id=0,
+            repository_full_name=None,
+            base_branch="deleted",
+            base_sha="0" * 40,
+            task_text=note,
+            status="FAILED",
+            limits={},
+            usage={},
+        )
+    )
+
+
 def delete_account(session: Session, user_id: int) -> int:
     """Delete the user's data in the caller's transaction; return how many runs were cleared."""
     try:
@@ -87,45 +130,7 @@ def delete_account(session: Session, user_id: int) -> int:
     from refactra.usage_limits import carry_over_usage
 
     carry_over_usage(session, user_id)
-    if run_ids:
-        results = select(RunCandidateResult.id).where(RunCandidateResult.run_id.in_(run_ids))
-        # Children before parents: the foreign keys do not cascade.
-        session.execute(
-            delete(RunPublicationTarget).where(RunPublicationTarget.result_id.in_(results))
-        )
-        for table in (
-            RunCandidateResult,
-            RunGeneratedCandidate,
-            RunPlanApproval,
-            RunPlan,
-            RunAnalysisResult,
-            RunEvent,
-            RunCommand,
-        ):
-            session.execute(delete(table).where(table.run_id.in_(run_ids)))
-        # The context and its model cost entries stay so the monthly budget remains accurate,
-        # but the saved source excerpts are removed.
-        session.execute(
-            update(RunAnalysisContext)
-            .where(RunAnalysisContext.run_id.in_(run_ids))
-            .values(payload=EMPTY_CONTEXT)
-        )
-        session.execute(
-            update(Run)
-            .where(Run.id.in_(run_ids))
-            .values(
-                requested_by=0,
-                github_installation_id=0,
-                github_repository_id=0,
-                repository_full_name=None,
-                base_branch="deleted",
-                base_sha="0" * 40,
-                task_text="Deleted by its owner.",
-                status="FAILED",
-                limits={},
-                usage={},
-            )
-        )
+    _clear_runs(session, run_ids, "Deleted by its owner.")
     session.execute(delete(AuthSession).where(AuthSession.github_user_id == user_id))
     # Removed users stay removed: keep only their numeric ID and status, so deleting the account
     # and signing in again cannot put them back on the waitlist.
@@ -139,6 +144,52 @@ def delete_account(session: Session, user_id: int) -> int:
         .where(UserAccess.github_user_id == user_id)
         .values(github_login="deleted")
     )
+    return len(run_ids)
+
+
+RETENTION_ENV = "REFACTRA_RUN_RETENTION_DAYS"
+DEFAULT_RETENTION_DAYS = 90
+# Past the day and month the usage limits count, so expiry never changes a user's limits.
+MIN_RETENTION_DAYS = 32
+
+
+def retention_days() -> int:
+    raw = os.getenv(RETENTION_ENV, "").strip()
+    try:
+        days = int(raw) if raw else DEFAULT_RETENTION_DAYS
+    except ValueError:
+        raise ValueError(f"{RETENTION_ENV} must be a whole number of days.") from None
+    if days < MIN_RETENTION_DAYS:
+        raise ValueError(f"{RETENTION_ENV} must be at least {MIN_RETENTION_DAYS} days.")
+    return days
+
+
+def expire_inactive_runs(session: Session, days: int) -> int:
+    """Clear runs with no activity for `days`, as account deletion does; return how many.
+
+    Activity is the run's latest event, or its creation. Runs with queued or running work are
+    skipped, and rows another transaction holds are left for the next pass. Model costs stay,
+    so budgets are unaffected; the runs leave their owner's history. The caller commits.
+    """
+    last_activity = (
+        select(func.coalesce(func.max(RunEvent.occurred_at), Run.created_at))
+        .where(RunEvent.run_id == Run.id)
+        .correlate(Run)
+        .scalar_subquery()
+    )
+    busy = select(RunCommand.run_id).where(RunCommand.status.in_(("PENDING", "CLAIMED")))
+    run_ids = session.scalars(
+        select(Run.id)
+        .where(
+            Run.workflow_version == WORKFLOW,
+            Run.requested_by > 0,
+            func.coalesce(last_activity, Run.created_at)
+            < func.now() - func.make_interval(0, 0, 0, days),
+            Run.id.not_in(busy),
+        )
+        .with_for_update(skip_locked=True)
+    ).all()
+    _clear_runs(session, run_ids, f"Removed after {days} days without activity.")
     return len(run_ids)
 
 
