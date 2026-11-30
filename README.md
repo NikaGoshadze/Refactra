@@ -224,7 +224,12 @@ This is a conservative filename policy, not a general secret scanner. References
 
 `retrieve_selected_content(snapshot, selection)` reads the selected files from the validated in-memory snapshot only. It checks repository ID/SHA, rejects duplicate or excessive references, rebuilds the inventory to recheck path/type/role eligibility, and verifies actual file sizes independently of selection totals. It enforces the same eight-file, 64 KiB-per-file and 128 KiB-total byte limits. Missing, blocked, mismatched, oversized, empty, non-UTF-8 or control-byte files receive explicit skip reasons; oversized files are not truncated.
 
-Returned immutable records carry repository ID/SHA, path, role, original byte size, full text and a one-based start/end line range. UTF-8 BOMs are removed; original newline characters are retained, with physical LF/CRLF/CR line counting. Text is excluded from object representations. Common private-key headers, literal credential assignments and HTTP basic-auth URLs cause the entire file to be withheld as `possible_secret`; this conservative check can have false positives and is not a general secret scanner.
+Returned immutable records carry repository ID/SHA, path, role, original byte size, full text and a one-based start/end line range. UTF-8 BOMs are removed; original newline characters are retained, with physical LF/CRLF/CR line counting. Text is excluded from object representations. A file that may hold a credential is withheld entirely as `possible_secret`, so its content never reaches the model provider. The same check (`contains_secret`) also covers the files a candidate edits and their read-only references. It looks for:
+- private-key headers, literal credential assignments and HTTP basic-auth URLs;
+- well-known token formats under any name (OpenAI, Anthropic, GitHub, AWS, Google, Stripe, Slack, Hugging Face, npm, PyPI, Telegram, JWTs and quoted Bearer tokens);
+- quoted strings that look random: 32 or more characters of mixed letters and digits with high entropy, where pure hex and UUIDs don't count.
+
+The whole file is withheld rather than redacted, because a model that rewrites a file would otherwise write the placeholder back. The check errs toward withholding. On a large real checkout it newly flagged only bundled third-party library files, which selection skips anyway.
 
 The result is untrusted repository data, not instructions or edit/command approval. The helper performs no filesystem/network reads, repository execution or model calls. Byte bounds do not establish a model-token budget; model-specific token accounting and workflow/API/UI integration remain later work.
 

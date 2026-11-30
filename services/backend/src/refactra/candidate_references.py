@@ -7,7 +7,7 @@ from itertools import islice
 from pathlib import Path, PurePosixPath
 
 from refactra.python_symbols import MAX_NODES_PER_FILE, python_import_module
-from refactra.repository_content import SECRET_MARKERS
+from refactra.repository_content import contains_secret
 from refactra.repository_selection import is_excluded_source_path
 
 MAX_REFERENCE_FILES = 4
@@ -49,7 +49,7 @@ def _eligible(path: str, editable: set[str]) -> bool:
 
 
 def _safe_text(text: str) -> bool:
-    return bool(text and "\0" not in text and not SECRET_MARKERS.search(text))
+    return bool(text and "\0" not in text and not contains_secret(text))
 
 
 def _reference_paths(source: dict[str, str]):
