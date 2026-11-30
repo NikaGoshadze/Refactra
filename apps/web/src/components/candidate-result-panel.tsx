@@ -8,6 +8,7 @@ import {
   XCircleFillIcon,
 } from "@primer/octicons-react";
 import { DiffView } from "@/components/diff-view";
+import { RiskyLines } from "@/components/risky-lines";
 import { ActionLabel, FilePath, RichText, SimpleMarkdown } from "@/components/rich-text";
 import { IdChip, Spinner, StageList } from "@/components/working";
 
@@ -325,6 +326,7 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
           </div>}
         </>}
 
+        <RiskyLines diff={result.diff} />
         <div className="plan-section">
           <h4>The change</h4>
           <DiffView diff={result.diff} />
@@ -376,7 +378,8 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
         ) : target ? <div className="approve-bar">
           <div>
             <p role="status"><strong>Candidate ready for review.</strong></p>
-            <p className="plan-muted">Approving pushes the new branch and opens a draft pull request. Nothing is merged.</p>
+            <p className="plan-muted">Approving pushes the new branch and opens a draft pull request. Nothing is merged.
+              Your repository&apos;s CI then runs this change with the repository&apos;s secrets, so approve only code you have read.</p>
             {unwaived > 0 && <p className="plan-muted">Waive each required check that could not run before approving publication.</p>}
             {!publisherAvailable && <p className="plan-muted">No publication worker is running. An approval waits in the queue until one starts.</p>}
           </div>
