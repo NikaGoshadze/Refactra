@@ -590,7 +590,7 @@ The production error lists the setting names that need attention and never their
 
 ## Deployment
 
-Refactra runs on one Linux server: PostgreSQL, the API, the website and Caddy (automatic HTTPS) in Docker, and the worker on the host so it can sandbox each run's tests under gVisor. [deploy/README.md](deploy/README.md) covers server setup, settings, the GitHub App's production URLs, updates, nightly backups and restores.
+Refactra runs on one Linux server: PostgreSQL, the API, the website and Caddy (automatic HTTPS) in Docker, and the worker on the host so it can sandbox each run's tests under gVisor. [deploy/README.md](deploy/README.md) covers server setup, settings, the GitHub App's production URLs, updates, nightly backups and restores, and the 5-minute health check (`python -m refactra.monitoring`). That check pushes an alert to a private ntfy topic when the site, worker, disk, monthly budget or backups need attention.
 
 ## Checks
 
