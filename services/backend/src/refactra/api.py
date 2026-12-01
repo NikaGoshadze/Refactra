@@ -20,6 +20,7 @@ from refactra.github_webhooks import create_github_webhook_router
 from refactra.models import Run, RunCommand, RunEvent
 from refactra.production import require_production_ready
 from refactra.rate_limits import RateLimitMiddleware
+from refactra.repository_access import waitlist_limit
 from refactra.repository_routes import create_repository_router
 from refactra.request_limits import BodyLimitMiddleware
 from refactra.run_access import RepositoryAuthorizer
@@ -49,6 +50,7 @@ def create_app(
     settings = settings or Settings.from_env()
     # Shown on the privacy page; an invalid value stops the API here, like the usage limits.
     run_retention_days = retention_days()
+    waitlist_limit()  # Checked at sign-in; an invalid value stops the API here instead.
     owns_engine = engine is None
     engine = engine or make_engine(settings.database_url)
     session_factory = sessions(engine)
