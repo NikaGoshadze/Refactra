@@ -1169,6 +1169,18 @@ def test_git_in_a_container_is_locked_down_and_gets_a_network_only_for_github(
         True,
     )
     assert "--network bridge" in " ".join(remote)
+    # Input never goes through an attached stdin: sh redirects a file from the mounted folder.
+    assert "--interactive" not in local and "--interactive" not in remote
+    piped = candidate_commit._git_container_command(
+        tmp_path / "work" / "repository.git",
+        ("hash-object", "-w", "--stdin"),
+        dict(env),
+        False,
+        stdin_file=tmp_path / "work" / ".refactra-stdin-x",
+    )
+    assert "--interactive" not in piped
+    assert piped[piped.index("--entrypoint") + 1] == "/bin/sh"
+    assert 'exec git "$@" < "$0"' in piped and "/git/repository/.refactra-stdin-x" in piped
 
 
 @pytest.mark.skipif(os.getenv("REFACTRA_TEST_PYTHON_DOCKER") != "1", reason="Requires Docker.")

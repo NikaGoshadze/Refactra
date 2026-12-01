@@ -90,15 +90,23 @@ def _git(
             GIT_CONFIG_KEY_1="http.followRedirects",
             GIT_CONFIG_VALUE_1="false",
         )
+    stdin_file = None
     if isolation_mode() == "docker":
-        command = _git_container_command(repository, args, env, https_auth is not None)
+        if data is not None:
+            # The container reads Git's input from a file rather than an attached stdin, so no
+            # half-closed input stream has to cross Docker (or its policy proxy).
+            stdin_file = repository.parent / f".refactra-stdin-{uuid4().hex}"
+            stdin_file.write_bytes(data)
+        command = _git_container_command(
+            repository, args, env, https_auth is not None, stdin_file=stdin_file
+        )
     else:
         command = ["git", f"--git-dir={repository}", *args]
     name = command[command.index("--name") + 1] if "--name" in command else None
     try:
         return subprocess.run(
             command,
-            input=data if data is not None else b"",
+            input=data if data is not None and stdin_file is None else b"",
             capture_output=True,
             check=True,
             timeout=60,
@@ -111,6 +119,8 @@ def _git(
     finally:
         if name is not None:  # A timed-out container keeps running unless removed.
             subprocess.run(["docker", "rm", "--force", name], capture_output=True, check=False)
+        if stdin_file is not None:
+            stdin_file.unlink(missing_ok=True)
 
 
 _GIT_CONFIG = "/etc/refactra-gitconfig"
@@ -126,7 +136,12 @@ def _safe_directory_config() -> Path:
 
 
 def _git_container_command(
-    repository: Path, args: tuple[str, ...], env: dict[str, str], network: bool
+    repository: Path,
+    args: tuple[str, ...],
+    env: dict[str, str],
+    network: bool,
+    *,
+    stdin_file: Path | None = None,
 ) -> list[str]:
     """Run Git in a throwaway container of the validation image instead of the worker process.
 
@@ -158,8 +173,14 @@ def _git_container_command(
     mounts.append(f"type=bind,source={_safe_directory_config()},target={_GIT_CONFIG},readonly")
     env["GIT_CONFIG_GLOBAL"] = _GIT_CONFIG
     names = sorted(key for key in env if key.startswith("GIT_"))
+    if stdin_file is None:
+        entrypoint, redirect = ("--entrypoint", "git"), ()
+    else:
+        # Input comes from a file in the mounted folder: sh redirects it into Git, then execs.
+        entrypoint = ("--entrypoint", "/bin/sh")
+        redirect = ("-c", 'exec git "$@" < "$0"', f"/git/repository/{stdin_file.name}")
     return [
-        "docker", "run", "--rm", "--interactive", "--name", f"refactra-git-{uuid4().hex}",
+        "docker", "run", "--rm", "--name", f"refactra-git-{uuid4().hex}",
         *(("--runtime", runtime) if runtime else ()),
         "--network", "bridge" if network else "none",
         "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m", "--user", user,
@@ -169,7 +190,7 @@ def _git_container_command(
         "--log-driver", "none", "--label", "org.refactra.role=git",
         *(argument for mount in mounts for argument in ("--mount", mount)),
         "--env", "HOME=/tmp", *(argument for key in names for argument in ("--env", key)),
-        "--entrypoint", "git", IMAGE,
+        *entrypoint, IMAGE, *redirect,
         f"--git-dir=/git/repository/{repository.name}", *container_args,
     ]  # fmt: skip
 
