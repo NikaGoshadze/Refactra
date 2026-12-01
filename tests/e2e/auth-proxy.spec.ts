@@ -86,6 +86,9 @@ test.describe("account controls", () => {
     await expect(page.getByText("Sign in with GitHub above to delete your account.")).toBeVisible();
     await context.addCookies([{ name: "refactra_session", value: "fixture-session", url: authProxy.origin, httpOnly: true }]);
     await page.reload();
+    // The GitHub avatar is fetched without telling GitHub which page shows it.
+    await expect(page.locator('img[src^="https://avatars.githubusercontent.com/"]'))
+      .toHaveAttribute("referrerpolicy", "no-referrer");
     const button = page.getByRole("button", { name: "Permanently delete my account" });
     await page.getByLabel("Type your GitHub login").fill("someone-else");
     await expect(button).toBeDisabled();
@@ -220,6 +223,8 @@ test("the privacy page states how long run content is kept", async ({ authProxy:
   await page.goto(`${proxy.origin}/privacy`);
   const perRun = page.locator("dd", { hasText: "selected source excerpts" });
   await expect(perRun).toContainText("Refactra deletes this content 90 days after a run's last activity");
+  // The avatar comes from GitHub; the page says so.
+  await expect(page.locator("dd", { hasText: "profile picture" })).toContainText("GitHub sees your IP address");
   await page.locator(".privacy-facts").screenshot({ path: testInfo.outputPath("privacy-retention-desktop.png") });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
