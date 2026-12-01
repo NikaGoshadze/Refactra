@@ -108,6 +108,41 @@ test("users without usable repositories are pointed to the install link", async 
   await expect(card.getByRole("link", { name: "Install on GitHub" })).toHaveAttribute("href", USER_REPOSITORIES.install_url);
 });
 
+test("a remembered repository whose access was revoked shows the refusal", async ({ page, context, authProxy }) => {
+  await signIn(context, authProxy.origin);
+  await page.goto(authProxy.origin);
+  await chooseRepository(page);
+  const card = repositoryCard(page);
+  await card.getByRole("button", { name: "Change" }).click();
+  await page.route(repositoryUrl, (route) => route.fulfill({
+    status: 403, json: { error: { message: "You no longer have write access to this repository." } },
+  }));
+  await repositoryList(page).getByRole("button", { name: /^fixture\/example/ }).click();
+  await expect(card.getByRole("alert")).toHaveText("You no longer have write access to this repository.");
+  await expect(card.getByText("Write access verified", { exact: false })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Describe the change" })).toHaveCount(0);
+});
+
+test("an access result older than five minutes is checked again before it shows", async ({ page, context, authProxy }) => {
+  await signIn(context, authProxy.origin);
+  await page.clock.install();
+  await page.goto(authProxy.origin);
+  await chooseRepository(page);
+  const card = repositoryCard(page);
+  await card.getByRole("button", { name: "Change" }).click();
+  await page.clock.fastForward("06:00");
+  let release = () => {};
+  await page.route(repositoryUrl, async (route) => {
+    await new Promise<void>((resolve) => { release = resolve; });
+    await route.fulfill({ json: metadata });
+  });
+  await repositoryList(page).getByRole("button", { name: /^fixture\/example/ }).click();
+  await page.waitForTimeout(500);
+  await expect(card.getByText("Write access verified", { exact: false })).toHaveCount(0);
+  release();
+  await expect(card.getByText("Write access verified", { exact: false })).toBeVisible();
+});
+
 test("a refused access check is explained and another choice can follow", async ({ page, context, authProxy }) => {
   await signIn(context, authProxy.origin);
   let attempts = 0;
