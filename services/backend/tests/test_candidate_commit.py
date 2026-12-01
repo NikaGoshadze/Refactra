@@ -867,7 +867,7 @@ def check_branch_publication(
     monkeypatch.setattr(publication, "resolve_revision", resolve)
     monkeypatch.setattr(publication, "_git", isolated_git)
     current_base = "f" * 40
-    with pytest.raises(PublicationTargetError, match="base branch moved"):
+    with pytest.raises(publication.BaseBranchMoved, match="base branch moved"):
         push(session_factory, run.id, artifact)
     assert not requested_scope
     current_base = run.base_sha
