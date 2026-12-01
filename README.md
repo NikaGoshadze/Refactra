@@ -209,7 +209,7 @@ With `REFACTRA_REPOSITORY_ISOLATION=docker`, which production requires for the w
 - a network only for the fetch from GitHub and the push to GitHub;
 - the repository folder mounted read-write, and any local source repository mounted read-only.
 
-The GitHub token passes by environment variable name, so it never appears in a process list. Git runs as the worker's own user, so the worker can clean up what it writes. The image includes Git for this. Unset, archives are unpacked and Git runs in-process, as in tests and local development.
+The GitHub token passes by environment variable name, so it never appears in a process list. Git runs as the worker's own user, so the worker can clean up what it writes. The image includes Git for this. When a containerised Git command fails, the worker logs a warning with the exit code and the last 600 bytes of Git's own error output, with control characters removed and anything that looks like a credential redacted. Users still see only the general message. Unset, archives are unpacked and Git runs in-process, as in tests and local development.
 
 The reader rejects unsafe paths, duplicate/mixed archive roots, links, special/encrypted entries, unsupported compression and corrupt ZIPs. Files are returned as an immutable, sorted in-memory snapshot with repository ID and commit SHA; failures return no partial snapshot. No files are written or executed, and source bytes are excluded from object representations. Full-snapshot persistence and workflow/API/UI wiring remain later work; binary contents must be filtered before any model input.
 
