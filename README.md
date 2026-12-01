@@ -606,7 +606,7 @@ The owner pays for model usage, so these settings cap spending. Days and months 
 - **Ledger:** cost uses the model reservation ledger, counting settled usage or the reserved maximum while a call is unsettled.
 - **Starting a run:** if a limit is reached, `POST /api/v1/runs` returns `429` with `daily_run_limit`, `user_monthly_cost` or `monthly_cost`, a message saying when the limit resets, `resets_at`, and a `Retry-After` header. Retrying an accepted submission with its idempotency key is never refused. A per-user database lock makes simultaneous submissions take turns, so they cannot both pass the daily limit.
 - **Every model call:** each call, including plan revisions and repairs, also rechecks the run owner's monthly cost and the overall cap.
-- **Allowance display:** `GET /api/v1/usage` returns the signed-in user's usage, which the workspace sidebar shows as two bars: runs today and spending this month.
+- **Allowance display:** `GET /api/v1/usage` returns the signed-in user's usage, which the workspace sidebar shows as two bars: runs today and spending this month. Every run you start counts toward the daily limit, including failed runs. The sidebar and daily-limit error both explain this.
 - **Invalid limits:** they stop the API at startup.
 - **Live test:** `scripts/run-live-e2e.ps1` raises the two per-user limits for its own stack unless they are set, because it runs many times a day as one user. The overall cap still applies.
 

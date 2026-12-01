@@ -179,15 +179,22 @@ test("the proxy forwards history reads with only the session cookie", async ({ a
   expect(authProxy.calls[1].headers.authorization).toBeUndefined();
 });
 
-test("the workspace sidebar shows recent runs and the remaining allowance", async ({ page, context, authProxy }) => {
+test("the workspace sidebar shows recent runs and explains the daily allowance", async ({ page, context, authProxy }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(context, authProxy.origin);
   await page.goto(authProxy.origin);
   const allowance = page.getByRole("region", { name: "Your allowance" });
   await expect(allowance.getByText("2 of 5")).toBeVisible();
   await expect(allowance.getByText("$0.40 of $3.00")).toBeVisible();
+  const countNote = allowance.getByText("Failed runs count toward the daily limit.", { exact: true });
+  await expect(countNote).toBeVisible();
   const recent = page.getByRole("region", { name: "Recent runs" });
   await expect(recent.getByText("Extract the cart calculation")).toBeVisible();
   await expect(recent.getByRole("link", { name: "View all" })).toHaveAttribute("href", "/history");
+  await allowance.screenshot({ path: testInfo.outputPath("allowance-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(countNote).toBeVisible();
+  await allowance.screenshot({ path: testInfo.outputPath("allowance-phone.png") });
 });
 
 test.describe("in Tbilisi", () => {
