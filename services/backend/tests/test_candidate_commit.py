@@ -1147,28 +1147,38 @@ def test_git_in_a_container_is_locked_down_and_gets_a_network_only_for_github(
     source = tmp_path / "clone"
     source.mkdir()
     env = {"GIT_ALLOW_PROTOCOL": "file", "GIT_CONFIG_VALUE_0": "Authorization: Basic secret"}
-    local = candidate_commit._git_container_command(
-        tmp_path / "work" / "repository.git", ("fetch", "--", str(source), "abc"), env, False
-    )
+    files = {
+        "name": "refactra-git-x",
+        "stdin": ".refactra-git-x.in",
+        "stdout": ".refactra-git-x.out",
+    }
+
+    def command(args, network):
+        repository = tmp_path / "work" / "repository.git"
+        return candidate_commit._git_container_command(
+            repository, args, dict(env), network, **files
+        )
+
+    local = command(("fetch", "--", str(source), "abc"), False)
     text = " ".join(local)
     for flag in (
-        "--network none", "--read-only", "--cap-drop ALL", "--security-opt no-new-privileges",
-        "--memory 512m", "--pids-limit 128", "--runtime runsc", "--entrypoint git",
-        "--git-dir=/git/repository/repository.git",
+        "--detach", "--name refactra-git-x", "--network none", "--read-only", "--cap-drop ALL",
+        "--security-opt no-new-privileges", "--memory 512m", "--pids-limit 128",
+        "--runtime runsc", "--entrypoint /bin/sh", "--git-dir=/git/repository/repository.git",
     ):  # fmt: skip
         assert flag in text, flag
+    # No attach stream: input and output are files in the mounted folder, around Git.
+    assert "--interactive" not in local
+    assert "/git/repository/.refactra-git-x.in" in local
+    assert "/git/repository/.refactra-git-x.out" in local
     # The local repository is mounted read-only and named by its container path.
     assert f"source={source.resolve()},target=/git/source1,readonly" in text
     assert "/git/source1" in local[local.index("--") + 1 :]
     # Settings pass by name only; the token header never appears in the command.
     assert "--env GIT_CONFIG_VALUE_0" in text and "secret" not in text
-    remote = candidate_commit._git_container_command(
-        tmp_path / "work" / "repository.git",
-        ("fetch", "--", "https://github.com/o/r.git"),
-        env,
-        True,
+    assert "--network bridge" in " ".join(
+        command(("fetch", "--", "https://github.com/o/r.git"), True)
     )
-    assert "--network bridge" in " ".join(remote)
 
 
 @pytest.mark.skipif(os.getenv("REFACTRA_TEST_PYTHON_DOCKER") != "1", reason="Requires Docker.")

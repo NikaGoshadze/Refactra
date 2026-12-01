@@ -3,16 +3,17 @@
 # Install: sudo cp deploy/refactra-worker.service /etc/systemd/system/ && sudo systemctl enable --now refactra-worker
 [Unit]
 Description=Refactra worker
-After=docker.service network-online.target
+After=docker.service refactra-docker-proxy.service network-online.target
 Wants=network-online.target
-Requires=docker.service
+Requires=docker.service refactra-docker-proxy.service
 
 [Service]
 Type=simple
 User=refactra
 Group=refactra
-# The docker group lets the worker start sandboxed test containers.
-SupplementaryGroups=docker
+# No docker group: Docker access is root on the host. The worker reaches Docker only through
+# the policy proxy, which allows just its sandbox containers (refactra-docker-proxy.service).
+Environment=DOCKER_HOST=unix:///run/refactra-docker/docker.sock
 # Root owns /opt/refactra and its Python environment; the worker only reads them.
 WorkingDirectory=/var/lib/refactra
 EnvironmentFile=/etc/refactra/refactra.env

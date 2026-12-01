@@ -229,6 +229,10 @@ def blocks_candidate(checks: list[ValidationResult]) -> bool:
 
 
 def _docker(*args: str, timeout: int = 30) -> str:
+    # The locked-wheels build uses Docker's classic builder: its one request carries the whole
+    # context, so the Docker policy proxy (docker_proxy.py) can check the exact Dockerfile.
+    # BuildKit's separate session protocol could not be checked that way.
+    env = {**os.environ, "DOCKER_BUILDKIT": "0"} if args[:1] == ("build",) else None
     try:
         return subprocess.run(
             ["docker", *args],
@@ -237,6 +241,7 @@ def _docker(*args: str, timeout: int = 30) -> str:
             timeout=timeout,
             text=True,
             encoding="utf-8",
+            env=env,
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         raise RepositoryValidationError(

@@ -215,6 +215,36 @@ jobs:
             echo "Docker-gated tests were skipped." >&2
             exit 1
           fi
+      - name: Worker Docker calls through the policy proxy
+        # The same runners again, but every Docker call goes through refactra.docker_proxy, as in
+        # production: if the proxy refused anything the worker legitimately needs, this fails.
+        # The real-orphans reconcile test starts plain helper containers of its own, which the
+        # proxy rightly refuses, so it runs only in the step above.
+        working-directory: services/backend
+        env:
+          REFACTRA_VALIDATION_RUNTIME: runsc
+          REFACTRA_DOCKER_PROXY_DEBUG: "1"
+        run: |
+          set -o pipefail
+          uv run --no-sync python -m refactra.docker_proxy --listen unix:///tmp/refactra-docker.sock \
+            --upstream unix:///var/run/docker.sock --allow-root /tmp --runtime runsc > proxy.log 2>&1 &
+          for attempt in $(seq 1 50); do [ -S /tmp/refactra-docker.sock ] && break; sleep 0.2; done
+          DOCKER_HOST=unix:///tmp/refactra-docker.sock uv run --no-sync pytest -q -rs \
+            tests/test_repository_validation.py tests/test_candidate_commit.py tests/test_archive_isolation.py \
+            -k "not test_reconciliation_removes_real_orphans" | tee pytest-proxy.txt
+          if grep -E "^SKIPPED" pytest-proxy.txt; then
+            echo "Docker-gated tests were skipped." >&2
+            exit 1
+          fi
+          # The proxy must also refuse what the worker never needs.
+          if DOCKER_HOST=unix:///tmp/refactra-docker.sock docker run --rm --privileged refactra-backend:local true; then
+            echo "The proxy allowed a privileged container." >&2
+            exit 1
+          fi
+      - name: Docker proxy log on failure
+        if: failure()
+        working-directory: services/backend
+        run: cat proxy.log || true
       - name: Install browser test dependencies
         run: |
           npm ci

@@ -91,13 +91,10 @@ def _git(
             GIT_CONFIG_VALUE_1="false",
         )
     if isolation_mode() == "docker":
-        command = _git_container_command(repository, args, env, https_auth is not None)
-    else:
-        command = ["git", f"--git-dir={repository}", *args]
-    name = command[command.index("--name") + 1] if "--name" in command else None
+        return _git_in_container(repository, args, env, data, network=https_auth is not None)
     try:
         return subprocess.run(
-            command,
+            ["git", f"--git-dir={repository}", *args],
             input=data if data is not None else b"",
             capture_output=True,
             check=True,
@@ -108,9 +105,43 @@ def _git(
         raise CandidateCommitError(
             f"Git could not complete {args[0]} for the saved candidate."
         ) from None
+
+
+def _git_in_container(
+    repository: Path, args: tuple[str, ...], env: dict[str, str], data, *, network: bool
+) -> bytes:
+    """Run one Git command detached in a sandbox container, exchanging data through files.
+
+    Git reads its input from a file and writes its output to another, both in the mounted
+    repository folder, and `docker wait` gives the exit status. No attach stream is involved: a
+    very short-lived container under gVisor could otherwise exit before the client had read its
+    output, leaving an empty result.
+    """
+    token = uuid4().hex
+    name = f"refactra-git-{token}"
+    stdin_file = repository.parent / f".refactra-git-{token}.in"
+    stdout_file = repository.parent / f".refactra-git-{token}.out"
+    stdin_file.write_bytes(data if data is not None else b"")
+    command = _git_container_command(
+        repository, args, env, network, name=name, stdin=stdin_file.name, stdout=stdout_file.name
+    )
+    try:
+        subprocess.run(command, capture_output=True, check=True, timeout=30, env=env)
+        status = subprocess.run(
+            ["docker", "wait", name], capture_output=True, check=True, timeout=60, env=env
+        ).stdout.strip()
+        if status != b"0":
+            raise subprocess.CalledProcessError(int(status or b"1"), command)
+        return stdout_file.read_bytes()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise CandidateCommitError(
+            f"Git could not complete {args[0]} for the saved candidate."
+        ) from None
     finally:
-        if name is not None:  # A timed-out container keeps running unless removed.
-            subprocess.run(["docker", "rm", "--force", name], capture_output=True, check=False)
+        # Always removed: after a timeout the container would otherwise keep running.
+        subprocess.run(["docker", "rm", "--force", name], capture_output=True, check=False)
+        stdin_file.unlink(missing_ok=True)
+        stdout_file.unlink(missing_ok=True)
 
 
 _GIT_CONFIG = "/etc/refactra-gitconfig"
@@ -126,7 +157,14 @@ def _safe_directory_config() -> Path:
 
 
 def _git_container_command(
-    repository: Path, args: tuple[str, ...], env: dict[str, str], network: bool
+    repository: Path,
+    args: tuple[str, ...],
+    env: dict[str, str],
+    network: bool,
+    *,
+    name: str,
+    stdin: str,
+    stdout: str,
 ) -> list[str]:
     """Run Git in a throwaway container of the validation image instead of the worker process.
 
@@ -158,8 +196,11 @@ def _git_container_command(
     mounts.append(f"type=bind,source={_safe_directory_config()},target={_GIT_CONFIG},readonly")
     env["GIT_CONFIG_GLOBAL"] = _GIT_CONFIG
     names = sorted(key for key in env if key.startswith("GIT_"))
+    # sh redirects the input and output files (in the mounted folder) around Git, then execs it.
+    script = 'input=$1; output=$2; shift 2; exec git "$@" < "$input" > "$output"'
+    redirect = ("-c", script, "sh", f"/git/repository/{stdin}", f"/git/repository/{stdout}")
     return [
-        "docker", "run", "--rm", "--interactive", "--name", f"refactra-git-{uuid4().hex}",
+        "docker", "run", "--detach", "--name", name,
         *(("--runtime", runtime) if runtime else ()),
         "--network", "bridge" if network else "none",
         "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m", "--user", user,
@@ -169,7 +210,7 @@ def _git_container_command(
         "--log-driver", "none", "--label", "org.refactra.role=git",
         *(argument for mount in mounts for argument in ("--mount", mount)),
         "--env", "HOME=/tmp", *(argument for key in names for argument in ("--env", key)),
-        "--entrypoint", "git", IMAGE,
+        "--entrypoint", "/bin/sh", IMAGE, *redirect,
         f"--git-dir=/git/repository/{repository.name}", *container_args,
     ]  # fmt: skip
 

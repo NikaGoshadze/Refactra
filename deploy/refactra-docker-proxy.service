@@ -1,0 +1,34 @@
+# The Docker API proxy the worker uses instead of the Docker socket (refactra.docker_proxy).
+# Docker access is root on the host, so the worker is not in the docker group; this proxy, run by
+# root, forwards only the requests its sandbox containers need and refuses everything else.
+# Install: sudo cp deploy/refactra-docker-proxy.service /etc/systemd/system/
+[Unit]
+Description=Refactra Docker policy proxy
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=root
+# /run/refactra-docker holds the proxy's socket, which only the refactra group can use.
+RuntimeDirectory=refactra-docker
+RuntimeDirectoryMode=0750
+Group=refactra
+ExecStart=/opt/refactra/services/backend/.venv/bin/python -m refactra.docker_proxy \
+  --listen unix:///run/refactra-docker/docker.sock \
+  --upstream unix:///var/run/docker.sock \
+  --group refactra \
+  --allow-root /var/lib/refactra \
+  --runtime runsc
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadOnlyPaths=/opt/refactra
+ReadWritePaths=/run/refactra-docker
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=multi-user.target
