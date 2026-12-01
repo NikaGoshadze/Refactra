@@ -55,6 +55,17 @@ test("verified repository submits a selected branch and shows the saved read-onl
   await expect(panel).toHaveCount(0);
 });
 
+test("the task form says which repositories and checks Refactra supports", async ({ page }, testInfo) => {
+  const panel = page.getByRole("region", { name: "Describe the change" });
+  await panel.getByText("What Refactra can work with").click();
+  await expect(panel.getByText(/at most 1,000 files and 2 MB per file/)).toBeVisible();
+  await expect(panel.getByText(/pytest on Python 3\.12 and the TypeScript compiler/)).toBeVisible();
+  await panel.screenshot({ path: testInfo.outputPath("limits-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await panel.screenshot({ path: testInfo.outputPath("limits-phone.png") });
+});
+
 test("a missing deletion target shows a saved result without an approval action", async ({ page }) => {
   const summary = "src/legacy-cart.py is absent from the pinned source snapshot. There is nothing to delete.";
   await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({

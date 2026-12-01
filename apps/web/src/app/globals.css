@@ -359,6 +359,11 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 .task-footer span:first-child { display: inline-flex; align-items: center; gap: 6px; }
 .task-count { font-family: var(--font-mono); }
 .examples { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }
+.limits { margin: 0 0 16px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.limits summary { cursor: pointer; width: fit-content; }
+.limits summary:hover { color: var(--fg); }
+.limits ul { margin: 8px 0 0; padding-left: 18px; }
+.limits li + li { margin-top: 6px; }
 .example-chip { padding: 3px 12px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; }
 .example-chip:hover:enabled { border-color: #8b949e; color: var(--fg); }
 .generate-button { justify-content: center; gap: 8px; width: auto; padding: 8px 20px; }

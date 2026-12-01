@@ -203,6 +203,16 @@ export function AnalysisRunPanel({
             {EXAMPLES.map((example) => <button key={example.label} type="button" className="example-chip"
               disabled={busy || tracking} onClick={() => setTask(example.task)}>{example.label}</button>)}
           </div>
+          <details className="limits">
+            <summary>What Refactra can work with</summary>
+            <ul>
+              <li>Repositories up to 10 MB as GitHub&apos;s zip download, with at most 1,000 files and 2 MB per file.
+                Submodules and Git LFS files aren&apos;t part of that download, so tests that need them fail.</li>
+              <li>Checks run offline in a sandbox: pytest on Python 3.12 and the TypeScript compiler. For other Python
+                packages, commit a <code>requirements.lock</code> with hashes. A check that can&apos;t run there is shown as
+                unavailable, and you can waive it with a reason before publishing.</li>
+            </ul>
+          </details>
           <button className="primary-button generate-button" type="submit" disabled={busy || tracking || !branch.trim() || !task.trim()}>
             <SparkleFillIcon size={16} aria-hidden="true" className={busy ? "spin" : undefined} />
             {busy ? "Starting…" : tracking ? "Generating plan…" : "Generate plan"}
