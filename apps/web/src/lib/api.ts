@@ -19,7 +19,8 @@ export type RunEvent = {
   occurred_at: string;
 };
 
-export type Access = "allowed" | "waitlisted" | "denied";
+// "unlisted": signed in while the waitlist was full, so not on it yet.
+export type Access = "allowed" | "waitlisted" | "unlisted" | "denied";
 export type SessionStatus =
   | { authenticated: false; user: null; access?: null }
   | { authenticated: true; user: { user_id: number; login: string }; access?: Access };
@@ -27,9 +28,9 @@ export type SessionStatus =
 /** What a signed-in user without access sees instead of the workspace, or null if allowed. */
 export function accessNotice(session: SessionStatus | null): string | null {
   if (!session?.authenticated || !session.access || session.access === "allowed") return null;
-  return session.access === "waitlisted"
-    ? "You're on the Refactra waitlist. You'll get access once the owner invites you."
-    : "Your account does not have access to Refactra.";
+  if (session.access === "waitlisted") return "You're on the Refactra waitlist. You'll get access once the owner invites you.";
+  if (session.access === "unlisted") return "The Refactra waitlist is full right now. Sign in again later to join it.";
+  return "Your account does not have access to Refactra.";
 }
 
 export class ApiError extends Error {

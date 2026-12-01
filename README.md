@@ -578,7 +578,8 @@ Anyone can sign in with GitHub, but only owners and invited users can use Refact
 - **Everyone else** needs an `invited` row in the `user_access` table (migration `0022_user_access`).
 - **Signing in without access** adds the user to the waitlist. The workspace, History and run pages send them to the **/waitlist** page instead of showing repositories, and repository and run endpoints answer `403` with `waitlisted`. Removed users see a "no access" version of that page.
 - **Removed users** are refused (`repository_access_denied`) and are not put back on the waitlist when they sign in again.
-- **Session status:** `GET /api/v1/auth/session` reports `access` as `allowed`, `waitlisted` or `denied`.
+- **Waitlist size:** the waitlist holds at most `REFACTRA_WAITLIST_LIMIT` people (default 1,000; invited users and owners don't count), so a script with throwaway GitHub accounts can't fill the table. Someone who signs in while it's full isn't added. They are `unlisted`, see a "waitlist is full" page, get `403` with `waitlist_full` from repository and run endpoints, and join the next time they sign in after there's room. The cap is soft: two sign-ins at the same moment may both get in. An invalid value stops the API at startup.
+- **Session status:** `GET /api/v1/auth/session` reports `access` as `allowed`, `waitlisted`, `unlisted` (not on the waitlist, for example because it was full) or `denied` (removed).
 - **Queued runs:** workers re-check access for each queued run, including invites, so removing someone stops their queued work.
 
 Manage access with the command. It resolves logins case-insensitively from the waitlist, or through GitHub's public user API for people who have not signed in yet:
