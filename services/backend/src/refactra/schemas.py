@@ -52,6 +52,8 @@ class RepositoryRunRead(RepositoryRunReceipt):
     status: Literal["CREATED", "ANALYZING", "NEEDS_HUMAN_REVIEW", "FAILED"]
     updated_at: datetime
     stop_reason: StopReason | None
+    # Other runs the single worker handles first while this run has queued work, else None.
+    runs_ahead: int | None = None
 
 
 class MockRunRead(BaseModel):

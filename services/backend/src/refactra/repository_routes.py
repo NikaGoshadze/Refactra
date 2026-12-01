@@ -78,6 +78,7 @@ from refactra.schemas import (
 from refactra.session_routes import is_trusted_mutation
 from refactra.snapshot_preparation import enqueue_snapshot_preparation
 from refactra.usage_limits import UsageLimitReached, UsageLimits, check_new_run, limit_response
+from refactra.worker_health import runs_ahead
 
 RUN_NOT_FOUND = {"code": "not_found", "message": "Repository run not found."}
 
@@ -177,6 +178,8 @@ class CandidateProgressRead(BaseModel):
     # True while the worker repairs a change whose checks failed; repair_reason says why.
     repair: bool = False
     repair_reason: str | None = None
+    # Other runs the single worker handles first while this run's change waits in the queue.
+    runs_ahead: int | None = None
     result: CandidateResultRead | None
 
 
@@ -225,6 +228,7 @@ def _candidate_progress(
     result: CandidateResultRead | None,
     failure_message: str | None = None,
     repair_reason: str | None = None,
+    ahead: int | None = None,
 ) -> CandidateProgressRead:
     if activity is None or (result and isinstance(result.publication, PublicationDraftRead)):
         return CandidateProgressRead(status="idle", result=result)
@@ -243,6 +247,7 @@ def _candidate_progress(
         status=stage,
         repair=repairing,
         repair_reason=repair_reason if repairing else None,
+        runs_ahead=ahead if status == "PENDING" else None,
         result=result,
     )
 
@@ -586,6 +591,7 @@ def create_repository_router(
                     stop_reason=(
                         _analysis_stop_reason(session, run_id) if run.status == "FAILED" else None
                     ),
+                    runs_ahead=runs_ahead(session, run_id),
                 )
         except HTTPException as exc:
             return error(exc.status_code, exc.detail)
@@ -653,6 +659,7 @@ def create_repository_router(
                 ).one_or_none()
                 if row is not None:
                     activity = (row.kind, row.status)
+            ahead = runs_ahead(session, run_id) if activity and activity[1] == "PENDING" else None
             failure_message = (
                 candidate_failure_message(session, run_id)
                 if activity == (GENERATE_CANDIDATE, "FAILED")
@@ -677,7 +684,9 @@ def create_repository_router(
             if result is None:
                 if live:
                     response.headers["Cache-Control"] = "no-store"
-                    return _candidate_progress(activity, None, failure_message, repair_reason)
+                    return _candidate_progress(
+                        activity, None, failure_message, repair_reason, ahead
+                    )
                 return error(
                     404,
                     {
@@ -738,7 +747,7 @@ def create_repository_router(
                 )
             response.headers["Cache-Control"] = "no-store"
             return (
-                _candidate_progress(activity, payload, failure_message, repair_reason)
+                _candidate_progress(activity, payload, failure_message, repair_reason, ahead)
                 if live
                 else payload
             )

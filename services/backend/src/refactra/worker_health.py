@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select, union
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -115,3 +115,30 @@ def fail_claimed_command(session_factory, command_id: UUID, worker_id: str, erro
             return False
         stop_command(session, command, code="worker_command_failed", error_type=error_type)
         return True
+
+
+def runs_ahead(session: Session, run_id: UUID) -> int | None:
+    """How many other runs the single worker is busy with or will reach first; None when this
+    run has no queued work.
+
+    Counts runs whose command is running now, plus runs with queued work that became available
+    earlier than this run's, the worker's own claim order. Run IDs and details stay private.
+    """
+    now = session.scalar(select(func.now()))
+    mine = session.scalar(
+        select(func.min(RunCommand.available_at)).where(
+            RunCommand.run_id == run_id, RunCommand.status == "PENDING"
+        )
+    )
+    if mine is None:
+        return None
+    running = select(RunCommand.run_id).where(
+        RunCommand.status == "CLAIMED", RunCommand.lease_until > now, RunCommand.run_id != run_id
+    )
+    earlier = select(RunCommand.run_id).where(
+        RunCommand.status == "PENDING",
+        RunCommand.available_at < mine,
+        RunCommand.available_at <= now,
+        RunCommand.run_id != run_id,
+    )
+    return session.scalar(select(func.count()).select_from(union(running, earlier).subquery()))
