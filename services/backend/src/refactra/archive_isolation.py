@@ -20,10 +20,12 @@ from refactra.repository_snapshot import (
     MAX_FILES,
     MAX_SOURCE_BYTES,
     SourceFile,
+    SourceTooLarge,
     _read_archive,
 )
 
 ISOLATION_ENV = "REFACTRA_REPOSITORY_ISOLATION"
+TOO_LARGE = 3  # archive_reader's exit code for source beyond the size limits.
 TIMEOUT_SECONDS = 60
 # Frames hold every file plus its path and two 4-byte lengths, and an end marker.
 MAX_OUTPUT_BYTES = MAX_SOURCE_BYTES + MAX_FILES * (8 + 4096) + 4
@@ -46,7 +48,7 @@ def read_source_archive(data: bytes) -> tuple[SourceFile, ...]:
     if isolation_mode() != "docker":
         return _read_archive(data)
     if len(data) > MAX_ARCHIVE_BYTES:
-        raise ArchiveIsolationError("Archive exceeds supported bounds.")
+        raise SourceTooLarge("Archive exceeds supported bounds.")
     return parse_frames(_run_isolated(data))
 
 
@@ -75,6 +77,8 @@ def _run_isolated(data: bytes) -> bytes:
     finally:
         # A timed-out container keeps running unless removed; --rm handles the normal case.
         subprocess.run(["docker", "rm", "--force", name], capture_output=True, check=False)
+    if completed.returncode == TOO_LARGE:
+        raise SourceTooLarge("The archive exceeds supported bounds.")
     if completed.returncode != 0 or len(completed.stdout) > MAX_OUTPUT_BYTES:
         raise ArchiveIsolationError("The archive was refused or could not be read safely.")
     return completed.stdout

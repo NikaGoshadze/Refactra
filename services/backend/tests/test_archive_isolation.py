@@ -84,6 +84,17 @@ def test_a_failed_reader_never_yields_files(monkeypatch, result):
     assert removed, "the container must be removed even after a failure"
 
 
+def test_a_reader_that_finds_the_source_too_large_says_so(monkeypatch):
+    monkeypatch.setenv(isolation.ISOLATION_ENV, "docker")
+    monkeypatch.setattr(
+        isolation.subprocess,
+        "run",
+        lambda command, **_: subprocess.CompletedProcess(command, isolation.TOO_LARGE, b"", b""),
+    )
+    with pytest.raises(isolation.SourceTooLarge):
+        isolation.read_source_archive(ARCHIVE)
+
+
 @pytest.mark.parametrize(
     "output",
     [
@@ -117,3 +128,6 @@ def test_a_real_container_unpacks_the_archive_and_refuses_a_hostile_one(monkeypa
     hostile = zip_bytes([("repo-abc/../../etc/passwd", b"root:x:0:0\n")])
     with pytest.raises(isolation.ArchiveIsolationError):
         isolation.read_source_archive(hostile)
+    crowded = zip_bytes([(f"repo-abc/f{index}.py", b"") for index in range(MAX_FILES + 1)])
+    with pytest.raises(isolation.SourceTooLarge):
+        isolation.read_source_archive(crowded)
