@@ -1,11 +1,11 @@
-FROM node:24.22.3-bookworm-slim AS typescript-tools
+FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS typescript-tools
 WORKDIR /tools
 COPY package.json package-lock.json ./
 COPY apps/web/package.json ./apps/web/package.json
 RUN npm ci --ignore-scripts --no-audit --no-fund
 
-FROM python:3.12.16-slim AS runtime
-COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/uv
+FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runtime
+COPY --from=ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d /uv /usr/local/bin/uv
 COPY --from=typescript-tools /usr/local/bin/node /usr/local/bin/node
 COPY --from=typescript-tools /tools/node_modules/typescript /node_modules/typescript
 COPY --from=typescript-tools /tools/node_modules/@types/react /node_modules/@types/react

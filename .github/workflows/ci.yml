@@ -58,7 +58,8 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:17.12-alpine
+        # Keep in step with compose.yaml, which Dependabot updates (tag and digest).
+        image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
         env:
           POSTGRES_USER: refactra
           POSTGRES_PASSWORD: refactra_ci

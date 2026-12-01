@@ -54,9 +54,12 @@ updates:
       - dependency-name: node
         update-types: ["version-update:semver-major"]
 
-  # PostgreSQL and Caddy images in the production stack.
+  # PostgreSQL and Caddy images in the production and local stacks. Images are pinned by
+  # digest; Dependabot also updates the digest when a tag is republished (security rebuilds).
   - package-ecosystem: docker-compose
-    directory: /deploy
+    directories:
+      - /
+      - /deploy
     schedule:
       interval: weekly
       day: monday

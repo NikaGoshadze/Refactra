@@ -67,11 +67,18 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
    docker info --format '{{json .Runtimes}}' | grep -q '"runsc"' && echo "gVisor ready"
    ```
 
-7. Install uv 0.13.9 (the version CI uses) to `/usr/local/bin`:
+7. Install uv 0.13.9 (the version CI uses) to `/usr/local/bin`. Like gVisor, the release is downloaded directly and checked against a pinned checksum, instead of piping an install script into a shell:
 
    ```bash
-   curl -LsSf https://astral.sh/uv/0.13.9/install.sh | sudo env UV_INSTALL_DIR=/usr/local/bin sh
+   UV_VERSION=0.13.9
+   UV_SHA256=a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5
+   curl -fsSLo /tmp/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+   echo "${UV_SHA256}  /tmp/uv.tar.gz" | sha256sum -c -
+   sudo tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx
+   uv --version
    ```
+
+   Every image in the Dockerfiles and Compose files is pinned by digest as well (`tag@sha256:…`), so a republished tag can't change what gets built. Dependabot proposes new digests when a tag is rebuilt.
 
 ## 2. Code and settings
 

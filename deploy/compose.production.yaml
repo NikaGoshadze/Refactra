@@ -36,7 +36,7 @@ x-backend: &backend
 
 services:
   postgres:
-    image: postgres:17.12-alpine
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     logging: *logging
     deploy:
       resources:
@@ -115,7 +115,7 @@ services:
     restart: unless-stopped
 
   caddy:
-    image: caddy:2.10.2-alpine
+    image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
     logging: *logging
     deploy:
       resources:
