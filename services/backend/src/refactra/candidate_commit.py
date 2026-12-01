@@ -54,6 +54,27 @@ def _github_remote(run: Run) -> tuple[str, str]:
     return f"https://github.com/{full_name}.git", reader.value
 
 
+BOT_ID_ENV = "REFACTRA_GITHUB_BOT_USER_ID"
+SLUG_ENV = "REFACTRA_GITHUB_APP_SLUG"
+_SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?")
+
+
+def commit_identity() -> tuple[str, str]:
+    """Who authors and commits Refactra's changes. With the App's slug and its bot account's
+    user ID, that is the bot (`<id>+<slug>[bot]@users.noreply.github.com`), so GitHub links the
+    commits to the App instead of an unknown address. Every worker must use the same identity:
+    a rebuilt commit has to reproduce the reviewed SHA."""
+    slug = os.getenv(SLUG_ENV, "").strip()
+    bot_id = os.getenv(BOT_ID_ENV, "").strip()
+    if not bot_id:
+        return "Refactra", "refactra@localhost"
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", bot_id) or not _SLUG.fullmatch(slug):
+        raise ValueError(
+            f"{BOT_ID_ENV} must be the bot account's numeric user ID, with {SLUG_ENV} set."
+        )
+    return f"{slug}[bot]", f"{bot_id}+{slug}[bot]@users.noreply.github.com"
+
+
 def _git(
     repository: Path,
     *args: str,
@@ -73,11 +94,12 @@ def _git(
         GIT_TERMINAL_PROMPT="0",
     )
     if date:
+        name, email = commit_identity()
         env.update(
-            GIT_AUTHOR_NAME="Refactra",
-            GIT_AUTHOR_EMAIL="refactra@localhost",
-            GIT_COMMITTER_NAME="Refactra",
-            GIT_COMMITTER_EMAIL="refactra@localhost",
+            GIT_AUTHOR_NAME=name,
+            GIT_AUTHOR_EMAIL=email,
+            GIT_COMMITTER_NAME=name,
+            GIT_COMMITTER_EMAIL=email,
             GIT_AUTHOR_DATE=date,
             GIT_COMMITTER_DATE=date,
         )
