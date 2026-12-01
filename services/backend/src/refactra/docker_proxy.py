@@ -293,16 +293,30 @@ async def _send_error(writer: asyncio.StreamWriter, status: int, message: str) -
     await writer.drain()
 
 
-async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+DEBUG = os.getenv("REFACTRA_DOCKER_PROXY_DEBUG") == "1"
+
+
+def _debug(message: str) -> None:
+    """Request lines and byte counts only, never bodies, when REFACTRA_DOCKER_PROXY_DEBUG=1."""
+    if DEBUG:
+        print(f"docker-proxy: {message}", flush=True)
+
+
+async def _pipe(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter, label: str = ""
+) -> None:
     """Copy until end of stream, then half-close, so the other direction can still finish."""
+    copied = 0
     try:
         while chunk := await reader.read(64 * 1024):
+            copied += len(chunk)
             writer.write(chunk)
             await writer.drain()
         if writer.can_write_eof():
             writer.write_eof()
-    except (ConnectionError, OSError):
-        pass
+        _debug(f"{label} ended after {copied} bytes")
+    except (ConnectionError, OSError) as error:
+        _debug(f"{label} stopped after {copied} bytes: {type(error).__name__}")
 
 
 async def _copy_response_body(head: bytes, method: str, upstream, client) -> bool:
@@ -366,7 +380,8 @@ async def _forward(request: Request, client_reader, client_writer, upstream_addr
         if head.split(b" ", 2)[1] == b"101":
             # The attached container's streams: relay raw in both directions.
             await asyncio.gather(
-                _pipe(client_reader, upstream_writer), _pipe(upstream_reader, client_writer)
+                _pipe(client_reader, upstream_writer, f"{request.path} client->docker"),
+                _pipe(upstream_reader, client_writer, f"{request.path} docker->client"),
             )
             return False
         return await _copy_response_body(head, request.method, upstream_reader, client_writer)
@@ -380,8 +395,10 @@ async def handle(client_reader, client_writer, policy: Policy, upstream: str) ->
             try:
                 decide(request, policy)
             except Denied as error:
+                _debug(f"refused {request.method} {request.path}: {error}")
                 await _send_error(client_writer, 403, str(error))
                 break
+            _debug(f"allowed {request.method} {request.path}")
             try:
                 keep_open = await _forward(request, client_reader, client_writer, upstream)
             except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
