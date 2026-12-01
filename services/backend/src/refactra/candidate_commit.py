@@ -2,7 +2,9 @@
 
 import argparse
 import json
+import logging
 import os
+import re
 import subprocess
 from base64 import b64encode
 from functools import partial
@@ -121,9 +123,17 @@ def _git_in_container(
     name = f"refactra-git-{token}"
     stdin_file = repository.parent / f".refactra-git-{token}.in"
     stdout_file = repository.parent / f".refactra-git-{token}.out"
+    stderr_file = repository.parent / f".refactra-git-{token}.err"
     stdin_file.write_bytes(data if data is not None else b"")
     command = _git_container_command(
-        repository, args, env, network, name=name, stdin=stdin_file.name, stdout=stdout_file.name
+        repository,
+        args,
+        env,
+        network,
+        name=name,
+        stdin=stdin_file.name,
+        stdout=stdout_file.name,
+        stderr=stderr_file.name,
     )
     try:
         subprocess.run(command, capture_output=True, check=True, timeout=30, env=env)
@@ -131,6 +141,7 @@ def _git_in_container(
             ["docker", "wait", name], capture_output=True, check=True, timeout=60, env=env
         ).stdout.strip()
         if status != b"0":
+            _log_git_failure(args[0], status, stderr_file)
             raise subprocess.CalledProcessError(int(status or b"1"), command)
         return stdout_file.read_bytes()
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -140,8 +151,33 @@ def _git_in_container(
     finally:
         # Always removed: after a timeout the container would otherwise keep running.
         subprocess.run(["docker", "rm", "--force", name], capture_output=True, check=False)
-        stdin_file.unlink(missing_ok=True)
-        stdout_file.unlink(missing_ok=True)
+        for path in (stdin_file, stdout_file, stderr_file):
+            path.unlink(missing_ok=True)
+
+
+logger = logging.getLogger("refactra.worker")
+# "Authorization: Basic <value>" loses the scheme and the value; a bare scheme loses its value.
+_CREDENTIAL = re.compile(
+    r"(?i)(authorization:?|bearer|basic|x-access-token:?)(?:\s+(?:basic|bearer|token)\b)?\s*\S+"
+)
+
+
+def _log_git_failure(command: str, status: bytes, stderr_file: Path) -> None:
+    """Keep the end of Git's own explanation in the worker log (never shown to users), so a rare
+    failure can be diagnosed. Control characters are removed and the text is cut short."""
+    try:
+        tail = stderr_file.read_bytes()[-600:].decode("utf-8", "replace")
+    except OSError:
+        tail = ""
+    tail = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", tail).split())
+    # Git never prints the token header it is given, but a credential must not reach a log anyway.
+    tail = _CREDENTIAL.sub(r"\1 [redacted]", tail)
+    logger.warning(
+        "Containerised git %s exited with %s: %s",
+        command,
+        status.decode("ascii", "replace")[:8] or "?",
+        tail or "(no output)",
+    )
 
 
 _GIT_CONFIG = "/etc/refactra-gitconfig"
@@ -165,6 +201,7 @@ def _git_container_command(
     name: str,
     stdin: str,
     stdout: str,
+    stderr: str,
 ) -> list[str]:
     """Run Git in a throwaway container of the validation image instead of the worker process.
 
@@ -196,9 +233,13 @@ def _git_container_command(
     mounts.append(f"type=bind,source={_safe_directory_config()},target={_GIT_CONFIG},readonly")
     env["GIT_CONFIG_GLOBAL"] = _GIT_CONFIG
     names = sorted(key for key in env if key.startswith("GIT_"))
-    # sh redirects the input and output files (in the mounted folder) around Git, then execs it.
-    script = 'input=$1; output=$2; shift 2; exec git "$@" < "$input" > "$output"'
-    redirect = ("-c", script, "sh", f"/git/repository/{stdin}", f"/git/repository/{stdout}")
+    # sh redirects the input, output and error files (in the mounted folder) around Git, then
+    # execs it.
+    script = 'i=$1; o=$2; e=$3; shift 3; exec git "$@" < "$i" > "$o" 2> "$e"'
+    redirect = (
+        "-c", script, "sh",
+        f"/git/repository/{stdin}", f"/git/repository/{stdout}", f"/git/repository/{stderr}",
+    )  # fmt: skip
     return [
         "docker", "run", "--detach", "--name", name,
         *(("--runtime", runtime) if runtime else ()),

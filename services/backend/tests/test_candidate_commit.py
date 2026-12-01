@@ -1151,6 +1151,7 @@ def test_git_in_a_container_is_locked_down_and_gets_a_network_only_for_github(
         "name": "refactra-git-x",
         "stdin": ".refactra-git-x.in",
         "stdout": ".refactra-git-x.out",
+        "stderr": ".refactra-git-x.err",
     }
 
     def command(args, network):
@@ -1171,6 +1172,7 @@ def test_git_in_a_container_is_locked_down_and_gets_a_network_only_for_github(
     assert "--interactive" not in local
     assert "/git/repository/.refactra-git-x.in" in local
     assert "/git/repository/.refactra-git-x.out" in local
+    assert "/git/repository/.refactra-git-x.err" in local
     # The local repository is mounted read-only and named by its container path.
     assert f"source={source.resolve()},target=/git/source1,readonly" in text
     assert "/git/source1" in local[local.index("--") + 1 :]
@@ -1181,8 +1183,31 @@ def test_git_in_a_container_is_locked_down_and_gets_a_network_only_for_github(
     )
 
 
+def test_a_failed_container_git_logs_its_cleaned_explanation(tmp_path, caplog):
+    from refactra.candidate_commit import _log_git_failure
+
+    stderr = tmp_path / "git.err"
+    stderr.write_bytes(
+        b"x" * 2000
+        + b"\x1b[31mfatal:\x07 unable to access\r\n"
+        + b"Authorization: Basic c2VjcmV0 and Bearer ghs_token123\n"
+    )
+    with caplog.at_level("WARNING", logger="refactra.worker"):
+        _log_git_failure("fetch", b"128", stderr)
+    [record] = caplog.records
+    message = record.getMessage()
+    assert message.startswith("Containerised git fetch exited with 128: ")
+    assert "fatal: unable to access" in message and "\x1b" not in message and "\x07" not in message
+    assert "c2VjcmV0" not in message and "ghs_token123" not in message
+    assert len(message) < 700  # Only the end of a long explanation.
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="refactra.worker"):
+        _log_git_failure("show", b"1", tmp_path / "missing.err")
+    assert caplog.records[0].getMessage().endswith("(no output)")
+
+
 @pytest.mark.skipif(os.getenv("REFACTRA_TEST_PYTHON_DOCKER") != "1", reason="Requires Docker.")
-def test_git_in_a_container_matches_host_git(pinned_source, tmp_path, monkeypatch):
+def test_git_in_a_container_matches_host_git(pinned_source, tmp_path, monkeypatch, caplog):
     from refactra.candidate_commit import _git
 
     source, base = pinned_source
@@ -1197,6 +1222,13 @@ def test_git_in_a_container_matches_host_git(pinned_source, tmp_path, monkeypatc
     assert _git(repository, "cat-file", "blob", f"{base}:src/cart.py") == b"def cart(): return 1\n"
     blob = _git(repository, "hash-object", "-w", "--stdin", data=b"new content\n").strip()
     assert blob == git(source, "hash-object", "--stdin", input=b"new content\n").strip()
+    # A failure keeps Git's own explanation in the worker log, and leaves no files behind.
+    with caplog.at_level("WARNING", logger="refactra.worker"):
+        with pytest.raises(CandidateCommitError, match="cat-file"):
+            _git(repository, "cat-file", "blob", f"{base}:missing.py")
+    assert "Containerised git cat-file exited with 128" in caplog.text
+    assert "missing.py" in caplog.text
+    assert not list(work.glob(".refactra-git-*"))
     # Git ran as this user, so the worker can still clean up everything it wrote.
     if hasattr(os, "getuid"):
         assert all(path.stat().st_uid == os.getuid() for path in repository.rglob("*"))
