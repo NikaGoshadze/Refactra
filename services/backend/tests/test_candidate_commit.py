@@ -716,8 +716,24 @@ def test_prepares_the_saved_diff_as_one_pinned_commit(
         saved = save_validated_candidate(session, run.id, candidate, diff, [check, patch_check])
 
     output = tmp_path / f"{run.id}-r1"
+    if text:  # With the bot account configured, commits are the App's; otherwise the fallback.
+        monkeypatch.setenv("REFACTRA_GITHUB_APP_SLUG", "refactra-app")
+        monkeypatch.setenv("REFACTRA_GITHUB_BOT_USER_ID", "123456")
     receipt = prepare_candidate_commit(session_factory, run.id, 1, source, output)
     assert json.loads((output / "receipt.json").read_bytes()) == receipt
+    people = git(
+        output / "repository.git",
+        "log",
+        "-1",
+        "--format=%an <%ae>|%cn <%ce>",
+        receipt["commit_sha"],
+    ).decode()
+    identity = (
+        "refactra-app[bot] <123456+refactra-app[bot]@users.noreply.github.com>"
+        if text
+        else "Refactra <refactra@localhost>"
+    )
+    assert people.strip() == f"{identity}|{identity}"
     assert receipt["result_sha256"] == saved.sha256
     assert receipt["diff_sha256"] == sha256(diff).hexdigest()
     branch = f"refactra/cart-returns-two-{str(run.id)[:8]}" if text else f"refactra/{run.id}/r1"
@@ -1181,6 +1197,19 @@ def test_git_in_a_container_is_locked_down_and_gets_a_network_only_for_github(
     assert "--network bridge" in " ".join(
         command(("fetch", "--", "https://github.com/o/r.git"), True)
     )
+
+
+@pytest.mark.parametrize(
+    "slug,bot_id",
+    [("refactra-app", "12x"), ("refactra-app", "0"), ("", "123"), ("Bad Slug", "123")],
+)
+def test_an_invalid_bot_identity_is_refused(monkeypatch, slug, bot_id):
+    from refactra.candidate_commit import commit_identity
+
+    monkeypatch.setenv("REFACTRA_GITHUB_APP_SLUG", slug)
+    monkeypatch.setenv("REFACTRA_GITHUB_BOT_USER_ID", bot_id)
+    with pytest.raises(ValueError, match="REFACTRA_GITHUB_BOT_USER_ID"):
+        commit_identity()
 
 
 def test_a_failed_container_git_logs_its_cleaned_explanation(tmp_path, caplog):

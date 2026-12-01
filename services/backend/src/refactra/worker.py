@@ -22,6 +22,7 @@ from refactra.account import (
     retention_days,
 )
 from refactra.auth_sessions import purge_expired_sessions
+from refactra.candidate_commit import commit_identity
 from refactra.candidate_validation_worker import process_candidate_validation
 from refactra.config import Settings
 from refactra.db import make_engine, sessions
@@ -271,6 +272,7 @@ def main():
         ) from None
     try:
         run_retention_days = retention_days()
+        commit_identity()  # Used for every commit; check it before taking work.
     except ValueError as error:
         raise SystemExit(str(error)) from None
     engine = make_engine(settings.database_url)

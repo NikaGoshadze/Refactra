@@ -535,6 +535,7 @@ The model returns a short title with the first plan, in the same request (no ext
 | `REFACTRA_GITHUB_WEBHOOK_SECRET` | at least 32 random characters, the same as the App's webhook secret | API |
 | `REFACTRA_TOKEN_ENCRYPTION_KEY` | 32 random bytes in URL-safe base64 | API |
 | `REFACTRA_GITHUB_APP_SLUG` | the App's URL name | API |
+| `REFACTRA_GITHUB_BOT_USER_ID` | optional: the App's bot account's numeric user ID; commits are then authored and committed as `<slug>[bot] <<id>+<slug>[bot]@users.noreply.github.com>`, which GitHub links to the App. Without it they use `Refactra <refactra@localhost>`. All workers must agree, because a rebuilt commit has to reproduce the reviewed SHA, and changing it changes the SHA of commits not yet published. An invalid value stops the worker | worker |
 
 ### Sandbox for repository tests
 

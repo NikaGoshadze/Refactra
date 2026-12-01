@@ -80,6 +80,15 @@ def test_invalid_mode_and_directory_flags_exit_before_connecting(monkeypatch, ar
     assert stopped.value.code == 2
 
 
+def test_an_invalid_bot_identity_stops_the_worker_before_it_connects(monkeypatch):
+    monkeypatch.setenv("REFACTRA_GITHUB_APP_SLUG", "refactra-app")
+    monkeypatch.setenv("REFACTRA_GITHUB_BOT_USER_ID", "not-a-number")
+    monkeypatch.setenv("REFACTRA_ENABLE_MOCK", "true")
+    with pytest.raises(SystemExit) as stopped:
+        run_main(monkeypatch, None)
+    assert "REFACTRA_GITHUB_BOT_USER_ID" in str(stopped.value.code)
+
+
 def test_a_model_without_prices_stops_the_worker_before_it_connects(monkeypatch, capsys):
     monkeypatch.setenv("REFACTRA_OPENAI_API_KEY", "fixture-key")
     monkeypatch.setenv("REFACTRA_OPENAI_MODEL", "gpt-6-mini")
