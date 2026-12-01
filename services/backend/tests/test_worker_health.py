@@ -11,6 +11,7 @@ from refactra.worker_health import (
     MAX_COMMAND_ATTEMPTS,
     clear_heartbeat,
     record_heartbeat,
+    runs_ahead,
     worker_status,
 )
 
@@ -30,6 +31,29 @@ def mock_run(session_factory, task="Mock task", *, attempts=0, age=timedelta(0))
         session.add(command)
         session.flush()
         return run.id, command.id
+
+
+def test_runs_ahead_counts_running_and_earlier_queued_runs_only(session_factory):
+    first, _ = mock_run(session_factory, "first", age=timedelta(minutes=3))
+    second, _ = mock_run(session_factory, "second", age=timedelta(minutes=2))
+    mine, _ = mock_run(session_factory, "mine", age=timedelta(minutes=1))
+    later, _ = mock_run(session_factory, "later")
+    with session_factory() as session:
+        assert runs_ahead(session, mine) == 2
+        assert runs_ahead(session, first) == 0
+        assert runs_ahead(session, later) == 3
+    claim_command(session_factory, "worker-a")  # "first" is now running: still ahead of everyone.
+    with session_factory() as session:
+        assert runs_ahead(session, mine) == 2
+        assert runs_ahead(session, first) is None  # Nothing of its own is queued.
+    with session_factory.begin() as session:
+        running = session.scalar(select(RunCommand).where(RunCommand.run_id == first))
+        running.lease_until = session.scalar(select(func.now())) - timedelta(seconds=1)
+        delayed = session.scalar(select(RunCommand).where(RunCommand.run_id == second))
+        delayed.available_at = session.scalar(select(func.now())) + timedelta(minutes=5)
+    with session_factory() as session:
+        # An expired lease and work scheduled for later are not ahead of anyone.
+        assert runs_ahead(session, mine) == 0
 
 
 def run_worker_once(monkeypatch, database):

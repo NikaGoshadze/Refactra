@@ -451,6 +451,7 @@ def test_run_status_returns_the_saved_worker_result(browser, session_factory):
     assert {field: queued[field] for field in receipt} == receipt
     assert queued["status"] == "CREATED"
     assert queued["stop_reason"] is None and "analysis_text" not in queued
+    assert queued["runs_ahead"] == 0  # Queued, with nothing ahead of it.
 
     def model(request):
         if request.url.path.endswith("/input_tokens"):
@@ -471,8 +472,8 @@ def test_run_status_returns_the_saved_worker_result(browser, session_factory):
     assert result.headers["cache-control"] == "no-store"
     body = result.json()
     assert body["status"] == "NEEDS_HUMAN_REVIEW"
-    assert body["stop_reason"] is None
-    assert set(body) == set(receipt) | {"status", "stop_reason", "updated_at"}
+    assert body["stop_reason"] is None and body["runs_ahead"] is None
+    assert set(body) == set(receipt) | {"status", "stop_reason", "updated_at", "runs_ahead"}
 
 
 def test_read_saved_plan_revisions(browser, session_factory, proposal):
@@ -845,6 +846,7 @@ def test_read_saved_candidate_result(browser, session_factory, proposal):
         "repair": False,
         "repair_reason": None,
         "result": None,
+        "runs_ahead": None,
     }
     assert initial.headers["cache-control"] == "no-store"
 
@@ -859,7 +861,8 @@ def test_read_saved_candidate_result(browser, session_factory, proposal):
             sha256=plan.sha256,
             actor_id=12345,
         )
-    assert client.get(live_url).json()["status"] == "queued"
+    queued = client.get(live_url).json()
+    assert queued["status"] == "queued" and queued["runs_ahead"] == 0
     with session_factory.begin() as session:
         job = RunCommand(run_id=run_id, kind=VALIDATE_CANDIDATE, dedupe_key="fixture-validation")
         session.add(job)

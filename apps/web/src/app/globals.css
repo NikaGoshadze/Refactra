@@ -655,6 +655,7 @@ main > .account-bar + .repository-card, main > .account-bar + p { margin-top: 24
 
 /* Why the worker is repairing, under the stage list. */
 .repair-reason { margin: 8px 0 0; padding: 8px 12px; border-left: 2px solid var(--attention); color: #adbac7; font-size: 12px; line-height: 1.6; }
+.queue-note { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
 .stage-warn .stage-icon { color: var(--attention); }
 
 /* ---- Side decoration: faint pixel blocks on the empty edges of wide screens ---- */

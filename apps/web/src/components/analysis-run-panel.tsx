@@ -3,7 +3,7 @@
 import { GitBranchIcon, LightBulbIcon, SparkleFillIcon } from "@primer/octicons-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SavedPlanPanel } from "@/components/saved-plan-panel";
-import { IdChip, Working } from "@/components/working";
+import { IdChip, queueNote, Working } from "@/components/working";
 import { request } from "@/lib/api";
 import { nextUnchanged, pollDelay } from "@/lib/polling";
 
@@ -14,6 +14,8 @@ type AnalysisRun = Receipt & {
   repository_id: number;
   status: RunStatus;
   stop_reason: { message: string } | null;
+  // Runs the worker takes before this one while it waits in the queue.
+  runs_ahead?: number | null;
 };
 
 const statusLabel: Record<RunStatus, string> = {
@@ -215,8 +217,9 @@ export function AnalysisRunPanel({
         </div>
         {!statusError && run?.status !== "NEEDS_HUMAN_REVIEW" && (run?.status === "FAILED"
           ? <p role="status">{statusLabel.FAILED}</p>
-          : <Working title="Preparing your plan"
-            detail="Reading the repository and choosing what to change. This can take a minute or two." />)}
+          : <Working title={queueNote(run?.runs_ahead) ? "Waiting for the worker" : "Preparing your plan"}
+            detail={queueNote(run?.runs_ahead)
+              ?? "Reading the repository and choosing what to change. This can take a minute or two."} />)}
         {statusError && <div className="error-box">
           <p role="alert">{statusError}</p>
           <button type="button" onClick={() => { setStatusError(null); setRetry((value) => value + 1); }}>
