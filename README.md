@@ -614,7 +614,7 @@ The production error lists the setting names that need attention and never their
 
 ## Deployment
 
-Refactra runs on one Linux server: PostgreSQL, the API, the website and Caddy (automatic HTTPS) in Docker, and the worker on the host so it can sandbox each run's tests under gVisor. [deploy/README.md](deploy/README.md) covers server setup, settings, the GitHub App's production URLs, updates, nightly backups and restores, and the 5-minute health check (`python -m refactra.monitoring`). That check pushes an alert to a private ntfy topic when the site, worker, disk, monthly budget or backups need attention.
+Refactra runs on one Linux server: PostgreSQL, the API, the website and Caddy (automatic HTTPS) in Docker, and the worker on the host so it can sandbox each run's tests under gVisor. [deploy/README.md](deploy/README.md) covers server setup, settings, the GitHub App's production URLs, updates, nightly backups and restores, and the 5-minute health check (`python -m refactra.monitoring`). That check pushes an alert to a private ntfy topic when the site, worker, disk, monthly budget or backups need attention. Updates go through `deploy/deploy.sh`: it backs up, deploys the checked-out commit, runs a smoke test and returns to the previous release on its own if the start or smoke test fails. After CI passes on main, the **Images** workflow pushes that commit's backend and web images to the GitHub Container Registry. With `REFACTRA_IMAGE_REGISTRY` set, the server pulls them instead of building on the live machine.
 
 ## Checks
 
