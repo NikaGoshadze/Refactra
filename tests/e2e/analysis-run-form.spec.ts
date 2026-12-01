@@ -383,6 +383,26 @@ test("a queued run and a queued candidate say how many runs are ahead", async ({
   await page.screenshot({ path: testInfo.outputPath("queued-candidate.png"), fullPage: true });
 });
 
+test("a moved base branch explains itself and offers a similar task", async ({ page }, testInfo) => {
+  const moved = "The base branch changed on GitHub after this run started, so the change was not published: it was made "
+    + "and checked against the older code. Start a similar task to redo it on the current branch.";
+  await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({ json: { ...PLAN, approval: { revision: 1 } } }));
+  await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({
+    json: { status: "failed", message: moved, stop_code: "publication_base_moved", result: null },
+  }));
+  await page.route(`**${RUN_PATH}/timeline`, (route) => route.fulfill({
+    json: { summary: { repository_id: REPOSITORY_ID, base_branch: "feature/cart" }, task_text: "Review cart", timeline: [] },
+  }));
+  await page.getByText("Open a saved run", { exact: true }).click();
+  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
+  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  const result = page.getByRole("region", { name: "Candidate result" });
+  await expect(result.getByRole("alert")).toHaveText(moved);
+  const link = result.getByRole("link", { name: "Start a similar task" });
+  await expect(link).toHaveAttribute("href", `/?repository=${REPOSITORY_ID}&branch=feature%2Fcart&task=Review+cart`);
+  await result.screenshot({ path: testInfo.outputPath("moved-base.png") });
+});
+
 test("shows a worker failure when reopening an approved run", async ({ page }) => {
   await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({
     json: { ...PLAN, approval: { revision: 1 } },

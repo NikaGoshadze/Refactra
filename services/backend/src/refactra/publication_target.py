@@ -28,6 +28,11 @@ class PublicationTargetError(ValueError):
     """The prepared commit cannot be bound to this saved result."""
 
 
+class BaseBranchMoved(PublicationTargetError):
+    """The base branch on GitHub moved after the run was pinned, so the change no longer applies
+    to what reviewers would merge into. Publishing is refused; the task has to start again."""
+
+
 class PublicationApproval(BaseModel):
     result_id: UUID
     result_revision: int

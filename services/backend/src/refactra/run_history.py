@@ -28,11 +28,19 @@ from refactra.models import (
     RunPlan,
     RunPlanApproval,
 )
-from refactra.publication_target import PUBLICATION_APPROVED, PUBLICATION_PR_OPENED
+from refactra.publication_target import (
+    PUBLICATION_APPROVED,
+    PUBLICATION_PR_OPENED,
+    PUBLISH_CANDIDATE,
+)
 from refactra.publication_text import clean_title
 from refactra.repository_access import RepositoryAccessPolicy
 from refactra.repository_analysis_worker import WORKFLOW
-from refactra.run_stages import ANALYSIS_FAILURE_MESSAGES, CANDIDATE_STAGES
+from refactra.run_stages import (
+    ANALYSIS_FAILURE_MESSAGES,
+    CANDIDATE_STAGES,
+    PUBLICATION_FAILURE_MESSAGES,
+)
 from refactra.session_routes import is_trusted_mutation
 
 GENERATE_PLAN = (
@@ -277,7 +285,7 @@ def summarize_runs(session: Session, page: list[tuple[Run, Stage]]) -> list[RunS
         select(RunEvent.run_id, RunEvent.event_type, RunEvent.payload)
         .where(
             RunEvent.run_id.in_(ids),
-            RunEvent.event_type.in_(["RUN_STOPPED", PUBLICATION_PR_OPENED]),
+            RunEvent.event_type.in_(["RUN_STOPPED", "PUBLICATION_STOPPED", PUBLICATION_PR_OPENED]),
         )
         .order_by(RunEvent.id)
     ):
@@ -313,6 +321,12 @@ def summarize_runs(session: Session, page: list[tuple[Run, Stage]]) -> list[RunS
                 )
             elif run.id in failed_commands:
                 stop_reason = CANDIDATE_STAGES[failed_commands[run.id]][1]
+                code = seen.get("PUBLICATION_STOPPED", {}).get("code")
+                if (
+                    failed_commands[run.id] == PUBLISH_CANDIDATE
+                    and code in PUBLICATION_FAILURE_MESSAGES
+                ):
+                    stop_reason = PUBLICATION_FAILURE_MESSAGES[code]
             else:
                 stop_reason = PLAN_FAILURE
         task = " ".join(run.task_text.split())

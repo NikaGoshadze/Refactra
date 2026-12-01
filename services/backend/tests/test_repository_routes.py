@@ -847,6 +847,7 @@ def test_read_saved_candidate_result(browser, session_factory, proposal):
         "repair_reason": None,
         "result": None,
         "runs_ahead": None,
+        "stop_code": None,
     }
     assert initial.headers["cache-control"] == "no-store"
 

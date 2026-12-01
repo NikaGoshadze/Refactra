@@ -25,6 +25,15 @@ ANALYSIS_FAILURE_MESSAGES = {
     "github_access_removed": "Refactra's GitHub App was removed from this repository.",
 }
 
+# Publication stop codes with their own explanation; others use the publishing stage's message.
+PUBLICATION_FAILURE_MESSAGES = {
+    "publication_base_moved": (
+        "The base branch changed on GitHub after this run started, so the change was not "
+        "published: it was made and checked against the older code. Start a similar task to "
+        "redo it on the current branch."
+    ),
+}
+
 # Candidate command kind -> (progress state, failure message).
 CANDIDATE_STAGES = {
     APPLY_PLAN_APPROVAL: ("queued", "The worker could not verify the approved plan."),

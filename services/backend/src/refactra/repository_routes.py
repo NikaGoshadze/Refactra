@@ -68,7 +68,11 @@ from refactra.repository_runs import create_repository_run
 from refactra.repository_validation import ValidationResult
 from refactra.run_access import RepositoryAuthorizer, RepositoryGrant
 from refactra.run_history import RunDetail, load_run_detail
-from refactra.run_stages import ANALYSIS_FAILURE_MESSAGES, CANDIDATE_STAGES
+from refactra.run_stages import (
+    ANALYSIS_FAILURE_MESSAGES,
+    CANDIDATE_STAGES,
+    PUBLICATION_FAILURE_MESSAGES,
+)
 from refactra.schemas import (
     RepositoryRunCreate,
     RepositoryRunRead,
@@ -180,6 +184,8 @@ class CandidateProgressRead(BaseModel):
     repair_reason: str | None = None
     # Other runs the single worker handles first while this run's change waits in the queue.
     runs_ahead: int | None = None
+    # Why a failed step stopped, when it has its own explanation (publication_base_moved).
+    stop_code: str | None = None
     result: CandidateResultRead | None
 
 
@@ -223,12 +229,25 @@ def _latest_event_detail(session, run_id: UUID, event_type: str) -> str | None:
     return detail if isinstance(detail, str) and detail else None
 
 
+def publication_stop_code(session, run_id: UUID) -> str | None:
+    """The latest publication stop, when it is one with its own explanation."""
+    payload = session.scalar(
+        select(RunEvent.payload)
+        .where(RunEvent.run_id == run_id, RunEvent.event_type == "PUBLICATION_STOPPED")
+        .order_by(RunEvent.id.desc())
+        .limit(1)
+    )
+    code = payload.get("code") if isinstance(payload, dict) else None
+    return code if code in PUBLICATION_FAILURE_MESSAGES else None
+
+
 def _candidate_progress(
     activity: tuple[str, str] | None,
     result: CandidateResultRead | None,
     failure_message: str | None = None,
     repair_reason: str | None = None,
     ahead: int | None = None,
+    stop_code: str | None = None,
 ) -> CandidateProgressRead:
     if activity is None or (result and isinstance(result.publication, PublicationDraftRead)):
         return CandidateProgressRead(status="idle", result=result)
@@ -240,7 +259,10 @@ def _candidate_progress(
         stage, failure = "preparing", "The worker could not prepare the reviewed commit."
     if status == "FAILED":
         return CandidateProgressRead(
-            status="failed", message=failure_message or failure, result=result
+            status="failed",
+            message=failure_message or failure,
+            stop_code=stop_code,
+            result=result,
         )
     repairing = repair_reason is not None and kind in (GENERATE_CANDIDATE, VALIDATE_CANDIDATE)
     return CandidateProgressRead(
@@ -669,6 +691,13 @@ def create_repository_router(
             repair_reason = (
                 _latest_event_detail(session, run_id, VALIDATION_REPAIR_EVENT) if live else None
             )
+            stop_code = (
+                publication_stop_code(session, run_id)
+                if activity == (PUBLISH_CANDIDATE, "FAILED")
+                else None
+            )
+            if stop_code:
+                failure_message = PUBLICATION_FAILURE_MESSAGES[stop_code]
             if activity == (VALIDATE_CANDIDATE, "FAILED"):
                 stopped = _latest_event_detail(session, run_id, "CANDIDATE_VALIDATION_STOPPED")
                 if stopped:
@@ -685,7 +714,7 @@ def create_repository_router(
                 if live:
                     response.headers["Cache-Control"] = "no-store"
                     return _candidate_progress(
-                        activity, None, failure_message, repair_reason, ahead
+                        activity, None, failure_message, repair_reason, ahead, stop_code
                     )
                 return error(
                     404,
@@ -747,7 +776,9 @@ def create_repository_router(
                 )
             response.headers["Cache-Control"] = "no-store"
             return (
-                _candidate_progress(activity, payload, failure_message, repair_reason, ahead)
+                _candidate_progress(
+                    activity, payload, failure_message, repair_reason, ahead, stop_code
+                )
                 if live
                 else payload
             )
