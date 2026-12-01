@@ -25,7 +25,11 @@ ExecStart=/opt/refactra/services/backend/.venv/bin/python -m refactra.worker --r
 Restart=on-failure
 RestartSec=10
 RestartPreventExitStatus=2
-StateDirectory=refactra
+# refactra/tmp is the worker's temp folder (TMPDIR below). Its workspaces and Git folders are
+# mounted into sandbox containers, and Docker mounts by host path, so they cannot live in the
+# private /tmp that PrivateTmp gives this service: Docker would not find them.
+StateDirectory=refactra refactra/tmp
+Environment=TMPDIR=/var/lib/refactra/tmp
 # The worker process itself; each run's test container has its own 2 GB cap from Docker.
 MemoryMax=1G
 # Hardening that still allows Docker access and the state directory. The code is read-only even
