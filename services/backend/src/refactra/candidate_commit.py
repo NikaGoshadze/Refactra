@@ -8,13 +8,14 @@ from base64 import b64encode
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from uuid import UUID
+from tempfile import TemporaryDirectory, gettempdir
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from refactra import publication_text
+from refactra.archive_isolation import isolation_mode
 from refactra.candidate_patch import MAX_EDIT_FILE_BYTES, CandidatePatch, apply_candidate_patch
 from refactra.config import Settings
 from refactra.db import make_engine, sessions
@@ -89,9 +90,14 @@ def _git(
             GIT_CONFIG_KEY_1="http.followRedirects",
             GIT_CONFIG_VALUE_1="false",
         )
+    if isolation_mode() == "docker":
+        command = _git_container_command(repository, args, env, https_auth is not None)
+    else:
+        command = ["git", f"--git-dir={repository}", *args]
+    name = command[command.index("--name") + 1] if "--name" in command else None
     try:
         return subprocess.run(
-            ["git", f"--git-dir={repository}", *args],
+            command,
             input=data if data is not None else b"",
             capture_output=True,
             check=True,
@@ -102,6 +108,70 @@ def _git(
         raise CandidateCommitError(
             f"Git could not complete {args[0]} for the saved candidate."
         ) from None
+    finally:
+        if name is not None:  # A timed-out container keeps running unless removed.
+            subprocess.run(["docker", "rm", "--force", name], capture_output=True, check=False)
+
+
+_GIT_CONFIG = "/etc/refactra-gitconfig"
+
+
+def _safe_directory_config() -> Path:
+    """A global Git config for the container that trusts its mounted repositories."""
+    path = Path(gettempdir()) / "refactra-git-safe-directory.config"
+    content = b"[safe]\n\tdirectory = *\n"
+    if not path.is_file() or path.read_bytes() != content:
+        path.write_bytes(content)
+    return path.resolve()
+
+
+def _git_container_command(
+    repository: Path, args: tuple[str, ...], env: dict[str, str], network: bool
+) -> list[str]:
+    """Run Git in a throwaway container of the validation image instead of the worker process.
+
+    Fetching parses the repository's objects from GitHub, so with REFACTRA_REPOSITORY_ISOLATION
+    Git runs with a read-only root, no capabilities, tight limits and gVisor when configured.
+    The repository's folder is mounted read-write and any local repository argument read-only,
+    at container paths. Only fetching from and pushing to GitHub get a network. The GIT_*
+    settings, including the GitHub token header, pass by name, so no value appears in a process
+    list. Git runs as the worker's own user, so the worker can still clean up what it writes.
+    """
+    # Imported here: repository_validation's imports lead back to this module.
+    from refactra.repository_validation import IMAGE, SECURITY_OPTIONS, validation_runtime
+
+    runtime = validation_runtime()
+    mounts = [f"type=bind,source={repository.parent.resolve()},target=/git/repository"]
+    container_args = []
+    for argument in args:
+        path = Path(argument)
+        if path.is_absolute() and path.is_dir():
+            target = f"/git/source{len(mounts)}"
+            mounts.append(f"type=bind,source={path.resolve()},target={target},readonly")
+            argument = target
+        container_args.append(argument)
+    user = f"{os.getuid()}:{os.getgid()}" if hasattr(os, "getuid") else "10001:10001"
+    # Mounted folders can appear owned by another user (Docker Desktop), which Git refuses as
+    # "dubious ownership"; inside this single-purpose container that check protects nothing.
+    # It must come from a global config file: Git clears config variables for the upload-pack
+    # helper that serves a local fetch.
+    mounts.append(f"type=bind,source={_safe_directory_config()},target={_GIT_CONFIG},readonly")
+    env["GIT_CONFIG_GLOBAL"] = _GIT_CONFIG
+    names = sorted(key for key in env if key.startswith("GIT_"))
+    return [
+        "docker", "run", "--rm", "--interactive", "--name", f"refactra-git-{uuid4().hex}",
+        *(("--runtime", runtime) if runtime else ()),
+        "--network", "bridge" if network else "none",
+        "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m", "--user", user,
+        "--cap-drop", "ALL",
+        "--security-opt", SECURITY_OPTIONS[0], "--security-opt", SECURITY_OPTIONS[1],
+        "--cpus", "1", "--memory", "512m", "--memory-swap", "512m", "--pids-limit", "128",
+        "--log-driver", "none", "--label", "org.refactra.role=git",
+        *(argument for mount in mounts for argument in ("--mount", mount)),
+        "--env", "HOME=/tmp", *(argument for key in names for argument in ("--env", key)),
+        "--entrypoint", "git", IMAGE,
+        f"--git-dir=/git/repository/{repository.name}", *container_args,
+    ]  # fmt: skip
 
 
 def prepare_candidate_commit(

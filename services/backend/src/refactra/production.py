@@ -62,10 +62,10 @@ def production_problems(role: str) -> list[str]:
             "REFACTRA_OAUTH_STATE_SECRET, so rotating that secret never resets usage."
         )
     if role == "worker":
-        if _setting("REFACTRA_ARCHIVE_ISOLATION").lower() != "docker":
+        if _setting("REFACTRA_REPOSITORY_ISOLATION").lower() != "docker":
             problems.append(
-                "REFACTRA_ARCHIVE_ISOLATION must be docker: repository archives are untrusted "
-                "and are unpacked in a sandbox container in production."
+                "REFACTRA_REPOSITORY_ISOLATION must be docker: repository content is untrusted, so "
+                "archives are unpacked and Git runs in sandbox containers in production."
             )
         if _setting("REFACTRA_VALIDATION_RUNTIME") != "runsc":
             problems.append(

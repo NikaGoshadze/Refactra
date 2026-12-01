@@ -11,6 +11,8 @@ COPY --from=typescript-tools /tools/node_modules/typescript /node_modules/typesc
 COPY --from=typescript-tools /tools/node_modules/@types/react /node_modules/@types/react
 COPY --from=typescript-tools /tools/node_modules/@types/react-dom /node_modules/@types/react-dom
 COPY --from=typescript-tools /tools/node_modules/csstype /node_modules/csstype
+# Git runs in sandbox containers of this image when the worker handles repository data.
+RUN apt-get update && apt-get install --yes --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY services/backend/pyproject.toml services/backend/uv.lock ./
@@ -20,8 +22,5 @@ RUN uv sync --frozen --group validation && useradd --no-log-init --create-home -
 USER refactra
 CMD ["uv", "run", "--no-sync", "uvicorn", "refactra.api:app", "--host", "0.0.0.0", "--port", "8000"]
 
-# Test-only image: candidate commit tests need git. Compose builds `runtime` for the services.
+# The test image is the runtime image, which already includes Git.
 FROM runtime AS test
-USER root
-RUN apt-get update && apt-get install --yes --no-install-recommends git && rm -rf /var/lib/apt/lists/*
-USER refactra

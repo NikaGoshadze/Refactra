@@ -78,8 +78,8 @@ def _make_writable_and_retry(function, path, _error):
     function(path)
 
 
-def git(directory, *args):
-    return subprocess.check_output(["git", "-C", str(directory), *args])
+def git(directory, *args, input=None):
+    return subprocess.check_output(["git", "-C", str(directory), *args], input=input)
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="Requires local Git.")
@@ -1136,3 +1136,64 @@ def test_github_refusing_the_pinned_revision_is_an_operator_safe_error(monkeypat
         "https://github.com/Owner/Renamed.git",
         "fixture-read-token",
     )
+
+
+def test_git_in_a_container_is_locked_down_and_gets_a_network_only_for_github(
+    tmp_path, monkeypatch
+):
+    from refactra import candidate_commit
+
+    monkeypatch.setenv("REFACTRA_VALIDATION_RUNTIME", "runsc")
+    source = tmp_path / "clone"
+    source.mkdir()
+    env = {"GIT_ALLOW_PROTOCOL": "file", "GIT_CONFIG_VALUE_0": "Authorization: Basic secret"}
+    local = candidate_commit._git_container_command(
+        tmp_path / "work" / "repository.git", ("fetch", "--", str(source), "abc"), env, False
+    )
+    text = " ".join(local)
+    for flag in (
+        "--network none", "--read-only", "--cap-drop ALL", "--security-opt no-new-privileges",
+        "--memory 512m", "--pids-limit 128", "--runtime runsc", "--entrypoint git",
+        "--git-dir=/git/repository/repository.git",
+    ):  # fmt: skip
+        assert flag in text, flag
+    # The local repository is mounted read-only and named by its container path.
+    assert f"source={source.resolve()},target=/git/source1,readonly" in text
+    assert "/git/source1" in local[local.index("--") + 1 :]
+    # Settings pass by name only; the token header never appears in the command.
+    assert "--env GIT_CONFIG_VALUE_0" in text and "secret" not in text
+    remote = candidate_commit._git_container_command(
+        tmp_path / "work" / "repository.git",
+        ("fetch", "--", "https://github.com/o/r.git"),
+        env,
+        True,
+    )
+    assert "--network bridge" in " ".join(remote)
+
+
+@pytest.mark.skipif(os.getenv("REFACTRA_TEST_PYTHON_DOCKER") != "1", reason="Requires Docker.")
+def test_git_in_a_container_matches_host_git(pinned_source, tmp_path, monkeypatch):
+    from refactra.candidate_commit import _git
+
+    source, base = pinned_source
+    monkeypatch.setenv("REFACTRA_REPOSITORY_ISOLATION", "docker")
+    work = tmp_path / "work"
+    work.mkdir()
+    repository = work / "repository.git"
+    _git(repository, "init", "--bare", "--template=", "--object-format=sha1")
+    fetch = ("fetch", "--depth=1", "--no-write-fetch-head", "--no-tags")
+    _git(repository, *fetch, "--", str(source), base)
+    assert _git(repository, "cat-file", "-t", base).strip() == b"commit"
+    assert _git(repository, "cat-file", "blob", f"{base}:src/cart.py") == b"def cart(): return 1\n"
+    blob = _git(repository, "hash-object", "-w", "--stdin", data=b"new content\n").strip()
+    assert blob == git(source, "hash-object", "--stdin", input=b"new content\n").strip()
+    # Git ran as this user, so the worker can still clean up everything it wrote.
+    if hasattr(os, "getuid"):
+        assert all(path.stat().st_uid == os.getuid() for path in repository.rglob("*"))
+
+    def writable(function, path, _error):
+        os.chmod(path, stat.S_IWRITE)  # Git's objects are read-only; Windows needs this.
+        function(path)
+
+    shutil.rmtree(work, onexc=writable)
+    assert not work.exists()
