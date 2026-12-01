@@ -197,8 +197,11 @@ jobs:
           sudo systemctl restart docker
           docker info --format '{{json .Runtimes}}' | grep -q '"runsc"'
       - name: Build and start the Compose stack
-        # This also builds refactra-backend:local, the validator's offline runner image.
-        run: docker compose up --build --detach --wait --wait-timeout 300 api worker web
+        # This also builds refactra-backend:local (Git and the archive reader) and
+        # refactra-validation:local, the offline sandbox the repository checks run in.
+        run: |
+          docker compose build validation
+          docker compose up --build --detach --wait --wait-timeout 300 api worker web
       - name: Check API readiness and the worker heartbeat
         run: |
           curl --fail --silent --show-error http://127.0.0.1:8000/health/ready

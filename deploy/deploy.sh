@@ -14,9 +14,14 @@ ENV_FILE=${REFACTRA_ENV_FILE:-/etc/refactra/refactra.env}
 STATE_DIR=${REFACTRA_DEPLOY_STATE:-/var/lib/refactra-deploy}
 SMOKE_ATTEMPTS=${REFACTRA_SMOKE_ATTEMPTS:-12}
 SMOKE_DELAY=${REFACTRA_SMOKE_DELAY:-5}
-# Local tag of each image -> its name in the registry. The worker builds its test sandboxes on
-# refactra-backend:local (repository_validation.IMAGE), so the backend keeps that exact tag.
-declare -A IMAGES=([refactra-backend:local]=refactra-backend [refactra-web:production]=refactra-web)
+# Local tag of each image -> its name in the registry. The worker runs Git on
+# refactra-backend:local (repository_validation.IMAGE) and repository tests on
+# refactra-validation:local (CHECK_IMAGE), so both keep those exact tags.
+declare -A IMAGES=(
+  [refactra-backend:local]=refactra-backend
+  [refactra-web:production]=refactra-web
+  [refactra-validation:local]=refactra-validation
+)
 
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 

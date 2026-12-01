@@ -121,6 +121,16 @@ services:
     entrypoint: [uv, run, --no-sync, python, -m, refactra.github_repository_check]
     command: []
 
+  # The offline sandbox for repository tests (refactra-validation:local). Built, never run:
+  # the worker starts its check containers from it. docker compose build validation
+  validation:
+    image: refactra-validation:local
+    build:
+      context: .
+      dockerfile: services/backend/Dockerfile
+      target: validation
+    scale: 0
+
   test:
     <<: *backend
     image: refactra-backend:test
