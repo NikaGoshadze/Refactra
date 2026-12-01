@@ -10,7 +10,7 @@ import {
 import { DiffView } from "@/components/diff-view";
 import { RiskyLines } from "@/components/risky-lines";
 import { ActionLabel, FilePath, RichText, SimpleMarkdown } from "@/components/rich-text";
-import { IdChip, Spinner, StageList } from "@/components/working";
+import { IdChip, queueNote, Spinner, StageList } from "@/components/working";
 
 type PublicationApproval = { result_revision: number };
 type PublicationWaiver = { check_index: number; check_id: string; reason: string };
@@ -84,6 +84,8 @@ type CandidateProgress = {
   repair?: boolean;
   repair_reason?: string | null;
   result: CandidateResult | null;
+  // Runs the worker takes before this one while it waits in the queue.
+  runs_ahead?: number | null;
 };
 
 export function CandidateResultPanel({ runId }: { runId: string }) {
@@ -250,6 +252,7 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
           <StageList key="repair" steps={REPAIR_STEPS} current={status ?? "generating"} />
           {progress.repair_reason && <p className="repair-reason"><RichText text={progress.repair_reason} /></p>}
         </> : <StageList steps={GENERATION_STEPS} current={status ?? "queued"} />)}
+      {activity && !loadError && queueNote(progress?.runs_ahead) && <p className="queue-note">{queueNote(progress?.runs_ahead)}</p>}
       {loadError && <p className="error-box" role="alert">{loadError}</p>}
       {status === "failed" && <p className="error-box" role="alert">{progress?.message}</p>}
       {result && <div className="appear">

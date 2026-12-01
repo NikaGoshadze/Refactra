@@ -324,6 +324,33 @@ test("candidate polling backs off while progress stays the same", async ({ page 
   expect(polls).toBeLessThanOrEqual(8);
 });
 
+test("a queued run and a queued candidate say how many runs are ahead", async ({ page }, testInfo) => {
+  await page.route(`**${RUN_PATH}`, (route) => route.fulfill({
+    json: { ...receipt, repository_id: REPOSITORY_ID, status: "CREATED", stop_reason: null, runs_ahead: 2 },
+  }));
+  await page.getByText("Open a saved run", { exact: true }).click();
+  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
+  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Describe the change" });
+  await expect(panel.getByRole("status")).toHaveText("Waiting for the worker");
+  await expect(panel.getByText("2 runs are ahead of yours in the queue.")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("queued-plan.png"), fullPage: true });
+
+  await page.unroute(`**${RUN_PATH}`);
+  await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({ json: { ...PLAN, approval: { revision: 1 } } }));
+  await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({
+    json: { status: "queued", message: null, result: null, runs_ahead: 1 },
+  }));
+  await page.reload();
+  await chooseRepository(page);
+  await page.getByText("Open a saved run", { exact: true }).click();
+  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
+  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  const result = page.getByRole("region", { name: "Candidate result" });
+  await expect(result.getByText("1 run is ahead of yours in the queue.")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("queued-candidate.png"), fullPage: true });
+});
+
 test("shows a worker failure when reopening an approved run", async ({ page }) => {
   await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({
     json: { ...PLAN, approval: { revision: 1 } },

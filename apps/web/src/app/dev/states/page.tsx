@@ -3,7 +3,7 @@ import { DiffView } from "@/components/diff-view";
 import { RiskyLines } from "@/components/risky-lines";
 import { HistoryFiltersPreview } from "@/components/run-history";
 import { ActionLabel, FilePath, RichText, SimpleMarkdown } from "@/components/rich-text";
-import { IdChip, Spinner, StageList, Working } from "@/components/working";
+import { IdChip, queueNote, Spinner, StageList, Working } from "@/components/working";
 import { WorkspaceSteps } from "@/components/workspace-steps";
 import { notFound } from "next/navigation";
 
@@ -84,6 +84,11 @@ export default function StatesPage() {
       <h2 id="waiting-preview">Waiting states</h2>
       <Working title="Preparing your plan" detail="Reading the repository and choosing what to change. This can take a minute or two." />
       <StageList steps={STAGES} current="validating" />
+      <Working title="Waiting for the worker" detail={queueNote(2) ?? undefined} />
+      <div>
+        <StageList steps={STAGES} current="queued" />
+        <p className="queue-note">{queueNote(1)}</p>
+      </div>
       <div className="skeleton-list" aria-hidden="true"><span /><span /></div>
       <p className="gallery-row">
         <button type="button" className="repository-check"><Spinner />Recording approval…</button>
