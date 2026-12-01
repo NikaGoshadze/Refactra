@@ -149,21 +149,30 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
   const status = progress?.status;
   useEffect(() => {
     if (!status || status === "idle" || status === "failed" || loadError || approving) return;
-    const started = Date.now();
     let timer: number;
-    // Poll every 4 s while progress changes, backing off to 15 s while it stays the same.
-    const schedule = () => {
+    let stopped = false;
+    // Poll every 4 s while progress changes, backing off to 15 s while it stays the same. A busy
+    // queue can take a while, so polling never gives up; a hidden tab skips its requests and
+    // checks at once when it is shown again.
+    const schedule = (delay = pollDelay(4000, unchanged.current)) => {
       timer = window.setTimeout(async () => {
-        if (Date.now() - started >= 180_000) {
-          setLoadError("Still waiting for the worker. Refresh to check again.");
-          return;
-        }
-        if (!pending.current) await loadResult();
-        schedule();
-      }, pollDelay(4000, unchanged.current));
+        if (!document.hidden && !pending.current) await loadResult();
+        if (!stopped) schedule(); // A request still in flight when the effect ended stops here.
+      }, delay);
+    };
+    const shown = () => {
+      if (document.hidden) return;
+      window.clearTimeout(timer);
+      unchanged.current = 0;
+      schedule(0);
     };
     schedule();
-    return () => window.clearTimeout(timer);
+    document.addEventListener("visibilitychange", shown);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", shown);
+    };
   }, [status, loadError, approving, loadResult]);
 
   async function approvePublication(result: CandidateResult) {

@@ -322,6 +322,27 @@ test("candidate polling backs off while progress stays the same", async ({ page 
   // A fixed 4 s interval would poll about 15 times in 60 s; backoff keeps it near 5.
   expect(polls).toBeGreaterThanOrEqual(4);
   expect(polls).toBeLessThanOrEqual(8);
+  const advance = async (seconds: number) => {
+    for (let second = 0; second < seconds; second += 1) {
+      await page.clock.runFor(1000);
+      await page.waitForTimeout(10);
+    }
+  };
+  // A busy queue can take longer than three minutes: polling keeps going every 15 s.
+  await advance(180);
+  expect(polls).toBeGreaterThanOrEqual(16);
+  await expect(result.getByRole("alert")).toHaveCount(0);
+  // A hidden tab makes no requests, and checks at once when it is shown again.
+  const setHidden = (hidden: boolean) => page.evaluate((value) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => value });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+  await setHidden(true);
+  const hiddenPolls = polls;
+  await advance(60);
+  expect(polls).toBe(hiddenPolls);
+  await setHidden(false);
+  await expect.poll(() => polls).toBe(hiddenPolls + 1);
 });
 
 test("a queued run and a queued candidate say how many runs are ahead", async ({ page }, testInfo) => {
