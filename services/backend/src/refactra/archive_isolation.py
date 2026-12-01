@@ -1,7 +1,7 @@
 """Unpack untrusted repository archives in a throwaway container instead of the worker process.
 
 The worker downloads each run's archive from GitHub. Parsing a crafted archive is the riskiest
-thing it does with untrusted input, so with REFACTRA_ARCHIVE_ISOLATION=docker the parsing runs
+thing it does with untrusted input, so with REFACTRA_REPOSITORY_ISOLATION=docker the parsing runs
 in the validation image with no network, a read-only filesystem, a non-root user, no
 capabilities, tight memory, process and time limits, and gVisor when REFACTRA_VALIDATION_RUNTIME
 is set. Production requires it (production.py). The container's output is untrusted too, so
@@ -23,7 +23,7 @@ from refactra.repository_snapshot import (
     _read_archive,
 )
 
-ISOLATION_ENV = "REFACTRA_ARCHIVE_ISOLATION"
+ISOLATION_ENV = "REFACTRA_REPOSITORY_ISOLATION"
 TIMEOUT_SECONDS = 60
 # Frames hold every file plus its path and two 4-byte lengths, and an end marker.
 MAX_OUTPUT_BYTES = MAX_SOURCE_BYTES + MAX_FILES * (8 + 4096) + 4
