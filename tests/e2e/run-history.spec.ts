@@ -190,6 +190,19 @@ test("the workspace sidebar shows recent runs and the remaining allowance", asyn
   await expect(recent.getByRole("link", { name: "View all" })).toHaveAttribute("href", "/history");
 });
 
+test.describe("in Tbilisi", () => {
+  test.use({ timezoneId: "Asia/Tbilisi", locale: "en-GB" });
+
+  test("the allowance says when the limits reset in the viewer's time", async ({ page, context, authProxy }) => {
+    await signIn(context, authProxy.origin);
+    await page.goto(authProxy.origin);
+    const allowance = page.getByRole("region", { name: "Your allowance" });
+    // Midnight UTC is 04:00 in Tbilisi.
+    await expect(allowance.getByText("Runs reset daily at 04:00 your time. The monthly allowance renews on 1 Dec."))
+      .toBeVisible();
+  });
+});
+
 test("the proxy forwards usage reads with only the session cookie", async ({ authProxy, request }) => {
   const response = await request.get(`${authProxy.origin}/api/v1/usage`, {
     headers: { Cookie: "refactra_session=fixture-session; analytics=private" },

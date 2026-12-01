@@ -10,7 +10,17 @@ import { cached, remember } from "@/lib/cache";
 
 type Usage = {
   runs_today: number; daily_run_limit: number; month_cost_usd: string; monthly_limit_usd: string;
+  day_resets_at?: string; month_resets_at?: string;
 };
+
+/** When the limits reset, in the viewer's own time: the daily limit follows UTC midnight, which is
+ * not midnight for most people. */
+function resetNote(usage: Usage) {
+  if (!usage.day_resets_at || !usage.month_resets_at) return null;
+  const time = new Date(usage.day_resets_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const date = new Date(usage.month_resets_at).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return `Runs reset daily at ${time} your time. The monthly allowance renews on ${date}.`;
+}
 
 function Meter({ label, used, limit, text }: { label: string; used: number; limit: number; text: string }) {
   const share = limit > 0 ? Math.min(1, used / limit) : 0;
@@ -71,6 +81,7 @@ export function WorkspaceSidebar({ userId }: { userId: number }) {
           text={`${usage.runs_today} of ${usage.daily_run_limit}`} />
         <Meter label="Spent this month" used={Number(usage.month_cost_usd)} limit={Number(usage.monthly_limit_usd)}
           text={`$${usage.month_cost_usd} of $${usage.monthly_limit_usd}`} />
+        {resetNote(usage) && <p className="meter-note">{resetNote(usage)}</p>}
       </section>}
     </aside>
   );
