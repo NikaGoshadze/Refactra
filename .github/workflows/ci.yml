@@ -210,7 +210,7 @@ jobs:
           REFACTRA_VALIDATION_RUNTIME: runsc
         run: |
           set -o pipefail
-          uv run --no-sync pytest -q -rs tests/test_repository_validation.py tests/test_candidate_commit.py | tee pytest-docker.txt
+          uv run --no-sync pytest -q -rs tests/test_repository_validation.py tests/test_candidate_commit.py tests/test_archive_isolation.py | tee pytest-docker.txt
           if grep -E "^SKIPPED" pytest-docker.txt; then
             echo "Docker-gated tests were skipped." >&2
             exit 1

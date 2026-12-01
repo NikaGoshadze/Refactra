@@ -130,7 +130,10 @@ def fetch_source_snapshot(
                     if len(data) + len(chunk) > MAX_ARCHIVE_BYTES:
                         raise ValueError("Archive download exceeds supported bounds")
                     data.extend(chunk)
-        files = _read_archive(bytes(data))
+        # Imported here to avoid a cycle; parses in a container when isolation is on.
+        from refactra.archive_isolation import read_source_archive
+
+        files = read_source_archive(bytes(data))
         return SourceSnapshot(run.github_repository_id, run.base_sha, files)
     except (
         httpx.HTTPError,
