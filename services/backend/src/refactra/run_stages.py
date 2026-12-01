@@ -11,6 +11,10 @@ ANALYSIS_FAILURE_MESSAGES = {
     "analysis_access_unconfigured": "The worker's repository access settings are unavailable.",
     "snapshot_unavailable": "The pinned source could not be retrieved. Submit the run again.",
     "snapshot_unsupported": "The pinned source exceeds the supported analysis limits.",
+    "snapshot_too_large": (
+        "This repository is larger than Refactra supports: at most 10 MB as GitHub's zip download, "
+        "1,000 files, 2 MB per file and 20 MB in total. Try a smaller repository."
+    ),
     "worker_command_failed": "The worker stopped this run after an unexpected error.",
     "command_attempts_exhausted": "The worker stopped this run after repeated interruptions.",
     "analysis_budget_exceeded": "The run reached an analysis budget limit.",

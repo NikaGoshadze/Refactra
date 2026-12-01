@@ -137,7 +137,8 @@ def test_links_and_special_entries_are_rejected_even_in_skipped_directories(run,
 )
 def test_archive_file_total_and_count_limits(run, token, monkeypatch, limit, value):
     monkeypatch.setattr(snapshots, limit, value)
-    with pytest.raises(GitHubAppError):
+    # Kept apart from download failures: retrying cannot help, and the user is told the limits.
+    with pytest.raises(snapshots.SourceTooLarge):
         snapshots.fetch_source_snapshot(
             run,
             token,
@@ -164,7 +165,7 @@ def test_oversized_stream_stops_before_reading_the_rest(run, token, monkeypatch)
         return httpx.Response(200, stream=OversizedStream())
 
     monkeypatch.setattr(snapshots, "MAX_ARCHIVE_BYTES", 1024)
-    with pytest.raises(GitHubAppError):
+    with pytest.raises(snapshots.SourceTooLarge):
         snapshots.fetch_source_snapshot(run, token, transport=httpx.MockTransport(handler))
     assert closed == [True]
 
