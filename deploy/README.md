@@ -12,6 +12,7 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
 | `compose.production.yaml` | PostgreSQL, migrations, API, website, Caddy |
 | `Caddyfile` | HTTPS for the domain; request bodies capped at 256 KiB (1 MiB for webhooks, which go straight to the API) |
 | `refactra-worker.service` | systemd unit for the host worker |
+| `refactra-docker-proxy.service` | the Docker policy proxy the worker uses instead of the Docker socket |
 | `backup.sh`, `refactra-backup.service`, `refactra-backup.timer`, `backup.env.example` | nightly database backup, encrypted and copied off the server, 14 days kept locally |
 | `refactra.env.example` | settings shared by the API and the worker, with no values |
 | `worker.env.example` | the OpenAI key, which only the worker reads |
@@ -75,7 +76,8 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
 
 ```bash
 sudo useradd --system --create-home --home-dir /var/lib/refactra --shell /usr/sbin/nologin refactra
-sudo usermod -aG docker refactra
+# Not in the docker group: Docker access is root on the host. The worker reaches Docker through
+# the policy proxy (refactra-docker-proxy.service), which allows only its sandbox containers.
 # Root owns the code and its Python environment. The worker can read them but not change them,
 # so a compromised worker cannot rewrite the code it runs or the backup script that runs as root.
 sudo git clone https://github.com/NikaGoshadze/Refactra.git /opt/refactra
@@ -133,9 +135,11 @@ On the App's settings page on GitHub:
 ```bash
 cd /opt/refactra
 sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env up -d --build --wait
-sudo cp deploy/refactra-worker.service deploy/refactra-backup.service deploy/refactra-backup.timer \n  deploy/refactra-monitor.service deploy/refactra-monitor.timer /etc/systemd/system/
+sudo cp deploy/refactra-docker-proxy.service deploy/refactra-worker.service \
+  deploy/refactra-backup.service deploy/refactra-backup.timer \
+  deploy/refactra-monitor.service deploy/refactra-monitor.timer /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now refactra-worker refactra-backup.timer refactra-monitor.timer
+sudo systemctl enable --now refactra-docker-proxy refactra-worker refactra-backup.timer refactra-monitor.timer
 ```
 
 The API and worker refuse to start in production mode if a setting is unsafe or missing, and print only the setting's name. Check them with:
