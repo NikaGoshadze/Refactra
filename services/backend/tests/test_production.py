@@ -38,6 +38,7 @@ def production(monkeypatch, tmp_path):
         "REFACTRA_GITHUB_CALLBACK_URL": "https://refactra.example/api/v1/auth/github/callback",
         "REFACTRA_GITHUB_APP_SLUG": "refactra-app",
         "REFACTRA_VALIDATION_RUNTIME": "runsc",
+        "REFACTRA_ARCHIVE_ISOLATION": "docker",
         **SECRETS,
     }
     for name, value in settings.items():
@@ -124,3 +125,12 @@ def test_the_worker_exits_with_the_configuration_code(production, capsys):
         worker.main()
     assert stopped.value.code == 2
     assert "REFACTRA_ENABLE_MOCK" in capsys.readouterr().err
+
+
+def test_the_worker_must_unpack_archives_in_a_sandbox(production):
+    production.delenv("REFACTRA_ARCHIVE_ISOLATION")
+    assert any("REFACTRA_ARCHIVE_ISOLATION" in problem for problem in production_problems("worker"))
+    # The API never unpacks archives, so it does not need the setting.
+    assert not any(
+        "REFACTRA_ARCHIVE_ISOLATION" in problem for problem in production_problems("api")
+    )
