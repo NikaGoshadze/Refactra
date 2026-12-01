@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { request } from "@/lib/api";
+import { similarTaskHref } from "@/lib/similar-task";
 import { nextUnchanged, pollDelay } from "@/lib/polling";
 import {
   ArrowRightIcon, CheckCircleFillIcon, GitBranchIcon, GitPullRequestDraftIcon, LinkExternalIcon, SkipIcon, SyncIcon,
@@ -86,7 +88,28 @@ type CandidateProgress = {
   result: CandidateResult | null;
   // Runs the worker takes before this one while it waits in the queue.
   runs_ahead?: number | null;
+  // Why a failed step stopped, when it has its own explanation.
+  stop_code?: string | null;
 };
+
+type RunTimeline = { summary: { repository_id: number; base_branch: string }; task_text: string };
+
+/** After the base branch moved, the same task has to start again on the current branch. */
+function SimilarTaskLink({ runId }: { runId: string }) {
+  const [href, setHref] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    request<RunTimeline>(`runs/${runId}/timeline`, {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(7000)]),
+    }).then((detail) => {
+      if (!controller.signal.aborted) setHref(similarTaskHref(detail.summary, detail.task_text));
+    }).catch(() => {
+      if (!controller.signal.aborted) setHref(`/runs/${runId}`); // The run page offers the same link.
+    });
+    return () => controller.abort();
+  }, [runId]);
+  return href && <p className="similar-task"><Link className="repository-check" href={href}>Start a similar task</Link></p>;
+}
 
 export function CandidateResultPanel({ runId }: { runId: string }) {
   const [progress, setProgress] = useState<CandidateProgress | null>(null);
@@ -264,6 +287,7 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
       {activity && !loadError && queueNote(progress?.runs_ahead) && <p className="queue-note">{queueNote(progress?.runs_ahead)}</p>}
       {loadError && <p className="error-box" role="alert">{loadError}</p>}
       {status === "failed" && <p className="error-box" role="alert">{progress?.message}</p>}
+      {status === "failed" && progress?.stop_code === "publication_base_moved" && <SimilarTaskLink runId={runId} />}
       {result && <div className="appear">
         <div className="plan-meta">
           <span className="plan-revision">Result revision {result.revision} · from plan revision {result.approved_plan.revision}</span>

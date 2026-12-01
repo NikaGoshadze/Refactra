@@ -96,6 +96,8 @@ input::placeholder, textarea::placeholder { color: var(--subtle); }
 .repository-target { margin: 9px 0 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; font-family: var(--font-mono); }
 .repository-check { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-hover); color: var(--fg); padding: 9px 14px; font-size: 12px; font-weight: 600; }
 .repository-check:hover:enabled { border-color: #8b949e; background: #262c36; }
+.similar-task { margin: 12px 0 0; }
+.similar-task a { display: inline-block; text-decoration: none; }
 .repository-state { margin: 18px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; text-align: left; }
 .repository-card .account-error { color: var(--danger); }
 .repository-details { display: flex; flex-wrap: wrap; gap: 16px 40px; margin: 20px 0 0; }
