@@ -22,6 +22,9 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
 ## 1. Server and domain
 
 1. Create the server with your SSH key. Point the domain's `A` record (and `AAAA` if the server has IPv6) at it.
+
+   Caddy sends a one-year HTTP Strict Transport Security (HSTS) policy for the configured Refactra hostname. Add `includeSubDomains` to the header in `Caddyfile` only if the domain is dedicated to Refactra and every subdomain can use HTTPS.
+
 2. Allow only SSH and web traffic:
 
    ```bash
