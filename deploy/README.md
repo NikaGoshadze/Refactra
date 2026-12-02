@@ -233,7 +233,7 @@ sudo deploy/deploy.sh
 
 1. It takes a backup (`refactra-backup`), because migrations run when the API starts and this dump is the way back from one. If the backup fails, it stops before changing anything.
 2. It syncs the worker's Python environment and keeps the running images as `refactra-backend:previous`, `refactra-web:previous` and `refactra-validation:previous` (the offline sandbox repository tests run in; Compose builds or pulls it but never runs it).
-3. It gets the new images. With `REFACTRA_IMAGE_REGISTRY` set in `refactra.env`, it pulls the ones the **Images** workflow built and checked in GitHub Actions for this exact commit, so nothing compiles on the server and a failed pull changes nothing. Without it, it builds them on the server as before.
+3. It gets the new images. With `REFACTRA_IMAGE_REGISTRY` set in `refactra.env`, it pulls the images the **Build and push images** job in **CI** built and checked for this exact commit. A failed pull leaves the running release in place. With the setting empty, the script builds the images on the server.
 4. It starts the stack, restarts the worker and runs a smoke test: `https://$REFACTRA_DOMAIN/sign-in` and `/api/v1/capabilities` must answer within a minute.
 5. If the start or the smoke test fails, it goes back to the previous release on its own: the previous commit is checked out (detached), the worker is synced to it and the `:previous` images are started again. Run `sudo git checkout main` before the next update. If the failed release ran a database migration, the previous code can't use the database and won't start; the script then says to restore the backup from step 1 (see [Backups and restore](#backups-and-restore)) or fix forward.
 
@@ -241,7 +241,7 @@ To go back after a deploy that passed but misbehaves, run `sudo deploy/deploy.sh
 
 After a successful deploy it frees disk space: registry images of other commits, sandbox images of older backend images, sandbox dependency images unused for a week, untagged images and old build cache. The current and previous releases always stay.
 
-**Pulling images from GitHub.** The Images workflow pushes `ghcr.io/<owner>/refactra-backend:<commit>`, `refactra-web:<commit>` and `refactra-validation:<commit>` after CI passes on main. To use them, make all three packages public in the repository's **Packages** settings (or log the server in with a read-only token), then set `REFACTRA_IMAGE_REGISTRY=ghcr.io/<owner>` (lowercase). A commit whose images aren't pushed yet can't be pulled: wait for the workflow, or leave the setting empty to build on the server.
+**Pulling images from GitHub.** After checks pass on a push to `main`, CI publishes `ghcr.io/<owner>/refactra-backend:<commit>`, `refactra-web:<commit>` and `refactra-validation:<commit>`. To use them, make all three packages public in the repository's **Packages** settings (or log the server in with a read-only token), then set `REFACTRA_IMAGE_REGISTRY=ghcr.io/<owner>` (lowercase). Wait for **Build and push images** to pass for the commit before running `deploy/deploy.sh` with the registry configured.
 
 A server set up from an earlier version of this guide gave `/opt/refactra` to the `refactra` user; run `sudo chown -R root:root /opt/refactra` once before updating. If the backup fails, stop and fix it before you go on. Migrations run automatically before the API starts.
 

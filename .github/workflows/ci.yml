@@ -9,8 +9,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Supersede stale PR checks without interrupting image publication for another main commit.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -275,3 +276,48 @@ jobs:
       - name: Stop the stack
         if: always()
         run: docker compose down --volumes
+
+  publish:
+    name: Build and push images
+    needs: [changes, backend, web, docker]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build
+        run: |
+          registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          echo "REGISTRY=$registry" >> "$GITHUB_ENV"
+          labels=(--label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY"
+            --label "org.opencontainers.image.revision=$COMMIT")
+          docker build "${labels[@]}" --file services/backend/Dockerfile --target runtime \
+            --tag "$registry/refactra-backend:$COMMIT" .
+          docker build "${labels[@]}" --file apps/web/Dockerfile \
+            --tag "$registry/refactra-web:$COMMIT" .
+          docker build "${labels[@]}" --file services/backend/Dockerfile --target validation \
+            --tag "$registry/refactra-validation:$COMMIT" .
+      - name: Check the images start
+        run: |
+          docker run --rm --entrypoint uv "$REGISTRY/refactra-backend:$COMMIT" \
+            run --no-sync python -c "import refactra.api, refactra.worker"
+          docker run --rm --entrypoint sh "$REGISTRY/refactra-web:$COMMIT" -c "test -s apps/web/.next/BUILD_ID"
+          docker run --rm --entrypoint /app/.venv/bin/python "$REGISTRY/refactra-validation:$COMMIT" \
+            -I -c "import pytest, flask; from refactra import flask_smoke"
+      - name: Push
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$REGISTRY/refactra-backend:$COMMIT"
+          docker push "$REGISTRY/refactra-web:$COMMIT"
+          docker push "$REGISTRY/refactra-validation:$COMMIT"
+          docker logout ghcr.io
