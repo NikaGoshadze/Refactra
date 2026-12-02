@@ -14,21 +14,21 @@ GRANT SELECT ON alembic_version, model_reservations, worker_heartbeats TO refact
 GRANT SELECT, INSERT, UPDATE ON runs TO refactra_api;
 GRANT SELECT, INSERT, UPDATE, DELETE ON auth_sessions, deleted_usage, user_access, run_commands
     TO refactra_api;
-GRANT SELECT, INSERT, DELETE ON github_webhook_deliveries, run_plan_approvals,
-    run_publication_targets, run_events TO refactra_api;
+GRANT SELECT, INSERT, DELETE ON github_webhook_deliveries, run_plan_approvals, run_events
+    TO refactra_api;
 GRANT SELECT, UPDATE ON run_analysis_contexts TO refactra_api;
 GRANT SELECT, DELETE ON run_analysis_results, run_plans, run_generated_candidates,
-    run_candidate_results TO refactra_api;
--- Waiving a check locks the result row; PostgreSQL requires UPDATE on one column for that lock.
-GRANT UPDATE (id) ON run_candidate_results TO refactra_api;
+    run_candidate_results, run_publication_targets TO refactra_api;
 
 GRANT SELECT ON deleted_usage, user_access TO refactra_worker;
 GRANT SELECT, UPDATE, DELETE ON runs TO refactra_worker;
 GRANT SELECT, INSERT, UPDATE, DELETE ON run_commands, run_analysis_contexts, model_reservations,
     run_generated_candidates, worker_heartbeats TO refactra_worker;
 GRANT SELECT, INSERT, DELETE ON run_analysis_results, run_plans, run_candidate_results,
-    run_events TO refactra_worker;
-GRANT SELECT, DELETE ON run_plan_approvals, run_publication_targets TO refactra_worker;
+    run_publication_targets, run_events TO refactra_worker;
+-- Saving a publication target locks the result row, which requires UPDATE on one column.
+GRANT UPDATE (id) ON run_candidate_results TO refactra_worker;
+GRANT SELECT, DELETE ON run_plan_approvals TO refactra_worker;
 -- Session GC uses these columns to identify expired rows. The worker cannot read token fields.
 GRANT SELECT (expires_at, revoked_at), DELETE ON auth_sessions TO refactra_worker;
 
