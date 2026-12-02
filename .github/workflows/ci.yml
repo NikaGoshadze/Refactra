@@ -157,6 +157,15 @@ jobs:
           name: history-filter-review-screenshots
           path: test-results/run-history-*/history-filters-*.png
           retention-days: 14
+      - name: Upload daily run limit screenshots
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daily-run-limit-review-screenshots
+          path: |
+            test-results/run-history-*/allowance-*.png
+            test-results/analysis-run-form-*/daily-limit-*.png
+          retention-days: 14
 
   docker:
     name: Docker validation and full-stack smoke
@@ -197,8 +206,11 @@ jobs:
           sudo systemctl restart docker
           docker info --format '{{json .Runtimes}}' | grep -q '"runsc"'
       - name: Build and start the Compose stack
-        # This also builds refactra-backend:local, the validator's offline runner image.
-        run: docker compose up --build --detach --wait --wait-timeout 300 api worker web
+        # This also builds refactra-backend:local (Git and the archive reader) and
+        # refactra-validation:local, the offline sandbox the repository checks run in.
+        run: |
+          docker compose build validation
+          docker compose up --build --detach --wait --wait-timeout 300 api worker web
       - name: Check API readiness and the worker heartbeat
         run: |
           curl --fail --silent --show-error http://127.0.0.1:8000/health/ready
@@ -222,8 +234,8 @@ jobs:
       - name: Worker Docker calls through the policy proxy
         # The same runners again, but every Docker call goes through refactra.docker_proxy, as in
         # production: if the proxy refused anything the worker legitimately needs, this fails.
-        # The real-orphans reconcile test starts plain helper containers of its own, which the
-        # proxy rightly refuses, so it runs only in the step above.
+        # The real-orphans reconcile test and the sandbox-contents probe start plain helper
+        # containers of their own, which the proxy rightly refuses, so they run only above.
         working-directory: services/backend
         env:
           REFACTRA_VALIDATION_RUNTIME: runsc
@@ -235,7 +247,8 @@ jobs:
           for attempt in $(seq 1 50); do [ -S /tmp/refactra-docker.sock ] && break; sleep 0.2; done
           DOCKER_HOST=unix:///tmp/refactra-docker.sock uv run --no-sync pytest -q -rs \
             tests/test_repository_validation.py tests/test_candidate_commit.py tests/test_archive_isolation.py \
-            -k "not test_reconciliation_removes_real_orphans" | tee pytest-proxy.txt
+            -k "not test_reconciliation_removes_real_orphans and not test_the_check_sandbox_holds_no_refactra" \
+            | tee pytest-proxy.txt
           if grep -E "^SKIPPED" pytest-proxy.txt; then
             echo "Docker-gated tests were skipped." >&2
             exit 1

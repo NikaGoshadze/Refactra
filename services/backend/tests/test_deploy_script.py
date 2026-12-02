@@ -18,6 +18,7 @@ ROOT = next(
 )
 REGISTRY = "ghcr.io/owner"
 BACKEND, WEB = "refactra-backend:local", "refactra-web:production"
+SANDBOX = "refactra-validation:local"
 
 # Images are files named after their reference; the content stands for the image ID. A web
 # image whose ID contains "bad" fails the smoke test.
@@ -51,7 +52,8 @@ case $1 in
   compose)
     case " $* " in
       *" build "*) echo "$FAKE_NEW_ID" >"$(file refactra-backend:local)"
-                   echo "$FAKE_NEW_ID" >"$(file refactra-web:production)" ;;
+                   echo "$FAKE_NEW_ID" >"$(file refactra-web:production)"
+                   echo "$FAKE_NEW_ID" >"$(file refactra-validation:local)" ;;
       *" up "*) [[ -n ${FAKE_UP_FAIL:-} ]] && exit 1 ;;
       *" ps "*) [[ -z ${FAKE_FIRST_START:-} ]] && echo postgres-container ;;
     esac ;;
@@ -92,7 +94,7 @@ def deploy(tmp_path):
     state = tmp_path / "deploy-state"
     state.mkdir()
     (state / "current-commit").write_text("aaa\n")
-    for ref in (BACKEND, WEB):
+    for ref in (BACKEND, WEB, SANDBOX):
         image(tmp_path, ref).write_text("v1\n")
     env_file = tmp_path / "refactra.env"
     env_file.write_text(f'REFACTRA_DOMAIN=refactra.example\nREFACTRA_IMAGE_REGISTRY="{REGISTRY}"\n')
@@ -145,7 +147,9 @@ def test_deploy_pulls_this_commit_keeps_the_old_release_and_checks_the_site(depl
     image(deploy.tmp, "refactra-python-base:v1").write_text("v1\n")
     result, log = deploy()
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (image_id(deploy.tmp, BACKEND), image_id(deploy.tmp, WEB)) == ("v2", "v2")
+    assert [image_id(deploy.tmp, ref) for ref in (BACKEND, WEB, SANDBOX)] == ["v2"] * 3
+    assert f"docker pull {REGISTRY}/refactra-validation:bbb" in log
+    assert image_id(deploy.tmp, "refactra-validation:previous") == "v1"
     assert image_id(deploy.tmp, "refactra-backend:previous") == "v1"
     assert image_id(deploy.tmp, "refactra-web:previous") == "v1"
     assert f"docker pull {REGISTRY}/refactra-backend:bbb" in log
@@ -166,7 +170,7 @@ def test_a_failed_smoke_test_goes_back_to_the_previous_release(deploy):
     result, log = deploy(new_id="v2-bad")
     assert result.returncode == 1
     assert "Smoke test failed" in result.stdout
-    assert (image_id(deploy.tmp, BACKEND), image_id(deploy.tmp, WEB)) == ("v1", "v1")
+    assert [image_id(deploy.tmp, ref) for ref in (BACKEND, WEB, SANDBOX)] == ["v1"] * 3
     assert "git checkout --quiet --detach aaa" in log
     assert log.count("systemctl restart refactra-worker") == 2
     assert (deploy.state / "current-commit").read_text().strip() == "aaa"
@@ -184,7 +188,7 @@ def test_a_failed_pull_leaves_the_running_release_alone(deploy):
     result, log = deploy(FAKE_PULL_FAIL="1")
     assert result.returncode != 0
     assert not any(starts_stack(line) for line in log)
-    assert (image_id(deploy.tmp, BACKEND), image_id(deploy.tmp, WEB)) == ("v1", "v1")
+    assert [image_id(deploy.tmp, ref) for ref in (BACKEND, WEB, SANDBOX)] == ["v1"] * 3
     assert (deploy.state / "current-commit").read_text().strip() == "aaa"
 
 

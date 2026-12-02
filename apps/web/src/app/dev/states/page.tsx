@@ -3,7 +3,8 @@ import { DiffView } from "@/components/diff-view";
 import { RiskyLines } from "@/components/risky-lines";
 import { HistoryFiltersPreview } from "@/components/run-history";
 import { ActionLabel, FilePath, RichText, SimpleMarkdown } from "@/components/rich-text";
-import { IdChip, queueNote, Spinner, StageList, Working } from "@/components/working";
+import { IdChip, Spinner, StageList, Working } from "@/components/working";
+import { WorkspaceAllowance } from "@/components/workspace-sidebar";
 import { WorkspaceSteps } from "@/components/workspace-steps";
 import { notFound } from "next/navigation";
 
@@ -80,14 +81,19 @@ export default function StatesPage() {
       <h2 id="steps-preview">Workspace steps</h2>
       {[0, 1, 2, 3].map((step) => <WorkspaceSteps key={step} current={step} />)}
     </section>
+    <section className="repository-card" aria-labelledby="allowance-preview">
+      <h2 id="allowance-preview">Daily run limit</h2>
+      <WorkspaceAllowance usage={{ runs_today: 5, daily_run_limit: 5, month_cost_usd: "0.40", monthly_limit_usd: "3.00" }} />
+      <p className="error-box">You have started 5 runs today, the daily limit. Failed runs count toward the daily limit. You can start more after midnight UTC.</p>
+    </section>
     <section className="repository-card" aria-labelledby="waiting-preview">
       <h2 id="waiting-preview">Waiting states</h2>
       <Working title="Preparing your plan" detail="Reading the repository and choosing what to change. This can take a minute or two." />
       <StageList steps={STAGES} current="validating" />
-      <Working title="Waiting for the worker" detail={queueNote(2) ?? undefined} />
+      <Working title="Waiting for the worker" detail="2 runs are ahead of yours in the queue." />
       <div>
         <StageList steps={STAGES} current="queued" />
-        <p className="queue-note">{queueNote(1)}</p>
+        <p className="queue-note">1 run is ahead of yours in the queue.</p>
       </div>
       <div className="skeleton-list" aria-hidden="true"><span /><span /></div>
       <p className="gallery-row">

@@ -125,6 +125,28 @@ def runner_readable(path):
 
 
 @pytest.mark.skipif(os.getenv("REFACTRA_TEST_PYTHON_DOCKER") != "1", reason="Requires Docker.")
+def test_the_check_sandbox_holds_no_refactra_source_dependencies_or_git():
+    # Untrusted tests run in CHECK_IMAGE; whatever they can read, they can print into the output.
+    probe = (
+        "import importlib.util, os, shutil, sys\n"
+        "from refactra import flask_smoke, python_test_support\n"
+        "assert importlib.util.find_spec('pytest') and importlib.util.find_spec('flask')\n"
+        "for name in ('refactra.api', 'refactra.config', 'fastapi', 'sqlalchemy', 'httpx'):\n"
+        "    assert importlib.util.find_spec(name) is None, name\n"
+        "assert sorted(os.listdir('/app')) == ['.venv'], os.listdir('/app')\n"
+        "assert shutil.which('git') is None\n"
+        "print('sandbox ok')\n"
+    )
+    result = subprocess.run(
+        ["docker", "run", "--rm", "--network", "none", "--entrypoint", "/app/.venv/bin/python",
+         validation.CHECK_IMAGE, "-I", "-c", probe],
+        capture_output=True, text=True, timeout=120, check=False,
+    )  # fmt: skip
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "sandbox ok"
+
+
+@pytest.mark.skipif(os.getenv("REFACTRA_TEST_PYTHON_DOCKER") != "1", reason="Requires Docker.")
 def test_cached_web_dependencies_run_inside_the_offline_container(tmp_path):
     runner_readable(tmp_path)
     path = "test_web.py"

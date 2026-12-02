@@ -620,6 +620,11 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
 ]
+sandbox = [
+    { name = "flask" },
+    { name = "pytest" },
+    { name = "python-dotenv" },
+]
 validation = [
     { name = "flask" },
     { name = "python-dotenv" },
@@ -644,6 +649,11 @@ requires-dist = [
 dev = [
     { name = "pytest", specifier = ">=8,<10" },
     { name = "ruff", specifier = ">=0.11,<1" },
+]
+sandbox = [
+    { name = "flask", specifier = ">=3.1,<4" },
+    { name = "pytest", specifier = ">=8,<10" },
+    { name = "python-dotenv", specifier = ">=1.1,<2" },
 ]
 validation = [
     { name = "flask", specifier = ">=3.1,<4" },
