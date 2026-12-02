@@ -259,12 +259,12 @@ def settle_model_usage(
         )
         / Decimal(1_000_000)
     ).quantize(Decimal("0.000000000001"), rounding=ROUND_CEILING)
-    row.actual_input_tokens, row.actual_output_tokens, row.actual_cost_usd = (
-        input_tokens,
-        output_tokens,
-        cost,
-    )
-    row.settled_at = session.scalar(select(func.now()))
+    # Reading the database clock can autoflush, so read it before changing the settlement fields.
+    settled_at = session.scalar(select(func.now()))
+    row.actual_input_tokens = input_tokens
+    row.actual_output_tokens = output_tokens
+    row.actual_cost_usd = cost
+    row.settled_at = settled_at
     session.add(
         RunEvent(
             run_id=row.run_id,
