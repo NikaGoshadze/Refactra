@@ -58,8 +58,8 @@ def test_status_exposes_only_an_active_sessions_identity(browser, session_factor
     assert response.json() == {
         "authenticated": state == "valid",
         "user": {"user_id": 12345, "login": "session-user"} if state == "valid" else None,
-        # Not an owner and not invited, so a signed-in fixture user is denied.
-        "access": "denied" if state == "valid" else None,
+        # Not an owner and never put on the waitlist, so a signed-in fixture user is unlisted.
+        "access": "unlisted" if state == "valid" else None,
     }
     assert response.headers["cache-control"] == "no-store"
     if state not in {"valid", "missing"}:

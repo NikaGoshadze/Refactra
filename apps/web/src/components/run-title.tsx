@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react";
 import { RichText } from "@/components/rich-text";
 import { Spinner } from "@/components/working";
 import { request } from "@/lib/api";
+import { forget } from "@/lib/cache";
 
 /** A run's title with in-place renaming. Without a title yet, the task stands in. */
 export function RunTitle({ runId, title, fallback, onRenamed }: {
@@ -25,6 +26,7 @@ export function RunTitle({ runId, title, fallback, onRenamed }: {
         method: "PATCH", headers: { "X-Refactra-CSRF": "1" }, body: JSON.stringify({ title: draft }),
       });
       onRenamed(saved.title);
+      forget("recent:"); // The workspace sidebar would otherwise show the old title first.
       setEditing(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not rename the run.");

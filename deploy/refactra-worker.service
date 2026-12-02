@@ -3,16 +3,17 @@
 # Install: sudo cp deploy/refactra-worker.service /etc/systemd/system/ && sudo systemctl enable --now refactra-worker
 [Unit]
 Description=Refactra worker
-After=docker.service network-online.target
+After=docker.service refactra-docker-proxy.service network-online.target
 Wants=network-online.target
-Requires=docker.service
+Requires=docker.service refactra-docker-proxy.service
 
 [Service]
 Type=simple
 User=refactra
 Group=refactra
-# The docker group lets the worker start sandboxed test containers.
-SupplementaryGroups=docker
+# No docker group: Docker access is root on the host. The worker reaches Docker only through
+# the policy proxy, which allows just its sandbox containers (refactra-docker-proxy.service).
+Environment=DOCKER_HOST=unix:///run/refactra-docker/docker.sock
 # Root owns /opt/refactra and its Python environment; the worker only reads them.
 WorkingDirectory=/var/lib/refactra
 EnvironmentFile=/etc/refactra/refactra.env
@@ -25,7 +26,11 @@ ExecStart=/opt/refactra/services/backend/.venv/bin/python -m refactra.worker --r
 Restart=on-failure
 RestartSec=10
 RestartPreventExitStatus=2
-StateDirectory=refactra
+# refactra/tmp is the worker's temp folder (TMPDIR below). Its workspaces and Git folders are
+# mounted into sandbox containers, and Docker mounts by host path, so they cannot live in the
+# private /tmp that PrivateTmp gives this service: Docker would not find them.
+StateDirectory=refactra refactra/tmp
+Environment=TMPDIR=/var/lib/refactra/tmp
 # The worker process itself; each run's test container has its own 2 GB cap from Docker.
 MemoryMax=1G
 # Hardening that still allows Docker access and the state directory. The code is read-only even

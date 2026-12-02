@@ -23,6 +23,7 @@ from refactra.publication_target import (
     PUBLICATION_BRANCH_PUSHED,
     PUBLICATION_PR_OPENED,
     PUBLISH_CANDIDATE,
+    BaseBranchMoved,
     PublicationTargetError,
     load_publication_approval,
     publication_command_key,
@@ -213,6 +214,8 @@ def process_approved_publication(
             code = "publication_draft_failed"
             open_approved_draft(session_factory, run_id)
             success = True
+        except BaseBranchMoved:
+            code = "publication_base_moved"  # Retrying cannot help; the user starts again.
         except GitHubAppError:
             retry = attempt < 2
         except (HTTPException, KeyError, OSError, TypeError, ValueError):

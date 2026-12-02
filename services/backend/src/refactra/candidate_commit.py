@@ -2,19 +2,22 @@
 
 import argparse
 import json
+import logging
 import os
+import re
 import subprocess
 from base64 import b64encode
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from uuid import UUID
+from tempfile import TemporaryDirectory, gettempdir
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from refactra import publication_text
+from refactra.archive_isolation import isolation_mode
 from refactra.candidate_patch import MAX_EDIT_FILE_BYTES, CandidatePatch, apply_candidate_patch
 from refactra.config import Settings
 from refactra.db import make_engine, sessions
@@ -51,6 +54,27 @@ def _github_remote(run: Run) -> tuple[str, str]:
     return f"https://github.com/{full_name}.git", reader.value
 
 
+BOT_ID_ENV = "REFACTRA_GITHUB_BOT_USER_ID"
+SLUG_ENV = "REFACTRA_GITHUB_APP_SLUG"
+_SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?")
+
+
+def commit_identity() -> tuple[str, str]:
+    """Who authors and commits Refactra's changes. With the App's slug and its bot account's
+    user ID, that is the bot (`<id>+<slug>[bot]@users.noreply.github.com`), so GitHub links the
+    commits to the App instead of an unknown address. Every worker must use the same identity:
+    a rebuilt commit has to reproduce the reviewed SHA."""
+    slug = os.getenv(SLUG_ENV, "").strip()
+    bot_id = os.getenv(BOT_ID_ENV, "").strip()
+    if not bot_id:
+        return "Refactra", "refactra@localhost"
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", bot_id) or not _SLUG.fullmatch(slug):
+        raise ValueError(
+            f"{BOT_ID_ENV} must be the bot account's numeric user ID, with {SLUG_ENV} set."
+        )
+    return f"{slug}[bot]", f"{bot_id}+{slug}[bot]@users.noreply.github.com"
+
+
 def _git(
     repository: Path,
     *args: str,
@@ -70,11 +94,12 @@ def _git(
         GIT_TERMINAL_PROMPT="0",
     )
     if date:
+        name, email = commit_identity()
         env.update(
-            GIT_AUTHOR_NAME="Refactra",
-            GIT_AUTHOR_EMAIL="refactra@localhost",
-            GIT_COMMITTER_NAME="Refactra",
-            GIT_COMMITTER_EMAIL="refactra@localhost",
+            GIT_AUTHOR_NAME=name,
+            GIT_AUTHOR_EMAIL=email,
+            GIT_COMMITTER_NAME=name,
+            GIT_COMMITTER_EMAIL=email,
             GIT_AUTHOR_DATE=date,
             GIT_COMMITTER_DATE=date,
         )
@@ -89,6 +114,8 @@ def _git(
             GIT_CONFIG_KEY_1="http.followRedirects",
             GIT_CONFIG_VALUE_1="false",
         )
+    if isolation_mode() == "docker":
+        return _git_in_container(repository, args, env, data, network=https_auth is not None)
     try:
         return subprocess.run(
             ["git", f"--git-dir={repository}", *args],
@@ -102,6 +129,153 @@ def _git(
         raise CandidateCommitError(
             f"Git could not complete {args[0]} for the saved candidate."
         ) from None
+
+
+def _git_in_container(
+    repository: Path, args: tuple[str, ...], env: dict[str, str], data, *, network: bool
+) -> bytes:
+    """Run one Git command detached in a sandbox container, exchanging data through files.
+
+    Git reads its input from a file and writes its output to another, both in the mounted
+    repository folder, and `docker wait` gives the exit status. No attach stream is involved: a
+    very short-lived container under gVisor could otherwise exit before the client had read its
+    output, leaving an empty result.
+    """
+    token = uuid4().hex
+    name = f"refactra-git-{token}"
+    stdin_file = repository.parent / f".refactra-git-{token}.in"
+    stdout_file = repository.parent / f".refactra-git-{token}.out"
+    stderr_file = repository.parent / f".refactra-git-{token}.err"
+    stdin_file.write_bytes(data if data is not None else b"")
+    command = _git_container_command(
+        repository,
+        args,
+        env,
+        network,
+        name=name,
+        stdin=stdin_file.name,
+        stdout=stdout_file.name,
+        stderr=stderr_file.name,
+    )
+    try:
+        subprocess.run(command, capture_output=True, check=True, timeout=30, env=env)
+        status = subprocess.run(
+            ["docker", "wait", name], capture_output=True, check=True, timeout=60, env=env
+        ).stdout.strip()
+        if status != b"0":
+            _log_git_failure(args[0], status, stderr_file)
+            raise subprocess.CalledProcessError(int(status or b"1"), command)
+        return stdout_file.read_bytes()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise CandidateCommitError(
+            f"Git could not complete {args[0]} for the saved candidate."
+        ) from None
+    finally:
+        # Always removed: after a timeout the container would otherwise keep running.
+        subprocess.run(["docker", "rm", "--force", name], capture_output=True, check=False)
+        for path in (stdin_file, stdout_file, stderr_file):
+            path.unlink(missing_ok=True)
+
+
+logger = logging.getLogger("refactra.worker")
+# "Authorization: Basic <value>" loses the scheme and the value; a bare scheme loses its value.
+_CREDENTIAL = re.compile(
+    r"(?i)(authorization:?|bearer|basic|x-access-token:?)(?:\s+(?:basic|bearer|token)\b)?\s*\S+"
+)
+
+
+def _log_git_failure(command: str, status: bytes, stderr_file: Path) -> None:
+    """Keep the end of Git's own explanation in the worker log (never shown to users), so a rare
+    failure can be diagnosed. Control characters are removed and the text is cut short."""
+    try:
+        tail = stderr_file.read_bytes()[-600:].decode("utf-8", "replace")
+    except OSError:
+        tail = ""
+    tail = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", tail).split())
+    # Git never prints the token header it is given, but a credential must not reach a log anyway.
+    tail = _CREDENTIAL.sub(r"\1 [redacted]", tail)
+    logger.warning(
+        "Containerised git %s exited with %s: %s",
+        command,
+        status.decode("ascii", "replace")[:8] or "?",
+        tail or "(no output)",
+    )
+
+
+_GIT_CONFIG = "/etc/refactra-gitconfig"
+
+
+def _safe_directory_config() -> Path:
+    """A global Git config for the container that trusts its mounted repositories."""
+    path = Path(gettempdir()) / "refactra-git-safe-directory.config"
+    content = b"[safe]\n\tdirectory = *\n"
+    if not path.is_file() or path.read_bytes() != content:
+        path.write_bytes(content)
+    return path.resolve()
+
+
+def _git_container_command(
+    repository: Path,
+    args: tuple[str, ...],
+    env: dict[str, str],
+    network: bool,
+    *,
+    name: str,
+    stdin: str,
+    stdout: str,
+    stderr: str,
+) -> list[str]:
+    """Run Git in a throwaway container of the validation image instead of the worker process.
+
+    Fetching parses the repository's objects from GitHub, so with REFACTRA_REPOSITORY_ISOLATION
+    Git runs with a read-only root, no capabilities, tight limits and gVisor when configured.
+    The repository's folder is mounted read-write and any local repository argument read-only,
+    at container paths. Only fetching from and pushing to GitHub get a network. The GIT_*
+    settings, including the GitHub token header, pass by name, so no value appears in a process
+    list. Git runs as the worker's own user, so the worker can still clean up what it writes.
+    """
+    # Imported here: repository_validation's imports lead back to this module.
+    from refactra.repository_validation import IMAGE, SECURITY_OPTIONS, validation_runtime
+
+    runtime = validation_runtime()
+    mounts = [f"type=bind,source={repository.parent.resolve()},target=/git/repository"]
+    container_args = []
+    for argument in args:
+        path = Path(argument)
+        if path.is_absolute() and path.is_dir():
+            target = f"/git/source{len(mounts)}"
+            mounts.append(f"type=bind,source={path.resolve()},target={target},readonly")
+            argument = target
+        container_args.append(argument)
+    user = f"{os.getuid()}:{os.getgid()}" if hasattr(os, "getuid") else "10001:10001"
+    # Mounted folders can appear owned by another user (Docker Desktop), which Git refuses as
+    # "dubious ownership"; inside this single-purpose container that check protects nothing.
+    # It must come from a global config file: Git clears config variables for the upload-pack
+    # helper that serves a local fetch.
+    mounts.append(f"type=bind,source={_safe_directory_config()},target={_GIT_CONFIG},readonly")
+    env["GIT_CONFIG_GLOBAL"] = _GIT_CONFIG
+    names = sorted(key for key in env if key.startswith("GIT_"))
+    # sh redirects the input, output and error files (in the mounted folder) around Git, then
+    # execs it.
+    script = 'i=$1; o=$2; e=$3; shift 3; exec git "$@" < "$i" > "$o" 2> "$e"'
+    redirect = (
+        "-c", script, "sh",
+        f"/git/repository/{stdin}", f"/git/repository/{stdout}", f"/git/repository/{stderr}",
+    )  # fmt: skip
+    return [
+        "docker", "run", "--detach", "--name", name,
+        *(("--runtime", runtime) if runtime else ()),
+        "--network", "bridge" if network else "none",
+        "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m", "--user", user,
+        "--cap-drop", "ALL",
+        "--security-opt", SECURITY_OPTIONS[0], "--security-opt", SECURITY_OPTIONS[1],
+        "--cpus", "1", "--memory", "512m", "--memory-swap", "512m", "--pids-limit", "128",
+        "--log-driver", "none", "--label", "org.refactra.role=git",
+        *(argument for mount in mounts for argument in ("--mount", mount)),
+        "--env", "HOME=/tmp", *(argument for key in names for argument in ("--env", key)),
+        "--entrypoint", "/bin/sh", IMAGE, *redirect,
+        f"--git-dir=/git/repository/{repository.name}", *container_args,
+    ]  # fmt: skip
 
 
 def prepare_candidate_commit(

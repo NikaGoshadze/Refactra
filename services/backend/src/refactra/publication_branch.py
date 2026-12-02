@@ -20,6 +20,7 @@ from refactra.github_app import GitHubAppError
 from refactra.models import Run, RunCandidateResult, RunEvent, RunPublicationTarget
 from refactra.publication_target import (
     PUBLICATION_BRANCH_PUSHED,
+    BaseBranchMoved,
     PublicationTargetError,
     load_publication_approval,
 )
@@ -121,7 +122,7 @@ def push_approved_branch(
 
         pinned = resolve_revision(reader, base_branch=run.base_branch, transport=app.transport)
         if pinned.commit_sha != run.base_sha:
-            raise PublicationTargetError("The GitHub base branch moved after the run was pinned.")
+            raise BaseBranchMoved("The GitHub base branch moved after the run was pinned.")
         writer = app.mint_push_token(run.github_installation_id, run.github_repository_id)
         remote = f"https://github.com/{pinned.full_name}.git"
         ref = f"refs/heads/{head}"

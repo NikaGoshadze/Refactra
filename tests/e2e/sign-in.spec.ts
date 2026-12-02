@@ -61,6 +61,7 @@ test("the waitlist page needs a session and sends invited users to the workspace
 
 for (const [access, heading] of [
   ["waitlisted", "You're on the waitlist"],
+  ["unlisted", "The waitlist is full"],
   ["denied", "Your account does not have access"],
 ]) {
   test(`the ${access} state explains access and links to deletion`, async ({ page, context, authProxy }, testInfo) => {

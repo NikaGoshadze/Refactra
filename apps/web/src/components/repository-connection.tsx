@@ -8,8 +8,8 @@ import { AnalysisRunPanel } from "@/components/analysis-run-panel";
 import { AuthControls } from "@/components/auth-controls";
 import { WorkspaceSidebar } from "@/components/workspace-sidebar";
 import { WorkspaceSteps } from "@/components/workspace-steps";
-import { accessNotice, request, type SessionStatus } from "@/lib/api";
-import { cached, remember } from "@/lib/cache";
+import { accessNotice, ApiError, request, type SessionStatus } from "@/lib/api";
+import { cached, forget, remember } from "@/lib/cache";
 
 type UserRepository = {
   id: number; full_name: string; private: boolean; default_branch: string; installation_id: number; writable: boolean;
@@ -25,6 +25,8 @@ type Preset = { repositoryId: number; branch: string | null; task: string };
 type Load<T> = { status: "idle" | "loading" } | { status: "ready"; value: T } | { status: "error"; message: string };
 
 const TIMEOUT_MS = 65000; // The proxy allows 60 seconds for repository reads.
+// Access can be revoked on GitHub at any time; an older result is checked again before it shows.
+const ACCESS_MAX_AGE_MS = 5 * 60_000;
 
 function failure(error: unknown, timeout: string, fallback: string) {
   if (error instanceof DOMException && error.name === "TimeoutError") return timeout;
@@ -90,10 +92,10 @@ function RepositoryPanel({ userId }: { userId: number }) {
     setSelected(id);
     setRun(false);
     if (!id) { setRepository({ status: "idle" }); return; }
-    // A repository verified earlier in this tab opens at once. The server checks access again on
-    // every submission, so this only saves the wait; branches still refresh quietly.
+    // A repository verified in this tab in the last few minutes opens at once. The server checks
+    // access again on every submission, so this only saves the wait; branches still refresh quietly.
     const key = `repository:${userId}:${id}`;
-    const known = cached<Repository>(key);
+    const known = cached<Repository>(key, ACCESS_MAX_AGE_MS);
     setRepository(known ? { status: "ready", value: known } : { status: "loading" });
     const controller = new AbortController();
     verifying.current = controller;
@@ -104,8 +106,12 @@ function RepositoryPanel({ userId }: { userId: number }) {
       });
       if (!controller.signal.aborted) setRepository({ status: "ready", value: remember(key, value) });
     } catch (error) {
-      // A failed quiet refresh keeps the verified repository; a first check shows the problem.
-      if (!controller.signal.aborted && !known) setRepository({
+      if (controller.signal.aborted) return;
+      // A refusal from the server (access revoked, App removed) replaces the remembered result.
+      // A timeout or network failure during a quiet refresh keeps it.
+      if (error instanceof ApiError) forget(key);
+      else if (known) return;
+      setRepository({
         status: "error", message: failure(error, "The access check timed out. Try again.", "Could not check repository access."),
       });
     }

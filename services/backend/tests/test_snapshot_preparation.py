@@ -11,6 +11,7 @@ from refactra.github_app import GitHubAppError
 from refactra.models import Run, RunCommand, RunEvent
 from refactra.repository_analysis_worker import WORKFLOW
 from refactra.run_access import RunAccessDenied
+from refactra.run_stages import ANALYSIS_FAILURE_MESSAGES
 from refactra.snapshot_preparation import (
     PREPARE_SNAPSHOT,
     SNAPSHOT_RETRY,
@@ -151,6 +152,23 @@ def test_oversized_context_stops_without_retrying(session_factory, pending, monk
         assert session.get(Run, run.id).status == "FAILED"
         assert commands(session) == [(PREPARE_SNAPSHOT, "FAILED")]
         assert stop_code(session) == "snapshot_unsupported"
+
+
+def test_a_repository_beyond_the_size_limits_stops_with_the_limits(
+    session_factory, pending, monkeypatch
+):
+    run, _, _, _ = pending
+
+    def too_large(*_, **__):
+        raise preparation.SourceTooLarge("Source archive exceeds supported bounds")
+
+    monkeypatch.setattr(preparation, "fetch_source_snapshot", too_large)
+    assert process(session_factory)
+    with session_factory() as session:
+        assert session.get(Run, run.id).status == "FAILED"
+        assert commands(session) == [(PREPARE_SNAPSHOT, "FAILED")]  # Not retried.
+        assert stop_code(session) == "snapshot_too_large"
+    assert "1,000 files" in ANALYSIS_FAILURE_MESSAGES["snapshot_too_large"]
 
 
 def test_a_saved_context_only_queues_analysis(session_factory, pending):

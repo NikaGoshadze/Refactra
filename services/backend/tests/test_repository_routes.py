@@ -359,16 +359,24 @@ def submit(client, key=None, *, origin="https://refactra.example", prepare=True,
     return response
 
 
-def test_a_new_run_over_the_daily_limit_is_refused_but_a_retry_is_not(browser, monkeypatch):
+def test_a_failed_run_counts_toward_the_daily_limit_but_a_retry_does_not(
+    browser, monkeypatch, session_factory
+):
     client, _, _, _ = browser
     monkeypatch.setenv("REFACTRA_USER_DAILY_RUNS", "1")
     key = uuid4()
     first = submit(client, key)
     assert first.status_code == 202
+    with session_factory.begin() as session:
+        session.get(Run, UUID(first.json()["run_id"])).status = "FAILED"
     refused = submit(client)
     assert refused.status_code == 429
-    assert refused.json()["error"]["code"] == "daily_run_limit"
-    assert "midnight UTC" in refused.json()["error"]["message"]
+    error = refused.json()["error"]
+    assert error["code"] == "daily_run_limit"
+    assert error["message"] == (
+        "You have started 1 run today, the daily limit. "
+        "Failed runs count toward the daily limit. You can start more after midnight UTC."
+    )
     assert int(refused.headers["retry-after"]) > 0
     assert refused.headers["cache-control"] == "no-store"
     # Retrying the accepted submission with its key still returns that run.
@@ -451,6 +459,7 @@ def test_run_status_returns_the_saved_worker_result(browser, session_factory):
     assert {field: queued[field] for field in receipt} == receipt
     assert queued["status"] == "CREATED"
     assert queued["stop_reason"] is None and "analysis_text" not in queued
+    assert queued["runs_ahead"] == 0  # Queued, with nothing ahead of it.
 
     def model(request):
         if request.url.path.endswith("/input_tokens"):
@@ -471,8 +480,8 @@ def test_run_status_returns_the_saved_worker_result(browser, session_factory):
     assert result.headers["cache-control"] == "no-store"
     body = result.json()
     assert body["status"] == "NEEDS_HUMAN_REVIEW"
-    assert body["stop_reason"] is None
-    assert set(body) == set(receipt) | {"status", "stop_reason", "updated_at"}
+    assert body["stop_reason"] is None and body["runs_ahead"] is None
+    assert set(body) == set(receipt) | {"status", "stop_reason", "updated_at", "runs_ahead"}
 
 
 def test_read_saved_plan_revisions(browser, session_factory, proposal):
@@ -845,6 +854,8 @@ def test_read_saved_candidate_result(browser, session_factory, proposal):
         "repair": False,
         "repair_reason": None,
         "result": None,
+        "runs_ahead": None,
+        "stop_code": None,
     }
     assert initial.headers["cache-control"] == "no-store"
 
@@ -859,7 +870,8 @@ def test_read_saved_candidate_result(browser, session_factory, proposal):
             sha256=plan.sha256,
             actor_id=12345,
         )
-    assert client.get(live_url).json()["status"] == "queued"
+    queued = client.get(live_url).json()
+    assert queued["status"] == "queued" and queued["runs_ahead"] == 0
     with session_factory.begin() as session:
         job = RunCommand(run_id=run_id, kind=VALIDATE_CANDIDATE, dedupe_key="fixture-validation")
         session.add(job)

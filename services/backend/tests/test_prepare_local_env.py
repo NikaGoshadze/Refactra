@@ -38,15 +38,15 @@ def settings(path):
     return dict(line.split("=", 1) for line in lines if "=" in line and not line.startswith("#"))
 
 
-def test_both_keys_are_generated_once_and_the_rest_is_copied(prepare, tmp_path):
+def test_each_key_is_generated_once_and_the_rest_is_copied(prepare, tmp_path):
     shutil.copy(ROOT / ".env.example", tmp_path / ".env.example")
     assert prepare(tmp_path) is True
     example, created = settings(tmp_path / ".env.example"), settings(tmp_path / ".env")
-    keys = ("REFACTRA_OAUTH_STATE_SECRET", "REFACTRA_TOKEN_ENCRYPTION_KEY")
+    keys = ("REFACTRA_OAUTH_STATE_SECRET", "REFACTRA_USAGE_SECRET", "REFACTRA_TOKEN_ENCRYPTION_KEY")
     for key in keys:
         assert example[key] == ""
         assert len(urlsafe_b64decode(created[key] + "=")) == 32
-    assert created[keys[0]] != created[keys[1]]
+    assert len({created[key] for key in keys}) == len(keys)  # Each key is its own.
     assert {k: v for k, v in created.items() if k not in keys} == {
         k: v for k, v in example.items() if k not in keys
     }
@@ -60,6 +60,6 @@ def test_a_template_without_the_key_placeholder_is_rejected(prepare, tmp_path):
     (tmp_path / ".env.example").write_text(
         "# Local settings\nREFACTRA_OAUTH_STATE_SECRET=\n", encoding="utf-8"
     )
-    with pytest.raises(ValueError, match="REFACTRA_TOKEN_ENCRYPTION_KEY"):
+    with pytest.raises(ValueError, match="REFACTRA_USAGE_SECRET"):
         prepare(tmp_path)
     assert not (tmp_path / ".env").exists()

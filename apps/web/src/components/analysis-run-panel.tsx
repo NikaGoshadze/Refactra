@@ -3,7 +3,7 @@
 import { GitBranchIcon, LightBulbIcon, SparkleFillIcon } from "@primer/octicons-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SavedPlanPanel } from "@/components/saved-plan-panel";
-import { IdChip, Working } from "@/components/working";
+import { IdChip, queueNote, Working } from "@/components/working";
 import { request } from "@/lib/api";
 import { nextUnchanged, pollDelay } from "@/lib/polling";
 
@@ -14,6 +14,8 @@ type AnalysisRun = Receipt & {
   repository_id: number;
   status: RunStatus;
   stop_reason: { message: string } | null;
+  // Runs the worker takes before this one while it waits in the queue.
+  runs_ahead?: number | null;
 };
 
 const statusLabel: Record<RunStatus, string> = {
@@ -201,6 +203,16 @@ export function AnalysisRunPanel({
             {EXAMPLES.map((example) => <button key={example.label} type="button" className="example-chip"
               disabled={busy || tracking} onClick={() => setTask(example.task)}>{example.label}</button>)}
           </div>
+          <details className="limits">
+            <summary>What Refactra can work with</summary>
+            <ul>
+              <li>Repositories up to 10 MB as GitHub&apos;s zip download, with at most 1,000 files and 2 MB per file.
+                Submodules and Git LFS files aren&apos;t part of that download, so tests that need them fail.</li>
+              <li>Checks run offline in a sandbox: pytest on Python 3.12 and the TypeScript compiler. For other Python
+                packages, commit a <code>requirements.lock</code> with hashes. A check that can&apos;t run there is shown as
+                unavailable, and you can waive it with a reason before publishing.</li>
+            </ul>
+          </details>
           <button className="primary-button generate-button" type="submit" disabled={busy || tracking || !branch.trim() || !task.trim()}>
             <SparkleFillIcon size={16} aria-hidden="true" className={busy ? "spin" : undefined} />
             {busy ? "Starting…" : tracking ? "Generating plan…" : "Generate plan"}
@@ -215,8 +227,9 @@ export function AnalysisRunPanel({
         </div>
         {!statusError && run?.status !== "NEEDS_HUMAN_REVIEW" && (run?.status === "FAILED"
           ? <p role="status">{statusLabel.FAILED}</p>
-          : <Working title="Preparing your plan"
-            detail="Reading the repository and choosing what to change. This can take a minute or two." />)}
+          : <Working title={queueNote(run?.runs_ahead) ? "Waiting for the worker" : "Preparing your plan"}
+            detail={queueNote(run?.runs_ahead)
+              ?? "Reading the repository and choosing what to change. This can take a minute or two."} />)}
         {statusError && <div className="error-box">
           <p role="alert">{statusError}</p>
           <button type="button" onClick={() => { setStatusError(null); setRetry((value) => value + 1); }}>
