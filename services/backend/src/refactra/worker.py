@@ -17,7 +17,9 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from refactra.account import (
     clean_deleted_artifacts,
+    cost_retention_months,
     expire_inactive_runs,
+    prune_cost_ledger,
     prune_old_artifacts,
     retention_days,
 )
@@ -226,6 +228,10 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = Settings.from_env()
+    try:
+        cost_months = cost_retention_months()
+    except ValueError as error:
+        parser.error(str(error))
     provider = None
     mode = "mock"
     kind = "START"
@@ -350,8 +356,19 @@ def main():
                     # Run content is kept for REFACTRA_RUN_RETENTION_DAYS after its last activity.
                     with session_factory.begin() as session:
                         expired = expire_inactive_runs(session, run_retention_days)
+                        reservations, stubs = prune_cost_ledger(session, cost_months)
                     if expired:
                         logger.info(json.dumps({"event": "runs_expired", "count": expired}))
+                    if reservations or stubs:
+                        logger.info(
+                            json.dumps(
+                                {
+                                    "event": "cost_ledger_pruned",
+                                    "reservations": reservations,
+                                    "runs": stubs,
+                                }
+                            )
+                        )
                     next_expiry = monotonic() + 86_400
                 if monotonic() - last_beat >= HEARTBEAT_INTERVAL_SECONDS:
                     record_heartbeat(session_factory, worker_id, mode)
