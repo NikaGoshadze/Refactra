@@ -83,7 +83,8 @@ export function AuthControls({ session, onSessionChange, gate = false }: {
           <summary aria-label={`Account menu for ${session.user.login}`}>
             {/* GitHub serves the avatar; the user ID is already public on GitHub. */}
             {/* eslint-disable-next-line @next/next/no-img-element -- a small external avatar needs no optimisation. */}
-            <img src={`https://avatars.githubusercontent.com/u/${session.user.user_id}?s=64&v=4`} alt="" width={32} height={32} />
+            <img src={`https://avatars.githubusercontent.com/u/${session.user.user_id}?s=64&v=4`} alt="" width={32} height={32}
+              referrerPolicy="no-referrer" />
             <TriangleDownIcon size={16} aria-hidden="true" />
           </summary>
           <div className="account-dropdown">

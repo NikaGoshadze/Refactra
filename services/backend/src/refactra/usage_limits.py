@@ -107,8 +107,17 @@ def month_start(now: datetime) -> date:
 
 
 def usage_key(user_id: int) -> str:
-    """A keyed one-way fingerprint of a GitHub user ID, for usage that outlives an account."""
-    secret = os.getenv("REFACTRA_OAUTH_STATE_SECRET", "") or "refactra-development-usage"
+    """A keyed one-way fingerprint of a GitHub user ID, for usage that outlives an account.
+
+    REFACTRA_USAGE_SECRET keys it, separately from the sign-in secret, so rotating the OAuth
+    state secret after a leak never resets deleted accounts' usage. Development falls back to
+    the OAuth state secret; production requires its own (production.py).
+    """
+    secret = (
+        os.getenv("REFACTRA_USAGE_SECRET", "").strip()
+        or os.getenv("REFACTRA_OAUTH_STATE_SECRET", "")
+        or "refactra-development-usage"
+    )
     return hmac.new(secret.encode(), f"usage:{user_id}".encode(), sha256).hexdigest()
 
 
@@ -199,7 +208,9 @@ def check_new_run(session: Session, user_id: int, limits: UsageLimits) -> None:
     if usage.runs_today >= limits.daily_runs:
         raise UsageLimitReached(
             "daily_run_limit",
-            f"You have started {limits.daily_runs} runs today, the daily limit. "
+            f"You have started {limits.daily_runs} "
+            f"{'run' if limits.daily_runs == 1 else 'runs'} today, the daily limit. "
+            "Failed runs count toward the daily limit. "
             "You can start more after midnight UTC.",
             usage.day_resets_at,
         )

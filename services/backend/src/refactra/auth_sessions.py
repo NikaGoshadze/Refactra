@@ -112,8 +112,9 @@ def purge_expired_sessions(session: Session) -> int:
     """
     cutoff = func.now() - PURGE_GRACE
     result = session.execute(
-        delete(AuthSession).where(
-            or_(AuthSession.expires_at < cutoff, AuthSession.revoked_at < cutoff)
-        )
+        delete(AuthSession)
+        .where(or_(AuthSession.expires_at < cutoff, AuthSession.revoked_at < cutoff))
+        # The worker calls this in a fresh session and needs no access to the session hash.
+        .execution_options(synchronize_session=False)
     )
     return result.rowcount

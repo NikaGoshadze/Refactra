@@ -13,6 +13,10 @@ updates:
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # Node's types follow the Node version, which CI and local tooling pin to 24.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: uv
     directory: /services/backend
@@ -42,10 +46,25 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    ignore:
+      # The backend requires Python 3.12 (pyproject requires-python <3.13); only patches apply.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # Node 24 is pinned in CI and local tooling; a major move is its own planned change.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
 
-  # PostgreSQL and Caddy images in the production stack.
+  # PostgreSQL and Caddy images in the production and local stacks. Images are pinned by
+  # digest; Dependabot also updates the digest when a tag is republished (security rebuilds).
   - package-ecosystem: docker-compose
-    directory: /deploy
+    directories:
+      - /
+      - /deploy
     schedule:
       interval: weekly
       day: monday
+    ignore:
+      # A PostgreSQL major version needs a data upgrade (pg_upgrade or dump and restore), not
+      # just a new image tag, so it is planned separately.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]

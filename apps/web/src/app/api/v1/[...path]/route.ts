@@ -94,7 +94,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     : request.method === "POST" ? writeAllowed
     : isRunRename;
   if (!allowed) {
-    return NextResponse.json({ error: { code: "unavailable_route", message: "This route is not available in the foundation build." } }, { status: 404, headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ error: { code: "unavailable_route", message: "This address is not part of Refactra's API." } }, { status: 404, headers: { "Cache-Control": "no-store" } });
   }
   let body: string | undefined;
   if (request.method !== "GET") {
@@ -142,7 +142,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
       status: upstream.status, headers: responseHeaders,
     });
   } catch {
-    return NextResponse.json({ error: { code: "api_unavailable", message: "The local API is unavailable. Start the Compose stack, then retry." } }, { status: 503, headers: { "Cache-Control": "no-store", ...(isAuth ? NO_REFERRER : {}) } });
+    return NextResponse.json({ error: { code: "api_unavailable", message: "Refactra's server is not responding right now. Try again in a moment." } }, { status: 503, headers: { "Cache-Control": "no-store", ...(isAuth ? NO_REFERRER : {}) } });
   }
 }
 

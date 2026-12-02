@@ -27,6 +27,11 @@ SKIP_DIRECTORIES = frozenset(
 )
 
 
+class SourceTooLarge(Exception):
+    """The repository is within GitHub's limits but beyond Refactra's. Retrying cannot help, so it
+    is kept apart from download failures (deliberately not a ValueError)."""
+
+
 @dataclass(frozen=True)
 class SourceFile:
     path: str
@@ -63,13 +68,10 @@ def _read_archive(data: bytes) -> tuple[SourceFile, ...]:
                 continue
             count += 1
             total += entry.file_size
-            if (
-                len(parts) < 2
-                or count > MAX_FILES
-                or total > MAX_SOURCE_BYTES
-                or entry.file_size > MAX_FILE_BYTES
-            ):
-                raise ValueError("Source archive exceeds supported bounds")
+            if len(parts) < 2:
+                raise ValueError("Unsupported archive layout")
+            if count > MAX_FILES or total > MAX_SOURCE_BYTES or entry.file_size > MAX_FILE_BYTES:
+                raise SourceTooLarge("Source archive exceeds supported bounds")
             if SKIP_DIRECTORIES.intersection(parts[1:-1]):
                 continue
             with archive.open(entry) as source:
@@ -122,15 +124,19 @@ def fetch_source_snapshot(
                 if (
                     response.status_code != 200
                     or response.headers.get("Content-Encoding", "identity") != "identity"
-                    or int(response.headers.get("Content-Length", "0")) > MAX_ARCHIVE_BYTES
                 ):
-                    raise ValueError("Archive download unavailable or oversized")
+                    raise ValueError("Archive download unavailable")
+                if int(response.headers.get("Content-Length", "0")) > MAX_ARCHIVE_BYTES:
+                    raise SourceTooLarge("Archive download exceeds supported bounds")
                 data = bytearray()
                 for chunk in response.iter_raw(chunk_size=64 * 1024):
                     if len(data) + len(chunk) > MAX_ARCHIVE_BYTES:
-                        raise ValueError("Archive download exceeds supported bounds")
+                        raise SourceTooLarge("Archive download exceeds supported bounds")
                     data.extend(chunk)
-        files = _read_archive(bytes(data))
+        # Imported here to avoid a cycle; parses in a container when isolation is on.
+        from refactra.archive_isolation import read_source_archive
+
+        files = read_source_archive(bytes(data))
         return SourceSnapshot(run.github_repository_id, run.base_sha, files)
     except (
         httpx.HTTPError,

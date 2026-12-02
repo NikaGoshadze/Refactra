@@ -30,7 +30,12 @@ def add(session_factory, user_id, value, login="guest"):
 
 @pytest.mark.parametrize(
     "row,expected",
-    [(None, "denied"), ("invited", "allowed"), ("waitlisted", "waitlisted"), ("removed", "denied")],
+    [
+        (None, "unlisted"),
+        ("invited", "allowed"),
+        ("waitlisted", "waitlisted"),
+        ("removed", "denied"),
+    ],
 )
 def test_access_combines_owners_and_invite_rows(session_factory, row, expected):
     if row:
@@ -61,6 +66,41 @@ def test_signing_in_joins_the_waitlist_once_and_removed_users_stay_out(session_f
     with session_factory.begin() as session:
         assert POLICY.join_waitlist(session, GitHubIdentity(3, "gone")) == "denied"
     assert status(session_factory, 3) == "removed"
+
+
+def test_a_full_waitlist_turns_new_people_away_until_there_is_room(session_factory, monkeypatch):
+    monkeypatch.setenv(repository_access.WAITLIST_LIMIT_ENV, "2")
+    add(session_factory, 10, "waitlisted", "first")
+    add(session_factory, 11, "waitlisted", "second")
+    add(session_factory, 12, "invited", "invited")  # Only waiting people count.
+    with session_factory.begin() as session:
+        assert POLICY.join_waitlist(session, GitHubIdentity(GUEST, "guest")) == "unlisted"
+        # People already waiting, owners and invited users are not affected.
+        assert POLICY.join_waitlist(session, GitHubIdentity(10, "first")) == "waitlisted"
+        assert POLICY.join_waitlist(session, GitHubIdentity(OWNER, "owner")) == "allowed"
+        assert POLICY.join_waitlist(session, GitHubIdentity(12, "invited")) == "allowed"
+    assert status(session_factory, GUEST) is None
+    with session_factory.begin() as session:
+        token = issue_session(session, GitHubIdentity(GUEST, "guest"))
+    with session_factory() as session, pytest.raises(HTTPException) as refused:
+        POLICY.require_allowed_user(session, token)
+    assert refused.value.status_code == 403 and refused.value.detail["code"] == "waitlist_full"
+    with session_factory.begin() as session:
+        session.get(UserAccess, 11).status = "invited"  # Room opens up.
+    with session_factory.begin() as session:
+        assert POLICY.join_waitlist(session, GitHubIdentity(GUEST, "guest")) == "waitlisted"
+
+
+@pytest.mark.parametrize("value", ["", "500", "0"])
+def test_the_waitlist_limit_defaults_to_a_thousand_and_reads_whole_numbers(monkeypatch, value):
+    monkeypatch.setenv(repository_access.WAITLIST_LIMIT_ENV, value)
+    assert repository_access.waitlist_limit() == (int(value) if value else 1000)
+
+
+def test_an_invalid_waitlist_limit_stops_the_api(monkeypatch, database):
+    monkeypatch.setenv(repository_access.WAITLIST_LIMIT_ENV, "lots")
+    with pytest.raises(ValueError, match="REFACTRA_WAITLIST_LIMIT"):
+        create_app(Settings("unused"), database)
 
 
 def test_workers_count_invites_only_with_a_registered_store(session_factory, monkeypatch):

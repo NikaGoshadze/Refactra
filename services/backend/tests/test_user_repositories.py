@@ -175,7 +175,7 @@ def test_anonymous_uninvited_and_tokenless_sessions_are_refused(api):
     response = get(client, sign_in(user_id=999))
     assert (response.status_code, response.json()["error"]["code"]) == (
         403,
-        "repository_access_denied",
+        "waitlist_full",  # Not invited and never on the waitlist.
     )
     response = get(client, sign_in(user_token=None))
     assert (response.status_code, response.json()["error"]["code"]) == (

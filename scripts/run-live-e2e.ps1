@@ -107,8 +107,13 @@ try {
         '--repository-workflow', '--candidate-artifacts', $artifacts
     )
     if ($Source) { $workerArgs += @('--candidate-source', $Source) }
+    # For a prestarted stack with separate roles, session issuance keeps the API database URL.
+    $workerOptions = @{}
+    if ($env:REFACTRA_E2E_WORKER_DATABASE_URL) {
+        $workerOptions.Environment = @{REFACTRA_DATABASE_URL = $env:REFACTRA_E2E_WORKER_DATABASE_URL}
+    }
     $worker = Start-Process pwsh -ArgumentList $workerArgs -PassThru -NoNewWindow `
-        -RedirectStandardOutput $workerLog -RedirectStandardError "$workerLog.err"
+        -RedirectStandardOutput $workerLog -RedirectStandardError "$workerLog.err" @workerOptions
     Write-Host "Worker started (log: $workerLog)."
 
     $env:REFACTRA_E2E_SESSION_FILE = $sessionFile

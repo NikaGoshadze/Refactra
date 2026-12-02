@@ -58,7 +58,8 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:17.12-alpine
+        # Keep in step with compose.yaml, which Dependabot updates (tag and digest).
+        image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
         env:
           POSTGRES_USER: refactra
           POSTGRES_PASSWORD: refactra_ci
@@ -80,7 +81,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.13.9"
           enable-cache: true
@@ -91,6 +92,9 @@ jobs:
         run: uv run --no-sync ruff check .
       - name: Ruff format
         run: uv run --no-sync ruff format --check .
+      - name: ShellCheck deploy scripts
+        working-directory: .
+        run: shellcheck deploy/*.sh
       - name: Pytest against PostgreSQL
         run: uv run --no-sync pytest -q
 
@@ -153,6 +157,15 @@ jobs:
           name: history-filter-review-screenshots
           path: test-results/run-history-*/history-filters-*.png
           retention-days: 14
+      - name: Upload daily run limit screenshots
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daily-run-limit-review-screenshots
+          path: |
+            test-results/run-history-*/allowance-*.png
+            test-results/analysis-run-form-*/daily-limit-*.png
+          retention-days: 14
 
   docker:
     name: Docker validation and full-stack smoke
@@ -169,7 +182,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.13.9"
           enable-cache: true
@@ -193,8 +206,11 @@ jobs:
           sudo systemctl restart docker
           docker info --format '{{json .Runtimes}}' | grep -q '"runsc"'
       - name: Build and start the Compose stack
-        # This also builds refactra-backend:local, the validator's offline runner image.
-        run: docker compose up --build --detach --wait --wait-timeout 300 api worker web
+        # This also builds refactra-backend:local (Git and the archive reader) and
+        # refactra-validation:local, the offline sandbox the repository checks run in.
+        run: |
+          docker compose build validation
+          docker compose up --build --detach --wait --wait-timeout 300 api worker web
       - name: Check API readiness and the worker heartbeat
         run: |
           curl --fail --silent --show-error http://127.0.0.1:8000/health/ready
@@ -210,11 +226,42 @@ jobs:
           REFACTRA_VALIDATION_RUNTIME: runsc
         run: |
           set -o pipefail
-          uv run --no-sync pytest -q -rs tests/test_repository_validation.py tests/test_candidate_commit.py | tee pytest-docker.txt
+          uv run --no-sync pytest -q -rs tests/test_repository_validation.py tests/test_candidate_commit.py tests/test_archive_isolation.py | tee pytest-docker.txt
           if grep -E "^SKIPPED" pytest-docker.txt; then
             echo "Docker-gated tests were skipped." >&2
             exit 1
           fi
+      - name: Worker Docker calls through the policy proxy
+        # The same runners again, but every Docker call goes through refactra.docker_proxy, as in
+        # production: if the proxy refused anything the worker legitimately needs, this fails.
+        # The real-orphans reconcile test and the sandbox-contents probe start plain helper
+        # containers of their own, which the proxy rightly refuses, so they run only above.
+        working-directory: services/backend
+        env:
+          REFACTRA_VALIDATION_RUNTIME: runsc
+          REFACTRA_DOCKER_PROXY_DEBUG: "1"
+        run: |
+          set -o pipefail
+          uv run --no-sync python -m refactra.docker_proxy --listen unix:///tmp/refactra-docker.sock \
+            --upstream unix:///var/run/docker.sock --allow-root /tmp --runtime runsc > proxy.log 2>&1 &
+          for attempt in $(seq 1 50); do [ -S /tmp/refactra-docker.sock ] && break; sleep 0.2; done
+          DOCKER_HOST=unix:///tmp/refactra-docker.sock uv run --no-sync pytest -q -rs \
+            tests/test_repository_validation.py tests/test_candidate_commit.py tests/test_archive_isolation.py \
+            -k "not test_reconciliation_removes_real_orphans and not test_the_check_sandbox_holds_no_refactra" \
+            | tee pytest-proxy.txt
+          if grep -E "^SKIPPED" pytest-proxy.txt; then
+            echo "Docker-gated tests were skipped." >&2
+            exit 1
+          fi
+          # The proxy must also refuse what the worker never needs.
+          if DOCKER_HOST=unix:///tmp/refactra-docker.sock docker run --rm --privileged refactra-backend:local true; then
+            echo "The proxy allowed a privileged container." >&2
+            exit 1
+          fi
+      - name: Docker proxy log on failure
+        if: failure()
+        working-directory: services/backend
+        run: cat proxy.log || true
       - name: Install browser test dependencies
         run: |
           npm ci

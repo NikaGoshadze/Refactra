@@ -19,7 +19,7 @@ from refactra.repository_analysis_worker import (
     _claimed_command,
     enqueue_repository_analysis,
 )
-from refactra.repository_snapshot import fetch_source_snapshot
+from refactra.repository_snapshot import SourceTooLarge, fetch_source_snapshot
 from refactra.run_access import RunAccessDenied, authorize_run_repository
 
 PREPARE_SNAPSHOT = "PREPARE_SNAPSHOT"
@@ -115,6 +115,8 @@ def process_snapshot_preparation(
             snapshot = fetch_source_snapshot(run, token, transport=app.transport)
             context = prepare_analysis_context(run, snapshot)
             code = None
+        except SourceTooLarge:
+            code = "snapshot_too_large"
         except GitHubAppError:
             code = "snapshot_unavailable"
         except ValueError:

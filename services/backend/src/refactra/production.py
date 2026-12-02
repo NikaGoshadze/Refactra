@@ -54,7 +54,19 @@ def production_problems(role: str) -> list[str]:
     key = _setting("REFACTRA_GITHUB_PRIVATE_KEY_PATH")
     if not key or not Path(key).is_file():
         problems.append("REFACTRA_GITHUB_PRIVATE_KEY_PATH must name the App's private key file.")
+    # Both the API (submission limits) and the worker (each model call) read deleted usage.
+    usage_secret = _setting("REFACTRA_USAGE_SECRET")
+    if len(usage_secret) < 32 or usage_secret == _setting("REFACTRA_OAUTH_STATE_SECRET"):
+        problems.append(
+            "REFACTRA_USAGE_SECRET must be at least 32 random characters, different from "
+            "REFACTRA_OAUTH_STATE_SECRET, so rotating that secret never resets usage."
+        )
     if role == "worker":
+        if _setting("REFACTRA_REPOSITORY_ISOLATION").lower() != "docker":
+            problems.append(
+                "REFACTRA_REPOSITORY_ISOLATION must be docker: repository content is untrusted, so "
+                "archives are unpacked and Git runs in sandbox containers in production."
+            )
         if _setting("REFACTRA_VALIDATION_RUNTIME") != "runsc":
             problems.append(
                 "REFACTRA_VALIDATION_RUNTIME must be runsc: repository tests are untrusted code "

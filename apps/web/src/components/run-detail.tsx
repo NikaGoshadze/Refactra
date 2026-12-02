@@ -10,6 +10,7 @@ import { STAGE_LABELS, STAGE_TONE, formatDate, type RunSummary, type Stage } fro
 import { SavedPlanPanel } from "@/components/saved-plan-panel";
 import { accessNotice, request, type SessionStatus } from "@/lib/api";
 import { cached } from "@/lib/cache";
+import { similarTaskHref } from "@/lib/similar-task";
 import { nextUnchanged, pollDelay } from "@/lib/polling";
 
 type Detail = {
@@ -20,12 +21,6 @@ type Detail = {
 
 // Stages where the worker is still busy; the page keeps checking for progress.
 const MOVING: Stage[] = ["analyzing", "generating", "publishing"];
-
-/** A workspace link that preselects this run's repository and branch and fills in its task. */
-export function similarTaskHref(summary: RunSummary, task: string) {
-  const params = new URLSearchParams({ repository: String(summary.repository_id), branch: summary.base_branch, task });
-  return `/?${params}`;
-}
 
 function RunDetailBody({ runId }: { runId: string }) {
   const [detail, setDetail] = useState<Detail | null>(null);

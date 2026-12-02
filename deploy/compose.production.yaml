@@ -2,8 +2,8 @@
 # The worker runs on the host (deploy/refactra-worker.service) because it starts each run's
 # tests in sandboxed containers under gVisor through the host's Docker.
 #
-# Run from the repository root on the server:
-#   docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env up -d --build --wait
+# Started by deploy/deploy.sh, which puts the release's images under the two local tags below
+# (pulled from the registry, or built here) and keeps the running ones as :previous for rollback.
 name: refactra
 
 # Docker's default json-file driver never rotates, so logs could fill the disk and stop PostgreSQL.
@@ -28,15 +28,10 @@ x-backend: &backend
     context: ..
     dockerfile: services/backend/Dockerfile
     target: runtime
-  # Only the database address by default; the API adds the shared settings below. The OpenAI
-  # key lives in /etc/refactra/worker.env, which no container reads.
-  environment: &backend-environment
-    # Containers reach PostgreSQL by service name; the host worker uses the loopback port.
-    REFACTRA_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
 
 services:
   postgres:
-    image: postgres:17.12-alpine
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     logging: *logging
     deploy:
       resources:
@@ -44,10 +39,7 @@ services:
           memory: 1g
     # If the server still runs out of memory, the kernel stops other processes before the database.
     oom_score_adj: -500
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in /etc/refactra/refactra.env}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in /etc/refactra/refactra.env}
-      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in /etc/refactra/refactra.env}
+    env_file: /etc/refactra/postgres.env
     # Loopback only: for the host worker and backups. Nothing outside the server can connect.
     ports:
       - "127.0.0.1:5433:5432"
@@ -62,7 +54,8 @@ services:
 
   migrate:
     <<: *backend
-    command: [uv, run, --no-sync, alembic, upgrade, head]
+    env_file: /etc/refactra/migrate.env
+    command: [uv, run, --no-sync, python, -m, refactra.database_roles]
     depends_on:
       postgres:
         condition: service_healthy
@@ -71,7 +64,9 @@ services:
   api:
     <<: *backend
     command: [uv, run, --no-sync, uvicorn, refactra.api:app, --host, 0.0.0.0, --port, "8000"]
-    env_file: /etc/refactra/refactra.env
+    env_file:
+      - /etc/refactra/refactra.env
+      - /etc/refactra/api.env
     volumes:
       # Same path as on the host, so one settings file serves the API and the host worker.
       - type: bind
@@ -114,8 +109,18 @@ services:
       retries: 6
     restart: unless-stopped
 
+  # The offline sandbox for repository tests. Built (or pulled) with the release but never run:
+  # the host worker starts its check containers from refactra-validation:local.
+  validation:
+    image: refactra-validation:local
+    build:
+      context: ..
+      dockerfile: services/backend/Dockerfile
+      target: validation
+    scale: 0
+
   caddy:
-    image: caddy:2.11.9-alpine
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     logging: *logging
     deploy:
       resources:
