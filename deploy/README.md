@@ -10,8 +10,10 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
 | File | Purpose |
 |---|---|
 | `compose.production.yaml` | PostgreSQL, migrations, API, website, Caddy |
+| `deploy.sh` | deploys the checked-out commit: backup, new images (pulled or built), smoke test, automatic rollback |
 | `Caddyfile` | HTTPS for the domain; request bodies capped at 256 KiB (1 MiB for webhooks, which go straight to the API) |
 | `refactra-worker.service` | systemd unit for the host worker |
+| `refactra-docker-proxy.service` | the Docker policy proxy the worker uses instead of the Docker socket |
 | `backup.sh`, `refactra-backup.service`, `refactra-backup.timer`, `backup.env.example` | nightly database backup, encrypted and copied off the server, 14 days kept locally |
 | `refactra.env.example` | settings shared by the API and the worker, with no values |
 | `worker.env.example` | the OpenAI key, which only the worker reads |
@@ -20,6 +22,9 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
 ## 1. Server and domain
 
 1. Create the server with your SSH key. Point the domain's `A` record (and `AAAA` if the server has IPv6) at it.
+
+   Caddy sends a one-year HTTP Strict Transport Security (HSTS) policy for the configured Refactra hostname. Add `includeSubDomains` to the header in `Caddyfile` only if the domain is dedicated to Refactra and every subdomain can use HTTPS.
+
 2. Allow only SSH and web traffic:
 
    ```bash
@@ -65,17 +70,25 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
    docker info --format '{{json .Runtimes}}' | grep -q '"runsc"' && echo "gVisor ready"
    ```
 
-7. Install uv 0.13.9 (the version CI uses) to `/usr/local/bin`:
+7. Install uv 0.13.9 (the version CI uses) to `/usr/local/bin`. Like gVisor, the release is downloaded directly and checked against a pinned checksum, instead of piping an install script into a shell:
 
    ```bash
-   curl -LsSf https://astral.sh/uv/0.13.9/install.sh | sudo env UV_INSTALL_DIR=/usr/local/bin sh
+   UV_VERSION=0.13.9
+   UV_SHA256=a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5
+   curl -fsSLo /tmp/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+   echo "${UV_SHA256}  /tmp/uv.tar.gz" | sha256sum -c -
+   sudo tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx
+   uv --version
    ```
+
+   Every image in the Dockerfiles and Compose files is pinned by digest as well (`tag@sha256:…`), so a republished tag can't change what gets built. Dependabot proposes new digests when a tag is rebuilt.
 
 ## 2. Code and settings
 
 ```bash
 sudo useradd --system --create-home --home-dir /var/lib/refactra --shell /usr/sbin/nologin refactra
-sudo usermod -aG docker refactra
+# Not in the docker group: Docker access is root on the host. The worker reaches Docker through
+# the policy proxy (refactra-docker-proxy.service), which allows only its sandbox containers.
 # Root owns the code and its Python environment. The worker can read them but not change them,
 # so a compromised worker cannot rewrite the code it runs or the backup script that runs as root.
 sudo git clone https://github.com/NikaGoshadze/Refactra.git /opt/refactra
@@ -132,11 +145,16 @@ On the App's settings page on GitHub:
 
 ```bash
 cd /opt/refactra
-sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env up -d --build --wait
-sudo cp deploy/refactra-worker.service deploy/refactra-backup.service deploy/refactra-backup.timer \n  deploy/refactra-monitor.service deploy/refactra-monitor.timer /etc/systemd/system/
+sudo cp deploy/refactra-docker-proxy.service deploy/refactra-worker.service \
+  deploy/refactra-backup.service deploy/refactra-backup.timer \
+  deploy/refactra-monitor.service deploy/refactra-monitor.timer /etc/systemd/system/
 sudo systemctl daemon-reload
+sudo systemctl enable --now refactra-docker-proxy
+sudo deploy/deploy.sh
 sudo systemctl enable --now refactra-worker refactra-backup.timer refactra-monitor.timer
 ```
+
+`deploy/deploy.sh` starts the containers and the worker, then opens the site through Caddy as a smoke test (see [Updates](#updates)). On this first start there is no database to back up yet, so it skips the backup.
 
 The API and worker refuse to start in production mode if a setting is unsafe or missing, and print only the setting's name. Check them with:
 
@@ -185,17 +203,23 @@ sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/r
 
 ```bash
 cd /opt/refactra
-# Back up first: migrations run when the API starts, and this dump is the way back.
-sudo systemctl start refactra-backup
 sudo git pull --ff-only
-sudo env UV_CACHE_DIR=/var/cache/refactra-uv UV_PYTHON_PREFERENCE=only-system   uv sync --project services/backend --frozen --group validation
-sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env up -d --build --wait
-sudo systemctl restart refactra-worker
-# Free the space the rebuild left behind. This removes old images, old build cache, and test sandbox
-# images built on the previous backend image. Images in use stay, and the worker rebuilds what it needs.
-sudo docker image prune -af --filter "until=168h"
-sudo docker builder prune -f --filter "until=168h"
+sudo deploy/deploy.sh
 ```
+
+`deploy/deploy.sh` deploys the commit that is checked out:
+
+1. It takes a backup (`refactra-backup`), because migrations run when the API starts and this dump is the way back from one. If the backup fails, it stops before changing anything.
+2. It syncs the worker's Python environment and keeps the running images as `refactra-backend:previous`, `refactra-web:previous` and `refactra-validation:previous` (the offline sandbox repository tests run in; Compose builds or pulls it but never runs it).
+3. It gets the new images. With `REFACTRA_IMAGE_REGISTRY` set in `refactra.env`, it pulls the ones the **Images** workflow built and checked in GitHub Actions for this exact commit, so nothing compiles on the server and a failed pull changes nothing. Without it, it builds them on the server as before.
+4. It starts the stack, restarts the worker and runs a smoke test: `https://$REFACTRA_DOMAIN/sign-in` and `/api/v1/capabilities` must answer within a minute.
+5. If the start or the smoke test fails, it goes back to the previous release on its own: the previous commit is checked out (detached), the worker is synced to it and the `:previous` images are started again. Run `sudo git checkout main` before the next update. If the failed release ran a database migration, the previous code can't use the database and won't start; the script then says to restore the backup from step 1 (see [Backups and restore](#backups-and-restore)) or fix forward.
+
+To go back after a deploy that passed but misbehaves, run `sudo deploy/deploy.sh --rollback`. It keeps one previous release.
+
+After a successful deploy it frees disk space: registry images of other commits, sandbox images of older backend images, sandbox dependency images unused for a week, untagged images and old build cache. The current and previous releases always stay.
+
+**Pulling images from GitHub.** The Images workflow pushes `ghcr.io/<owner>/refactra-backend:<commit>`, `refactra-web:<commit>` and `refactra-validation:<commit>` after CI passes on main. To use them, make all three packages public in the repository's **Packages** settings (or log the server in with a read-only token), then set `REFACTRA_IMAGE_REGISTRY=ghcr.io/<owner>` (lowercase). A commit whose images aren't pushed yet can't be pulled: wait for the workflow, or leave the setting empty to build on the server.
 
 A server set up from an earlier version of this guide gave `/opt/refactra` to the `refactra` user; run `sudo chown -R root:root /opt/refactra` once before updating. If the backup fails, stop and fix it before you go on. Migrations run automatically before the API starts.
 

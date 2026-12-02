@@ -51,7 +51,8 @@ def test_same_login_with_a_different_user_id_is_not_invited(session_factory, sig
     with session_factory() as session, pytest.raises(HTTPException) as error:
         policy.require_allowed_user(session, token)
     assert error.value.status_code == 403
-    assert error.value.detail["code"] == "repository_access_denied"
+    # Never on the waitlist (sessions normally come from sign-in, which adds them unless full).
+    assert error.value.detail["code"] == "waitlist_full"
     assert token not in str(error.value)
 
 
@@ -61,7 +62,8 @@ def test_an_empty_invite_list_denies_everyone(session_factory, signed_in):
     with session_factory() as session, pytest.raises(HTTPException) as error:
         policy.require_allowed_user(session, token)
     assert error.value.status_code == 403
-    assert error.value.detail["code"] == "repository_access_denied"
+    # Never on the waitlist (sessions normally come from sign-in, which adds them unless full).
+    assert error.value.detail["code"] == "waitlist_full"
 
 
 @pytest.mark.parametrize("state", ["missing", "unknown", "expired", "revoked"])

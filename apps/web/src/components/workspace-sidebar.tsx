@@ -10,7 +10,17 @@ import { cached, remember } from "@/lib/cache";
 
 type Usage = {
   runs_today: number; daily_run_limit: number; month_cost_usd: string; monthly_limit_usd: string;
+  day_resets_at?: string; month_resets_at?: string;
 };
+
+/** When the limits reset, in the viewer's own time: the daily limit follows UTC midnight, which is
+ * not midnight for most people. */
+function resetNote(usage: Usage) {
+  if (!usage.day_resets_at || !usage.month_resets_at) return null;
+  const time = new Date(usage.day_resets_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const date = new Date(usage.month_resets_at).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return `Runs reset daily at ${time} your time. The monthly allowance renews on ${date}.`;
+}
 
 function Meter({ label, used, limit, text }: { label: string; used: number; limit: number; text: string }) {
   const share = limit > 0 ? Math.min(1, used / limit) : 0;
@@ -21,6 +31,21 @@ function Meter({ label, used, limit, text }: { label: string; used: number; limi
       <span style={{ width: `${share * 100}%` }} />
     </div>
   </div>;
+}
+
+export function WorkspaceAllowance({ usage }: { usage: Usage }) {
+  const reset = resetNote(usage);
+
+  return <section className="side-card appear" aria-labelledby="usage-title">
+    <h2 id="usage-title">Your allowance</h2>
+    <Meter label="Runs today" used={usage.runs_today} limit={usage.daily_run_limit}
+      text={`${usage.runs_today} of ${usage.daily_run_limit}`} />
+    <Meter label="Spent this month" used={Number(usage.month_cost_usd)} limit={Number(usage.monthly_limit_usd)}
+      text={`$${usage.month_cost_usd} of $${usage.monthly_limit_usd}`} />
+    <p className="meter-note">
+      <span>Failed runs count toward the daily limit.</span>{reset && <> {reset}</>}
+    </p>
+  </section>;
 }
 
 /** Recent runs and the remaining allowance, beside the workspace. Both are informational. */
@@ -65,13 +90,7 @@ export function WorkspaceSidebar({ userId }: { userId: number }) {
       {!usage && !usageFailed && <div className="side-card" aria-hidden="true">
         <div className="skeleton-list skeleton-meters"><span /><span /><span /></div>
       </div>}
-      {usage && <section className="side-card appear" aria-labelledby="usage-title">
-        <h2 id="usage-title">Your allowance</h2>
-        <Meter label="Runs today" used={usage.runs_today} limit={usage.daily_run_limit}
-          text={`${usage.runs_today} of ${usage.daily_run_limit}`} />
-        <Meter label="Spent this month" used={Number(usage.month_cost_usd)} limit={Number(usage.monthly_limit_usd)}
-          text={`$${usage.month_cost_usd} of $${usage.monthly_limit_usd}`} />
-      </section>}
+      {usage && <WorkspaceAllowance usage={usage} />}
     </aside>
   );
 }

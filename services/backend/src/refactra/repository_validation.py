@@ -46,7 +46,11 @@ if TYPE_CHECKING:
 
 CHECK_TIMEOUT = 180
 MAX_OUTPUT_BYTES = 256 * 1024
+# Git and the archive reader run in the backend image: they need Git and Refactra's own code.
 IMAGE = "refactra-backend:local"
+# Repository tests run in a minimal image without Refactra's source or dependencies (the
+# Dockerfile's validation stage).
+CHECK_IMAGE = "refactra-validation:local"
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 _CACHE_LABEL = "org.refactra.python-lock-cache"
 USER = "10001:10001"
@@ -229,6 +233,10 @@ def blocks_candidate(checks: list[ValidationResult]) -> bool:
 
 
 def _docker(*args: str, timeout: int = 30) -> str:
+    # The locked-wheels build uses Docker's classic builder: its one request carries the whole
+    # context, so the Docker policy proxy (docker_proxy.py) can check the exact Dockerfile.
+    # BuildKit's separate session protocol could not be checked that way.
+    env = {**os.environ, "DOCKER_BUILDKIT": "0"} if args[:1] == ("build",) else None
     try:
         return subprocess.run(
             ["docker", *args],
@@ -237,6 +245,7 @@ def _docker(*args: str, timeout: int = 30) -> str:
             timeout=timeout,
             text=True,
             encoding="utf-8",
+            env=env,
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         raise RepositoryValidationError(
@@ -563,7 +572,7 @@ def validate_candidate(
                 raise RepositoryValidationError(image_error)
             if not image_id:
                 try:
-                    image_id = _docker("image", "inspect", "--format", "{{.Id}}", IMAGE)
+                    image_id = _docker("image", "inspect", "--format", "{{.Id}}", CHECK_IMAGE)
                 except RepositoryValidationError:
                     image_error = "The offline Docker validation image is unavailable."
                     raise RepositoryValidationError(image_error) from None

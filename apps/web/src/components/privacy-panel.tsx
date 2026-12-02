@@ -67,7 +67,7 @@ export function PrivacyPanel() {
           </div>
           <div>
             <dt>Shared with GitHub</dt>
-            <dd>Access checks, and the branches and draft pull requests you approve.</dd>
+            <dd>Access checks, and the branches and draft pull requests you approve. Your profile picture in the header loads straight from GitHub, so GitHub sees your IP address when a page shows it, but not which page.</dd>
           </div>
           <div>
             <dt>Shared with OpenAI</dt>

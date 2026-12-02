@@ -18,12 +18,13 @@ x-backend: &backend
     REFACTRA_OWNER_RESERVE_USD: ${REFACTRA_OWNER_RESERVE_USD:-2}
     # Days a run's content is kept after its last activity (at least 32); shown on the privacy page.
     REFACTRA_RUN_RETENTION_DAYS: ${REFACTRA_RUN_RETENTION_DAYS:-90}
+    REFACTRA_COST_RETENTION_MONTHS: ${REFACTRA_COST_RETENTION_MONTHS:-12}
     # runsc (gVisor) in production; empty uses Docker's default runtime (Docker Desktop).
     REFACTRA_VALIDATION_RUNTIME: ${REFACTRA_VALIDATION_RUNTIME:-}
 
 services:
   postgres:
-    image: postgres:17.12-alpine
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-refactra}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-refactra_local}
@@ -120,6 +121,16 @@ services:
     # Append the repository ID: docker compose --profile github-check run --rm github-check ID
     entrypoint: [uv, run, --no-sync, python, -m, refactra.github_repository_check]
     command: []
+
+  # The offline sandbox for repository tests (refactra-validation:local). Built, never run:
+  # the worker starts its check containers from it. docker compose build validation
+  validation:
+    image: refactra-validation:local
+    build:
+      context: .
+      dockerfile: services/backend/Dockerfile
+      target: validation
+    scale: 0
 
   test:
     <<: *backend

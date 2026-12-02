@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { request } from "@/lib/api";
+import { similarTaskHref } from "@/lib/similar-task";
 import { nextUnchanged, pollDelay } from "@/lib/polling";
 import {
   ArrowRightIcon, CheckCircleFillIcon, GitBranchIcon, GitPullRequestDraftIcon, LinkExternalIcon, SkipIcon, SyncIcon,
@@ -10,7 +12,7 @@ import {
 import { DiffView } from "@/components/diff-view";
 import { RiskyLines } from "@/components/risky-lines";
 import { ActionLabel, FilePath, RichText, SimpleMarkdown } from "@/components/rich-text";
-import { IdChip, Spinner, StageList } from "@/components/working";
+import { IdChip, queueNote, Spinner, StageList } from "@/components/working";
 
 type PublicationApproval = { result_revision: number };
 type PublicationWaiver = { check_index: number; check_id: string; reason: string };
@@ -84,7 +86,30 @@ type CandidateProgress = {
   repair?: boolean;
   repair_reason?: string | null;
   result: CandidateResult | null;
+  // Runs the worker takes before this one while it waits in the queue.
+  runs_ahead?: number | null;
+  // Why a failed step stopped, when it has its own explanation.
+  stop_code?: string | null;
 };
+
+type RunTimeline = { summary: { repository_id: number; base_branch: string }; task_text: string };
+
+/** After the base branch moved, the same task has to start again on the current branch. */
+function SimilarTaskLink({ runId }: { runId: string }) {
+  const [href, setHref] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    request<RunTimeline>(`runs/${runId}/timeline`, {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(7000)]),
+    }).then((detail) => {
+      if (!controller.signal.aborted) setHref(similarTaskHref(detail.summary, detail.task_text));
+    }).catch(() => {
+      if (!controller.signal.aborted) setHref(`/runs/${runId}`); // The run page offers the same link.
+    });
+    return () => controller.abort();
+  }, [runId]);
+  return href && <p className="similar-task"><Link className="repository-check" href={href}>Start a similar task</Link></p>;
+}
 
 export function CandidateResultPanel({ runId }: { runId: string }) {
   const [progress, setProgress] = useState<CandidateProgress | null>(null);
@@ -147,21 +172,30 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
   const status = progress?.status;
   useEffect(() => {
     if (!status || status === "idle" || status === "failed" || loadError || approving) return;
-    const started = Date.now();
     let timer: number;
-    // Poll every 4 s while progress changes, backing off to 15 s while it stays the same.
-    const schedule = () => {
+    let stopped = false;
+    // Poll every 4 s while progress changes, backing off to 15 s while it stays the same. A busy
+    // queue can take a while, so polling never gives up; a hidden tab skips its requests and
+    // checks at once when it is shown again.
+    const schedule = (delay = pollDelay(4000, unchanged.current)) => {
       timer = window.setTimeout(async () => {
-        if (Date.now() - started >= 180_000) {
-          setLoadError("Still waiting for the worker. Refresh to check again.");
-          return;
-        }
-        if (!pending.current) await loadResult();
-        schedule();
-      }, pollDelay(4000, unchanged.current));
+        if (!document.hidden && !pending.current) await loadResult();
+        if (!stopped) schedule(); // A request still in flight when the effect ended stops here.
+      }, delay);
+    };
+    const shown = () => {
+      if (document.hidden) return;
+      window.clearTimeout(timer);
+      unchanged.current = 0;
+      schedule(0);
     };
     schedule();
-    return () => window.clearTimeout(timer);
+    document.addEventListener("visibilitychange", shown);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", shown);
+    };
   }, [status, loadError, approving, loadResult]);
 
   async function approvePublication(result: CandidateResult) {
@@ -250,8 +284,10 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
           <StageList key="repair" steps={REPAIR_STEPS} current={status ?? "generating"} />
           {progress.repair_reason && <p className="repair-reason"><RichText text={progress.repair_reason} /></p>}
         </> : <StageList steps={GENERATION_STEPS} current={status ?? "queued"} />)}
+      {activity && !loadError && queueNote(progress?.runs_ahead) && <p className="queue-note">{queueNote(progress?.runs_ahead)}</p>}
       {loadError && <p className="error-box" role="alert">{loadError}</p>}
       {status === "failed" && <p className="error-box" role="alert">{progress?.message}</p>}
+      {status === "failed" && progress?.stop_code === "publication_base_moved" && <SimilarTaskLink runId={runId} />}
       {result && <div className="appear">
         <div className="plan-meta">
           <span className="plan-revision">Result revision {result.revision} · from plan revision {result.approved_plan.revision}</span>

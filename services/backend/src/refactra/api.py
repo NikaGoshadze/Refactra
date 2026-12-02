@@ -11,7 +11,7 @@ from sqlalchemy import Engine, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from refactra.access_logs import install_auth_query_redaction
-from refactra.account import create_account_router, retention_days
+from refactra.account import cost_retention_months, create_account_router, retention_days
 from refactra.config import Settings
 from refactra.db import make_engine, sessions
 from refactra.diagnostics import database_error_details, workflow_log
@@ -20,6 +20,7 @@ from refactra.github_webhooks import create_github_webhook_router
 from refactra.models import Run, RunCommand, RunEvent
 from refactra.production import require_production_ready
 from refactra.rate_limits import RateLimitMiddleware
+from refactra.repository_access import waitlist_limit
 from refactra.repository_routes import create_repository_router
 from refactra.request_limits import BodyLimitMiddleware
 from refactra.run_access import RepositoryAuthorizer
@@ -49,6 +50,8 @@ def create_app(
     settings = settings or Settings.from_env()
     # Shown on the privacy page; an invalid value stops the API here, like the usage limits.
     run_retention_days = retention_days()
+    cost_retention_months()
+    waitlist_limit()  # Checked at sign-in; an invalid value stops the API here instead.
     owns_engine = engine is None
     engine = engine or make_engine(settings.database_url)
     session_factory = sessions(engine)

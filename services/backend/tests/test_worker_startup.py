@@ -9,7 +9,7 @@ from sqlalchemy import func, select, text
 
 import refactra.worker as worker
 from refactra.auth_sessions import GitHubIdentity, issue_session
-from refactra.models import AuthSession
+from refactra.models import AuthSession, Run
 from refactra.publication_target import PUBLISH_CANDIDATE
 from refactra.refactoring_plan import APPLY_PLAN_APPROVAL, GENERATE_PLAN
 from refactra.repository_analysis_worker import GENERATE_CANDIDATE, WORKFLOW
@@ -78,6 +78,23 @@ def test_invalid_mode_and_directory_flags_exit_before_connecting(monkeypatch, ar
     with pytest.raises(SystemExit) as stopped:
         run_main(monkeypatch, None, *args)
     assert stopped.value.code == 2
+
+
+def test_an_invalid_bot_identity_stops_the_worker_before_it_connects(monkeypatch):
+    monkeypatch.setenv("REFACTRA_GITHUB_APP_SLUG", "refactra-app")
+    monkeypatch.setenv("REFACTRA_GITHUB_BOT_USER_ID", "not-a-number")
+    monkeypatch.setenv("REFACTRA_ENABLE_MOCK", "true")
+    with pytest.raises(SystemExit) as stopped:
+        run_main(monkeypatch, None)
+    assert "REFACTRA_GITHUB_BOT_USER_ID" in str(stopped.value.code)
+
+
+def test_invalid_cost_retention_stops_the_worker_before_it_connects(monkeypatch, capsys):
+    monkeypatch.setenv("REFACTRA_COST_RETENTION_MONTHS", "1")
+    with pytest.raises(SystemExit) as stopped:
+        run_main(monkeypatch, None, "--once")
+    assert stopped.value.code == 2
+    assert "REFACTRA_COST_RETENTION_MONTHS must be at least 2 months" in capsys.readouterr().err
 
 
 def test_a_model_without_prices_stops_the_worker_before_it_connects(monkeypatch, capsys):
@@ -175,6 +192,24 @@ def test_the_worker_loop_deletes_long_expired_sessions(
     run_main(monkeypatch, database, "--once")
     with session_factory() as session:
         assert list(session.scalars(select(AuthSession.github_login))) == ["active"]
+
+
+def test_the_worker_loop_removes_empty_cleared_runs(
+    monkeypatch, database, session_factory, recorded
+):
+    with session_factory.begin() as session:
+        cleared = Run(
+            workflow_version=WORKFLOW,
+            base_branch="deleted",
+            status="FAILED",
+            task_text="Cleared run",
+        )
+        session.add(cleared)
+        session.flush()
+        run_id = cleared.id
+    run_main(monkeypatch, database, "--once")
+    with session_factory() as session:
+        assert session.get(Run, run_id) is None
 
 
 def test_the_workflow_worker_runs_without_a_local_clone(monkeypatch, database, recorded, tmp_path):

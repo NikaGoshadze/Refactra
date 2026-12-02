@@ -28,6 +28,12 @@ export function Working({ title, detail }: { title: string; detail?: string }) {
   );
 }
 
+/** How many runs the worker takes before this one, when any; null when the wait is not a queue. */
+export function queueNote(runsAhead: number | null | undefined) {
+  if (!runsAhead || runsAhead < 1) return null;
+  return runsAhead === 1 ? "1 run is ahead of yours in the queue." : `${runsAhead} runs are ahead of yours in the queue.`;
+}
+
 /** A small spinning ring for buttons that are saving. */
 export function Spinner() {
   return <span className="spinner" aria-hidden="true" />;

@@ -2,7 +2,9 @@
 
 Repository routes apply this gate first; passing it alone does not authorize a GitHub operation.
 Owners listed in REFACTRA_ALLOWED_GITHUB_USER_IDS always pass. Everyone else needs an
-`invited` row in user_access; signing in without one puts the user on the waitlist.
+`invited` row in user_access; signing in without one puts the user on the waitlist, which
+holds at most REFACTRA_WAITLIST_LIMIT people (default 1,000) so throwaway accounts cannot
+fill the table. Someone who signs in while it is full is `unlisted` and can try again later.
 """
 
 import os
@@ -11,19 +13,35 @@ from dataclasses import dataclass
 from typing import Literal
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from refactra.auth_sessions import GitHubIdentity, resolve_session
 from refactra.models import UserAccess
 
-Access = Literal["allowed", "waitlisted", "denied"]
+Access = Literal["allowed", "waitlisted", "unlisted", "denied"]
 WAITLISTED = {
     "code": "waitlisted",
     "message": "You're on the Refactra waitlist. You'll get access once the owner invites you.",
 }
 DENIED = {"code": "repository_access_denied", "message": "Repository access is not allowed."}
+WAITLIST_FULL = {
+    "code": "waitlist_full",
+    "message": "The Refactra waitlist is full right now. Sign in again later to join it.",
+}
+WAITLIST_LIMIT_ENV = "REFACTRA_WAITLIST_LIMIT"
+DEFAULT_WAITLIST_LIMIT = 1000
+
+
+def waitlist_limit() -> int:
+    value = os.getenv(WAITLIST_LIMIT_ENV, "").strip()
+    if not value:
+        return DEFAULT_WAITLIST_LIMIT
+    if not re.fullmatch(r"[0-9]+", value):
+        raise ValueError(f"{WAITLIST_LIMIT_ENV} must be a whole number.")
+    return int(value)
+
 
 # Background workers re-check queued runs without a request session. They register their
 # session factory at startup so invites in the database count there too; without one, only
@@ -66,6 +84,8 @@ class RepositoryAccessPolicy:
         status = session.scalar(
             select(UserAccess.status).where(UserAccess.github_user_id == user_id)
         )
+        if status is None:
+            return "unlisted"  # Never signed in, or the waitlist was full when they did.
         return {"invited": "allowed", "waitlisted": "waitlisted"}.get(status, "denied")
 
     def allows(self, user_id: int) -> bool:
@@ -87,7 +107,8 @@ class RepositoryAccessPolicy:
             )
         access = self.access(session, identity.user_id)
         if access != "allowed":
-            raise HTTPException(403, WAITLISTED if access == "waitlisted" else DENIED)
+            notice = {"waitlisted": WAITLISTED, "unlisted": WAITLIST_FULL}.get(access, DENIED)
+            raise HTTPException(403, notice)
         return identity
 
     def join_waitlist(self, session: Session, identity: GitHubIdentity) -> Access:
@@ -101,8 +122,14 @@ class RepositoryAccessPolicy:
                     .values(github_login=identity.login)
                 )
             return access
-        if access == "denied" and session.get(UserAccess, identity.user_id) is not None:
+        if access == "denied":
             return "denied"  # Removed users are not put back on the waitlist.
+        waiting = session.scalar(
+            select(func.count()).select_from(UserAccess).where(UserAccess.status == "waitlisted")
+        )
+        if waiting >= waitlist_limit():
+            # A soft cap: two sign-ins at the same moment may both still get in.
+            return "unlisted"
         session.execute(
             insert(UserAccess)
             .values(

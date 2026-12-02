@@ -55,6 +55,17 @@ test("verified repository submits a selected branch and shows the saved read-onl
   await expect(panel).toHaveCount(0);
 });
 
+test("the task form says which repositories and checks Refactra supports", async ({ page }, testInfo) => {
+  const panel = page.getByRole("region", { name: "Describe the change" });
+  await panel.getByText("What Refactra can work with").click();
+  await expect(panel.getByText(/at most 1,000 files and 2 MB per file/)).toBeVisible();
+  await expect(panel.getByText(/pytest on Python 3\.12 and the TypeScript compiler/)).toBeVisible();
+  await panel.screenshot({ path: testInfo.outputPath("limits-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await panel.screenshot({ path: testInfo.outputPath("limits-phone.png") });
+});
+
 test("a missing deletion target shows a saved result without an approval action", async ({ page }) => {
   const summary = "src/legacy-cart.py is absent from the pinned source snapshot. There is nothing to delete.";
   await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({
@@ -322,6 +333,74 @@ test("candidate polling backs off while progress stays the same", async ({ page 
   // A fixed 4 s interval would poll about 15 times in 60 s; backoff keeps it near 5.
   expect(polls).toBeGreaterThanOrEqual(4);
   expect(polls).toBeLessThanOrEqual(8);
+  const advance = async (seconds: number) => {
+    for (let second = 0; second < seconds; second += 1) {
+      await page.clock.runFor(1000);
+      await page.waitForTimeout(10);
+    }
+  };
+  // A busy queue can take longer than three minutes: polling keeps going every 15 s.
+  await advance(180);
+  expect(polls).toBeGreaterThanOrEqual(16);
+  await expect(result.getByRole("alert")).toHaveCount(0);
+  // A hidden tab makes no requests, and checks at once when it is shown again.
+  const setHidden = (hidden: boolean) => page.evaluate((value) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => value });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+  await setHidden(true);
+  const hiddenPolls = polls;
+  await advance(60);
+  expect(polls).toBe(hiddenPolls);
+  await setHidden(false);
+  await expect.poll(() => polls).toBe(hiddenPolls + 1);
+});
+
+test("a queued run and a queued candidate say how many runs are ahead", async ({ page }, testInfo) => {
+  await page.route(`**${RUN_PATH}`, (route) => route.fulfill({
+    json: { ...receipt, repository_id: REPOSITORY_ID, status: "CREATED", stop_reason: null, runs_ahead: 2 },
+  }));
+  await page.getByText("Open a saved run", { exact: true }).click();
+  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
+  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Describe the change" });
+  await expect(panel.getByRole("status")).toHaveText("Waiting for the worker");
+  await expect(panel.getByText("2 runs are ahead of yours in the queue.")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("queued-plan.png"), fullPage: true });
+
+  await page.unroute(`**${RUN_PATH}`);
+  await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({ json: { ...PLAN, approval: { revision: 1 } } }));
+  await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({
+    json: { status: "queued", message: null, result: null, runs_ahead: 1 },
+  }));
+  await page.reload();
+  await chooseRepository(page);
+  await page.getByText("Open a saved run", { exact: true }).click();
+  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
+  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  const result = page.getByRole("region", { name: "Candidate result" });
+  await expect(result.getByText("1 run is ahead of yours in the queue.")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("queued-candidate.png"), fullPage: true });
+});
+
+test("a moved base branch explains itself and offers a similar task", async ({ page }, testInfo) => {
+  const moved = "The base branch changed on GitHub after this run started, so the change was not published: it was made "
+    + "and checked against the older code. Start a similar task to redo it on the current branch.";
+  await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({ json: { ...PLAN, approval: { revision: 1 } } }));
+  await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({
+    json: { status: "failed", message: moved, stop_code: "publication_base_moved", result: null },
+  }));
+  await page.route(`**${RUN_PATH}/timeline`, (route) => route.fulfill({
+    json: { summary: { repository_id: REPOSITORY_ID, base_branch: "feature/cart" }, task_text: "Review cart", timeline: [] },
+  }));
+  await page.getByText("Open a saved run", { exact: true }).click();
+  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
+  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  const result = page.getByRole("region", { name: "Candidate result" });
+  await expect(result.getByRole("alert")).toHaveText(moved);
+  const link = result.getByRole("link", { name: "Start a similar task" });
+  await expect(link).toHaveAttribute("href", `/?repository=${REPOSITORY_ID}&branch=feature%2Fcart&task=Review+cart`);
+  await result.screenshot({ path: testInfo.outputPath("moved-base.png") });
 });
 
 test("shows a worker failure when reopening an approved run", async ({ page }) => {
@@ -339,16 +418,23 @@ test("shows a worker failure when reopening an approved run", async ({ page }) =
   await expect(result.getByRole("button", { name: "Approve publication" })).toHaveCount(0);
 });
 
-test("a refused submission explains the limit", async ({ page }) => {
+test("a refused submission explains that failed runs count toward the daily limit", async ({ page }, testInfo) => {
+  const message = "You have started 5 runs today, the daily limit. Failed runs count toward the daily limit. You can start more after midnight UTC.";
   await page.route("**/api/v1/runs", (route) => route.fulfill({
     status: 429,
     headers: { "Retry-After": "3600" },
-    json: { error: { code: "daily_run_limit", message: "You have started 5 runs today, the daily limit. You can start more after midnight UTC." } },
+    json: { error: { code: "daily_run_limit", message } },
   }));
+  await page.setViewportSize({ width: 1440, height: 900 });
   const panel = page.getByRole("region", { name: "Describe the change" });
   await panel.getByLabel("What would you like to refactor?").fill("Review cart");
   await panel.getByRole("button", { name: "Generate plan" }).click();
-  await expect(panel.getByRole("alert")).toHaveText(/the daily limit\. You can start more after midnight UTC\./);
+  const alert = panel.getByRole("alert");
+  await expect(alert).toHaveText(message);
+  await panel.screenshot({ path: testInfo.outputPath("daily-limit-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(alert).toBeVisible();
+  await panel.screenshot({ path: testInfo.outputPath("daily-limit-phone.png") });
 });
 
 test("candidate review preserves header-like edited lines and adapts the diff layout", async ({ page, authProxy }, testInfo) => {

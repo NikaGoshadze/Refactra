@@ -78,8 +78,8 @@ def _make_writable_and_retry(function, path, _error):
     function(path)
 
 
-def git(directory, *args):
-    return subprocess.check_output(["git", "-C", str(directory), *args])
+def git(directory, *args, input=None):
+    return subprocess.check_output(["git", "-C", str(directory), *args], input=input)
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="Requires local Git.")
@@ -716,8 +716,24 @@ def test_prepares_the_saved_diff_as_one_pinned_commit(
         saved = save_validated_candidate(session, run.id, candidate, diff, [check, patch_check])
 
     output = tmp_path / f"{run.id}-r1"
+    if text:  # With the bot account configured, commits are the App's; otherwise the fallback.
+        monkeypatch.setenv("REFACTRA_GITHUB_APP_SLUG", "refactra-app")
+        monkeypatch.setenv("REFACTRA_GITHUB_BOT_USER_ID", "123456")
     receipt = prepare_candidate_commit(session_factory, run.id, 1, source, output)
     assert json.loads((output / "receipt.json").read_bytes()) == receipt
+    people = git(
+        output / "repository.git",
+        "log",
+        "-1",
+        "--format=%an <%ae>|%cn <%ce>",
+        receipt["commit_sha"],
+    ).decode()
+    identity = (
+        "refactra-app[bot] <123456+refactra-app[bot]@users.noreply.github.com>"
+        if text
+        else "Refactra <refactra@localhost>"
+    )
+    assert people.strip() == f"{identity}|{identity}"
     assert receipt["result_sha256"] == saved.sha256
     assert receipt["diff_sha256"] == sha256(diff).hexdigest()
     branch = f"refactra/cart-returns-two-{str(run.id)[:8]}" if text else f"refactra/{run.id}/r1"
@@ -867,7 +883,7 @@ def check_branch_publication(
     monkeypatch.setattr(publication, "resolve_revision", resolve)
     monkeypatch.setattr(publication, "_git", isolated_git)
     current_base = "f" * 40
-    with pytest.raises(PublicationTargetError, match="base branch moved"):
+    with pytest.raises(publication.BaseBranchMoved, match="base branch moved"):
         push(session_factory, run.id, artifact)
     assert not requested_scope
     current_base = run.base_sha
@@ -1136,3 +1152,119 @@ def test_github_refusing_the_pinned_revision_is_an_operator_safe_error(monkeypat
         "https://github.com/Owner/Renamed.git",
         "fixture-read-token",
     )
+
+
+def test_git_in_a_container_is_locked_down_and_gets_a_network_only_for_github(
+    tmp_path, monkeypatch
+):
+    from refactra import candidate_commit
+
+    monkeypatch.setenv("REFACTRA_VALIDATION_RUNTIME", "runsc")
+    source = tmp_path / "clone"
+    source.mkdir()
+    env = {"GIT_ALLOW_PROTOCOL": "file", "GIT_CONFIG_VALUE_0": "Authorization: Basic secret"}
+    files = {
+        "name": "refactra-git-x",
+        "stdin": ".refactra-git-x.in",
+        "stdout": ".refactra-git-x.out",
+        "stderr": ".refactra-git-x.err",
+    }
+
+    def command(args, network):
+        repository = tmp_path / "work" / "repository.git"
+        return candidate_commit._git_container_command(
+            repository, args, dict(env), network, **files
+        )
+
+    local = command(("fetch", "--", str(source), "abc"), False)
+    text = " ".join(local)
+    for flag in (
+        "--detach", "--name refactra-git-x", "--network none", "--read-only", "--cap-drop ALL",
+        "--security-opt no-new-privileges", "--memory 512m", "--pids-limit 128",
+        "--runtime runsc", "--entrypoint /bin/sh", "--git-dir=/git/repository/repository.git",
+    ):  # fmt: skip
+        assert flag in text, flag
+    # No attach stream: input and output are files in the mounted folder, around Git.
+    assert "--interactive" not in local
+    assert "/git/repository/.refactra-git-x.in" in local
+    assert "/git/repository/.refactra-git-x.out" in local
+    assert "/git/repository/.refactra-git-x.err" in local
+    # The local repository is mounted read-only and named by its container path.
+    assert f"source={source.resolve()},target=/git/source1,readonly" in text
+    assert "/git/source1" in local[local.index("--") + 1 :]
+    # Settings pass by name only; the token header never appears in the command.
+    assert "--env GIT_CONFIG_VALUE_0" in text and "secret" not in text
+    assert "--network bridge" in " ".join(
+        command(("fetch", "--", "https://github.com/o/r.git"), True)
+    )
+
+
+@pytest.mark.parametrize(
+    "slug,bot_id",
+    [("refactra-app", "12x"), ("refactra-app", "0"), ("", "123"), ("Bad Slug", "123")],
+)
+def test_an_invalid_bot_identity_is_refused(monkeypatch, slug, bot_id):
+    from refactra.candidate_commit import commit_identity
+
+    monkeypatch.setenv("REFACTRA_GITHUB_APP_SLUG", slug)
+    monkeypatch.setenv("REFACTRA_GITHUB_BOT_USER_ID", bot_id)
+    with pytest.raises(ValueError, match="REFACTRA_GITHUB_BOT_USER_ID"):
+        commit_identity()
+
+
+def test_a_failed_container_git_logs_its_cleaned_explanation(tmp_path, caplog):
+    from refactra.candidate_commit import _log_git_failure
+
+    stderr = tmp_path / "git.err"
+    stderr.write_bytes(
+        b"x" * 2000
+        + b"\x1b[31mfatal:\x07 unable to access\r\n"
+        + b"Authorization: Basic c2VjcmV0 and Bearer ghs_token123\n"
+    )
+    with caplog.at_level("WARNING", logger="refactra.worker"):
+        _log_git_failure("fetch", b"128", stderr)
+    [record] = caplog.records
+    message = record.getMessage()
+    assert message.startswith("Containerised git fetch exited with 128: ")
+    assert "fatal: unable to access" in message and "\x1b" not in message and "\x07" not in message
+    assert "c2VjcmV0" not in message and "ghs_token123" not in message
+    assert len(message) < 700  # Only the end of a long explanation.
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="refactra.worker"):
+        _log_git_failure("show", b"1", tmp_path / "missing.err")
+    assert caplog.records[0].getMessage().endswith("(no output)")
+
+
+@pytest.mark.skipif(os.getenv("REFACTRA_TEST_PYTHON_DOCKER") != "1", reason="Requires Docker.")
+def test_git_in_a_container_matches_host_git(pinned_source, tmp_path, monkeypatch, caplog):
+    from refactra.candidate_commit import _git
+
+    source, base = pinned_source
+    monkeypatch.setenv("REFACTRA_REPOSITORY_ISOLATION", "docker")
+    work = tmp_path / "work"
+    work.mkdir()
+    repository = work / "repository.git"
+    _git(repository, "init", "--bare", "--template=", "--object-format=sha1")
+    fetch = ("fetch", "--depth=1", "--no-write-fetch-head", "--no-tags")
+    _git(repository, *fetch, "--", str(source), base)
+    assert _git(repository, "cat-file", "-t", base).strip() == b"commit"
+    assert _git(repository, "cat-file", "blob", f"{base}:src/cart.py") == b"def cart(): return 1\n"
+    blob = _git(repository, "hash-object", "-w", "--stdin", data=b"new content\n").strip()
+    assert blob == git(source, "hash-object", "--stdin", input=b"new content\n").strip()
+    # A failure keeps Git's own explanation in the worker log, and leaves no files behind.
+    with caplog.at_level("WARNING", logger="refactra.worker"):
+        with pytest.raises(CandidateCommitError, match="cat-file"):
+            _git(repository, "cat-file", "blob", f"{base}:missing.py")
+    assert "Containerised git cat-file exited with 128" in caplog.text
+    assert "missing.py" in caplog.text
+    assert not list(work.glob(".refactra-git-*"))
+    # Git ran as this user, so the worker can still clean up everything it wrote.
+    if hasattr(os, "getuid"):
+        assert all(path.stat().st_uid == os.getuid() for path in repository.rglob("*"))
+
+    def writable(function, path, _error):
+        os.chmod(path, stat.S_IWRITE)  # Git's objects are read-only; Windows needs this.
+        function(path)
+
+    shutil.rmtree(work, onexc=writable)
+    assert not work.exists()
