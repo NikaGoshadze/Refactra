@@ -208,7 +208,9 @@ def check_new_run(session: Session, user_id: int, limits: UsageLimits) -> None:
     if usage.runs_today >= limits.daily_runs:
         raise UsageLimitReached(
             "daily_run_limit",
-            f"You have started {limits.daily_runs} runs today, the daily limit. "
+            f"You have started {limits.daily_runs} "
+            f"{'run' if limits.daily_runs == 1 else 'runs'} today, the daily limit. "
+            "Failed runs count toward the daily limit. "
             "You can start more after midnight UTC.",
             usage.day_resets_at,
         )

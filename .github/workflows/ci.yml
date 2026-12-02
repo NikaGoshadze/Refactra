@@ -157,6 +157,15 @@ jobs:
           name: history-filter-review-screenshots
           path: test-results/run-history-*/history-filters-*.png
           retention-days: 14
+      - name: Upload daily run limit screenshots
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daily-run-limit-review-screenshots
+          path: |
+            test-results/run-history-*/allowance-*.png
+            test-results/analysis-run-form-*/daily-limit-*.png
+          retention-days: 14
 
   docker:
     name: Docker validation and full-stack smoke

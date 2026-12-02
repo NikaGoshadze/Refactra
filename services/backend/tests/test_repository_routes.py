@@ -359,16 +359,24 @@ def submit(client, key=None, *, origin="https://refactra.example", prepare=True,
     return response
 
 
-def test_a_new_run_over_the_daily_limit_is_refused_but_a_retry_is_not(browser, monkeypatch):
+def test_a_failed_run_counts_toward_the_daily_limit_but_a_retry_does_not(
+    browser, monkeypatch, session_factory
+):
     client, _, _, _ = browser
     monkeypatch.setenv("REFACTRA_USER_DAILY_RUNS", "1")
     key = uuid4()
     first = submit(client, key)
     assert first.status_code == 202
+    with session_factory.begin() as session:
+        session.get(Run, UUID(first.json()["run_id"])).status = "FAILED"
     refused = submit(client)
     assert refused.status_code == 429
-    assert refused.json()["error"]["code"] == "daily_run_limit"
-    assert "midnight UTC" in refused.json()["error"]["message"]
+    error = refused.json()["error"]
+    assert error["code"] == "daily_run_limit"
+    assert error["message"] == (
+        "You have started 1 run today, the daily limit. "
+        "Failed runs count toward the daily limit. You can start more after midnight UTC."
+    )
     assert int(refused.headers["retry-after"]) > 0
     assert refused.headers["cache-control"] == "no-store"
     # Retrying the accepted submission with its key still returns that run.
