@@ -33,6 +33,21 @@ function Meter({ label, used, limit, text }: { label: string; used: number; limi
   </div>;
 }
 
+export function WorkspaceAllowance({ usage }: { usage: Usage }) {
+  const reset = resetNote(usage);
+
+  return <section className="side-card appear" aria-labelledby="usage-title">
+    <h2 id="usage-title">Your allowance</h2>
+    <Meter label="Runs today" used={usage.runs_today} limit={usage.daily_run_limit}
+      text={`${usage.runs_today} of ${usage.daily_run_limit}`} />
+    <Meter label="Spent this month" used={Number(usage.month_cost_usd)} limit={Number(usage.monthly_limit_usd)}
+      text={`$${usage.month_cost_usd} of $${usage.monthly_limit_usd}`} />
+    <p className="meter-note">
+      <span>Failed runs count toward the daily limit.</span>{reset && <> {reset}</>}
+    </p>
+  </section>;
+}
+
 /** Recent runs and the remaining allowance, beside the workspace. Both are informational. */
 export function WorkspaceSidebar({ userId }: { userId: number }) {
   const [runs, setRuns] = useState<RunSummary[] | null>(() => cached<RunSummary[]>(`recent:${userId}`) ?? null);
@@ -75,14 +90,7 @@ export function WorkspaceSidebar({ userId }: { userId: number }) {
       {!usage && !usageFailed && <div className="side-card" aria-hidden="true">
         <div className="skeleton-list skeleton-meters"><span /><span /><span /></div>
       </div>}
-      {usage && <section className="side-card appear" aria-labelledby="usage-title">
-        <h2 id="usage-title">Your allowance</h2>
-        <Meter label="Runs today" used={usage.runs_today} limit={usage.daily_run_limit}
-          text={`${usage.runs_today} of ${usage.daily_run_limit}`} />
-        <Meter label="Spent this month" used={Number(usage.month_cost_usd)} limit={Number(usage.monthly_limit_usd)}
-          text={`$${usage.month_cost_usd} of $${usage.monthly_limit_usd}`} />
-        {resetNote(usage) && <p className="meter-note">{resetNote(usage)}</p>}
-      </section>}
+      {usage && <WorkspaceAllowance usage={usage} />}
     </aside>
   );
 }

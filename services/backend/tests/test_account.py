@@ -1,4 +1,6 @@
+from datetime import timedelta
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,8 +11,10 @@ from refactra.account import (
     EMPTY_CONTEXT,
     RunInProgress,
     clean_deleted_artifacts,
+    cost_retention_months,
     delete_account,
     expire_inactive_runs,
+    prune_cost_ledger,
     prune_old_artifacts,
     retention_days,
 )
@@ -43,7 +47,7 @@ from refactra.repository_analysis_worker import (
 )
 from refactra.repository_validation import ValidationResult
 from refactra.run_history import list_runs
-from refactra.usage_limits import monthly_cost
+from refactra.usage_limits import month_start, monthly_cost
 from refactra.worker import claim_command
 
 from .test_analysis_context import prepare
@@ -237,17 +241,97 @@ def test_the_api_reports_its_retention_period_and_refuses_a_bad_one(monkeypatch)
         create_app(unreachable)
 
 
-def test_worker_cleans_only_deleted_owners_artifacts(session_factory, tmp_path):
+def test_cost_retention_removes_only_expired_costs_from_cleared_runs(session_factory, proposal):
+    expired = full_run(session_factory, proposal, task="Expired costs")
+    mixed = full_run(session_factory, proposal, task="Old and recent costs")
+    retained = full_run(session_factory, proposal, task="Run still in use")
+    empty, _, _ = prepare(session_factory, task_text="Cleared before any model call")
+    age(session_factory, expired, 100)
+    with session_factory.begin() as session:
+        month = month_start(session.scalar(select(func.timezone("UTC", func.now()))))
+        previous = (month - timedelta(days=1)).replace(day=1)
+        cutoff = (previous - timedelta(days=1)).replace(day=1)
+        too_old = (cutoff - timedelta(days=1)).replace(day=1)
+        session.get(Run, retained).requested_by = OWNER + 1
+        mock = Run(task_text="Mock run without an owner")
+        other = Run(workflow_version=WORKFLOW, github_repository_id=42, task_text="Ownerless run")
+        session.add_all([mock, other])
+        session.flush()
+        mock_id, other_id = mock.id, other.id
+        session.execute(
+            update(ModelReservation)
+            .where(ModelReservation.run_id.in_((expired, mixed, retained)))
+            .values(budget_month=too_old)
+        )
+        for budget_month in (cutoff, month):
+            session.add(
+                ModelReservation(
+                    id=uuid4(),
+                    run_id=mixed,
+                    budget_month=budget_month,
+                    request_hash="h" * 64,
+                    model="fixture",
+                    input_tokens=1,
+                    output_tokens=1,
+                    maximum_cost_usd=Decimal("0.40"),
+                )
+            )
+        session.flush()
+        assert expire_inactive_runs(session, 90) == 1
+        assert delete_account(session, OWNER) == 2
+        old_reservations = (
+            count(session, ModelReservation, expired) + count(session, ModelReservation, mixed) - 2
+        )
+        current_cost = monthly_cost(session, month)
+
+    with session_factory() as session:
+        assert prune_cost_ledger(session, 2) == (old_reservations, 2)
+        session.rollback()
+    with session_factory.begin() as session:
+        assert prune_cost_ledger(session, 2) == (old_reservations, 2)
+    with session_factory.begin() as session:
+        for run_id in (expired, empty.id):
+            assert session.get(Run, run_id) is None
+            assert session.get(RunAnalysisContext, run_id) is None
+        assert session.get(RunAnalysisContext, mixed).payload == EMPTY_CONTEXT
+        assert session.scalars(
+            select(ModelReservation.budget_month)
+            .where(ModelReservation.run_id == mixed)
+            .order_by(ModelReservation.budget_month)
+        ).all() == [cutoff, month]
+        assert monthly_cost(session, month) == current_cost == Decimal("0.40")
+        assert session.get(RunAnalysisResult, retained) is not None
+        assert count(session, ModelReservation, retained) > 0
+        assert session.get(Run, mock_id) is not None
+        assert session.get(Run, other_id) is not None
+        assert prune_cost_ledger(session, 2) == (0, 0)
+
+
+def test_cost_retention_is_validated_before_api_startup(monkeypatch):
+    setting = "REFACTRA_COST_RETENTION_MONTHS"
+    monkeypatch.delenv(setting, raising=False)
+    assert cost_retention_months() == 12
+    monkeypatch.setenv(setting, " 2 ")
+    assert cost_retention_months() == 2
+    unreachable = Settings("postgresql+psycopg://unused:unused@127.0.0.1:1/unused")
+    for value, reason in (("1", "at least 2"), ("2.5", "a whole number")):
+        monkeypatch.setenv(setting, value)
+        with pytest.raises(ValueError, match=f"{setting} must be {reason}"):
+            create_app(unreachable)
+
+
+def test_worker_cleans_cleared_and_orphaned_artifacts(session_factory, tmp_path):
     mine, _, _ = prepare(session_factory)
     other, _, _ = prepare(session_factory)
     with session_factory.begin() as session:
         session.get(Run, other.id).requested_by = OWNER + 1
         assert delete_account(session, OWNER) == 1
-    for run in (mine, other):
-        prepared = tmp_path / f"{run.id}-r1"
+    orphaned = uuid4()
+    for run_id in (mine.id, other.id, orphaned):
+        prepared = tmp_path / f"{run_id}-r1"
         prepared.mkdir()
         (prepared / "receipt.json").write_text("receipt")
-        (tmp_path / f"{run.id}.asset").write_bytes(b"asset")
+        (tmp_path / f"{run_id}.asset").write_bytes(b"asset")
     unrelated = tmp_path / f"{mine.id}-review"
     unrelated.touch()
     for _ in range(2):

@@ -30,8 +30,9 @@ function Assert-ServiceImage([string]$service, [string]$expectedImage) {
 
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
-    # Build before Compose selects images. The API, worker, and migrate share one image.
-    docker @compose build api web
+    # Build before Compose selects images. The API, worker, and migrate share one image; the
+    # host worker starts repository test containers from the validation image.
+    docker @compose build api web validation
     if ($LASTEXITCODE -ne 0) { throw 'The local image build failed.' }
     $backendImage = Get-LocalImageId refactra-backend:local
     $webImage = Get-LocalImageId refactra-web:local

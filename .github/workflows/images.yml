@@ -41,11 +41,15 @@ jobs:
             --tag "$registry/refactra-backend:$COMMIT" .
           docker build "${labels[@]}" --file apps/web/Dockerfile \
             --tag "$registry/refactra-web:$COMMIT" .
+          docker build "${labels[@]}" --file services/backend/Dockerfile --target validation \
+            --tag "$registry/refactra-validation:$COMMIT" .
       - name: Check the images start
         run: |
           docker run --rm --entrypoint uv "$REGISTRY/refactra-backend:$COMMIT" \
             run --no-sync python -c "import refactra.api, refactra.worker"
           docker run --rm --entrypoint sh "$REGISTRY/refactra-web:$COMMIT" -c "test -s apps/web/.next/BUILD_ID"
+          docker run --rm --entrypoint /app/.venv/bin/python "$REGISTRY/refactra-validation:$COMMIT" \
+            -I -c "import pytest, flask; from refactra import flask_smoke"
       - name: Push
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -53,4 +57,5 @@ jobs:
           echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker push "$REGISTRY/refactra-backend:$COMMIT"
           docker push "$REGISTRY/refactra-web:$COMMIT"
+          docker push "$REGISTRY/refactra-validation:$COMMIT"
           docker logout ghcr.io
