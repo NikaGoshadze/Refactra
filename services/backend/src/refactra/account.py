@@ -5,13 +5,15 @@ publication targets, run events and queued commands, every session (with its enc
 token) and the user's invite row. The worker removes the user's prepared artifacts.
 
 The shared budget keeps run IDs and model cost records with the account and repository
-fields cleared. Published branches and draft pull requests belong to the GitHub repository.
+fields cleared until cost retention removes them. Published branches and draft pull requests
+belong to the GitHub repository.
 """
 
 import os
 import re
 import shutil
 import stat
+from datetime import date
 from pathlib import Path
 from time import time
 from uuid import UUID
@@ -19,7 +21,7 @@ from uuid import UUID
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -28,6 +30,7 @@ from refactra.diagnostics import workflow_log
 from refactra.github_auth import GitHubOAuthConfig
 from refactra.models import (
     AuthSession,
+    ModelReservation,
     Run,
     RunAnalysisContext,
     RunAnalysisResult,
@@ -42,6 +45,7 @@ from refactra.models import (
 )
 from refactra.repository_analysis_worker import WORKFLOW
 from refactra.session_routes import is_trusted_mutation
+from refactra.usage_limits import month_start
 
 EMPTY_CONTEXT = {"schema_version": "analysis-context-v1"}
 ACCOUNT_LOCK = 72341003  # Shared with run submission.
@@ -193,6 +197,57 @@ def expire_inactive_runs(session: Session, days: int) -> int:
     return len(run_ids)
 
 
+COST_RETENTION_ENV = "REFACTRA_COST_RETENTION_MONTHS"
+MIN_COST_RETENTION_MONTHS = 2
+
+
+def cost_retention_months() -> int:
+    raw = os.getenv(COST_RETENTION_ENV, "").strip()
+    try:
+        months = int(raw) if raw else 12
+    except ValueError:
+        raise ValueError(f"{COST_RETENTION_ENV} must be a whole number of months.") from None
+    if months < MIN_COST_RETENTION_MONTHS:
+        raise ValueError(
+            f"{COST_RETENTION_ENV} must be at least {MIN_COST_RETENTION_MONTHS} months."
+        )
+    return months
+
+
+def prune_cost_ledger(session: Session, months: int) -> tuple[int, int]:
+    """Remove expired reservations and empty run stubs in the caller's transaction."""
+    month = month_start(session.scalar(select(func.timezone("UTC", func.now()))))
+    months_since_year_one = (month.year - 1) * 12 + month.month - 1
+    cutoff_index = max(0, months_since_year_one - max(0, months))
+    year, month_index = divmod(cutoff_index, 12)
+    cutoff = date(year + 1, month_index + 1, 1)
+
+    # Owned runs still need their reservations for per-run limits, replay protection and
+    # saved results. Owner zero alone also matches mock and benchmark runs.
+    cleared = select(Run.id).where(
+        Run.workflow_version == WORKFLOW,
+        Run.requested_by == 0,
+        Run.github_repository_id == 0,
+        Run.base_branch == "deleted",
+        Run.status == "FAILED",
+    )
+    reservations = session.execute(
+        delete(ModelReservation).where(
+            ModelReservation.budget_month < cutoff,
+            ModelReservation.run_id.in_(cleared),
+        )
+    ).rowcount
+    has_costs = select(ModelReservation.id).where(ModelReservation.run_id == Run.id).exists()
+    empty_stubs = session.scalars(cleared.where(~has_costs).with_for_update(skip_locked=True)).all()
+    if empty_stubs:
+        # Clearing a run already deleted its other children. Delete the context before the run.
+        session.execute(
+            delete(RunAnalysisContext).where(RunAnalysisContext.run_id.in_(empty_stubs))
+        )
+        session.execute(delete(Run).where(Run.id.in_(empty_stubs)))
+    return reservations, len(empty_stubs)
+
+
 ARTIFACT_NAME = re.compile(
     r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-r[1-9][0-9]*|\.asset)"
 )
@@ -232,7 +287,7 @@ def _artifacts(root: Path) -> list[tuple[Path, str]]:
 
 
 def clean_deleted_artifacts(session_factory, directory: Path) -> None:
-    """Reconcile the worker's own artifact root against committed account deletions.
+    """Remove artifacts for cleared runs, including stubs already removed by cost retention.
 
     Only the runs that still have artifacts are looked up, so the cost follows the size of the
     artifact directory rather than every run ever deleted.
@@ -242,20 +297,19 @@ def clean_deleted_artifacts(session_factory, directory: Path) -> None:
     if not present:
         return
     with session_factory() as session:
-        deleted = set(
+        keep = set(
             map(
                 str,
                 session.scalars(
                     select(Run.id).where(
                         Run.id.in_({UUID(run_id) for _, run_id in present}),
-                        Run.workflow_version == WORKFLOW,
-                        Run.requested_by == 0,
+                        or_(Run.workflow_version != WORKFLOW, Run.requested_by != 0),
                     )
                 ),
             )
         )
     for item, run_id in present:
-        if run_id in deleted:
+        if run_id not in keep:
             _remove_artifact(root, item, run_id)
 
 
