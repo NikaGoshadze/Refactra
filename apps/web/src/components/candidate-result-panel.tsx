@@ -6,8 +6,7 @@ import { request } from "@/lib/api";
 import { similarTaskHref } from "@/lib/similar-task";
 import { nextUnchanged, pollDelay } from "@/lib/polling";
 import {
-  ArrowRightIcon, CheckCircleFillIcon, GitBranchIcon, GitPullRequestDraftIcon, LinkExternalIcon, SkipIcon, SyncIcon,
-  XCircleFillIcon,
+  AlertIcon, ArrowRightIcon, CheckCircleFillIcon, GitBranchIcon, GitPullRequestDraftIcon, LinkExternalIcon, SkipIcon, SyncIcon,
 } from "@primer/octicons-react";
 import { DiffView } from "@/components/diff-view";
 import { RiskyLines } from "@/components/risky-lines";
@@ -109,6 +108,10 @@ function SimilarTaskLink({ runId }: { runId: string }) {
     return () => controller.abort();
   }, [runId]);
   return href && <p className="similar-task"><Link className="repository-check" href={href}>Start a similar task</Link></p>;
+}
+
+export function FailedChecksNotice() {
+  return <p className="repair-reason" role="status">Some checks failed. Review the output and diff before approving publication.</p>;
 }
 
 export function CandidateResultPanel({ runId }: { runId: string }) {
@@ -263,7 +266,8 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
     waivers.find((waiver) => waiver.check_index === index && waiver.check_id === checkId);
   // Required checks that could not run block publication until the owner waives each one.
   const unwaived = result?.validation.filter((check, index) =>
-    check.required && check.status !== "PASSED" && !waiverFor(index, check.check_id)).length ?? 0;
+    check.required && check.status === "UNAVAILABLE" && !waiverFor(index, check.check_id)).length ?? 0;
+  const hasFailedChecks = result?.validation.some((check) => check.status === "FAILED");
   const canWaive = status === "idle" && Boolean(target) && !result?.publication_approval && !publication;
   const activity = status && status !== "failed" && status !== "idle" ? activeMessages[status] : null;
   return (
@@ -296,6 +300,7 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
 
         <div className="plan-section">
           <h4>Checks</h4>
+          {hasFailedChecks && <FailedChecksNotice />}
           <ul className="plan-rows">{result.validation.map((check, index) => {
             const waiver = waiverFor(index, check.check_id);
             const reasonId = `waiver-reason-${index}`;
@@ -303,10 +308,10 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
             return <li key={index}>
               <div className="plan-row-head">
                 {passed ? <CheckCircleFillIcon size={16} className="tone-success" aria-hidden="true" />
-                  : check.status === "FAILED" ? <XCircleFillIcon size={16} className="tone-danger" aria-hidden="true" />
+                  : check.status === "FAILED" ? <AlertIcon size={16} className="tone-attention" aria-hidden="true" />
                   : <SkipIcon size={16} className="tone-attention" aria-hidden="true" />}
                 <code className="inline-code">{check.check_id}</code>
-                <span className={`label ${passed ? "label-success" : check.status === "FAILED" ? "label-danger" : "label-attention"}`}>
+                <span className={`label ${passed ? "label-success" : "label-attention"}`}>
                   {check.status.charAt(0) + check.status.slice(1).toLowerCase()}</span>
                 <span className="plan-muted">{check.required ? "Required" : "Optional"}
                   {check.exit_code !== null && <> · exit code {check.exit_code}</>}</span>

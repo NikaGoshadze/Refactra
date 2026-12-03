@@ -233,6 +233,29 @@ test("opens, revises, and approves a saved plan", async ({ page, authProxy }) =>
   await expect(plan).toHaveCount(0);
 });
 
+test("a failed check keeps the diff reviewable and publication available", async ({ page }, testInfo) => {
+  const failed = { ...RESULT, validation: [{ ...RESULT.validation[0], required: true,
+    status: "FAILED", exit_code: 1, output: "AssertionError: expected 140, got 90" }] };
+  await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({ json: { ...PLAN, approval: { revision: 1 } } }));
+  await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({
+    json: { status: "idle", message: null, result: failed },
+  }));
+  await page.getByText("Open a saved run", { exact: true }).click();
+  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
+  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  const result = page.getByRole("region", { name: "Candidate result" });
+  await expect(result.getByText("Some checks failed.", { exact: false })).toBeVisible();
+  await expect(result.getByText("Failed", { exact: true })).toBeVisible();
+  await result.getByText("Show output", { exact: true }).first().click();
+  await expect(result.getByText("AssertionError: expected 140, got 90")).toBeVisible();
+  await expect(result.getByRole("table", { name: "Changes to src/cart.py" })).toBeVisible();
+  await expect(result.getByRole("button", { name: "Approve publication" })).toBeEnabled();
+  await expect(result.getByRole("button", { name: "Waive check 1" })).toHaveCount(0);
+  await result.screenshot({ path: testInfo.outputPath("candidate-diff-failed-check-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await result.screenshot({ path: testInfo.outputPath("candidate-diff-failed-check-mobile.png") });
+});
+
 test("an unavailable required check must be waived before publication approval", async ({ authProxy, page }) => {
   const reason = "Lock image needs network; tested manually.";
   const unavailable = { ...RESULT, publication_waivers: [], validation: [{ ...RESULT.validation[0],

@@ -29,6 +29,7 @@ from refactra.repository_analysis_worker import (
 )
 from refactra.repository_candidate import (
     VALIDATE_CANDIDATE,
+    VALIDATION_FALLBACK_SUFFIX,
     VALIDATION_REPAIR_EVENT,
     VALIDATION_REPAIR_SUFFIX,
     candidate_attempt_ids,
@@ -170,6 +171,8 @@ def process_candidate_validation(
                 expected_key = candidate_validation_key(
                     run_id, plan.revision, plan.sha256, generated.reservation_id
                 )
+                if key == expected_key + VALIDATION_FALLBACK_SUFFIX:
+                    expected_key = key
                 candidate = CandidatePatch.model_validate_json(generated.document)
             if key != expected_key:
                 raise CandidatePatchError("A matching generated candidate is required.")
@@ -195,16 +198,23 @@ def process_candidate_validation(
                     for check in checks
                 ],
             )
-            if blocks_candidate(checks):
+            repair_detail = _failed_check_detail(checks)
+            blocked = blocks_candidate(checks, allow_failed=True)
+            if blocked:
                 code = "candidate_checks_failed"
-                detail = _failed_check_detail(checks)
+                detail = repair_detail
             with session_factory.begin() as session:
                 command = _claimed_command(session, command_id, worker_id)
                 if command is None or command.attempts != attempt:
                     return False
-                if detail and reservation_id and not key.endswith(VALIDATION_REPAIR_SUFFIX):
+                if (
+                    not blocked
+                    and repair_detail
+                    and reservation_id
+                    and not key.endswith((VALIDATION_REPAIR_SUFFIX, VALIDATION_FALLBACK_SUFFIX))
+                ):
                     _queue_validation_repair(
-                        session, command, plan.revision, reservation_id, detail
+                        session, command, plan.revision, reservation_id, repair_detail
                     )
                     return True
                 result = save_validated_candidate(session, run_id, candidate, diff, checks)

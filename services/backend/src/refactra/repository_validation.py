@@ -217,16 +217,21 @@ def _pytest_file(path: str) -> bool:
     return file.suffix == ".py" and (file.stem.startswith("test_") or file.stem.endswith("_test"))
 
 
-def blocks_candidate(checks: list[ValidationResult]) -> bool:
+def blocks_candidate(checks: list[ValidationResult], *, allow_failed: bool = False) -> bool:
     # candidate_checks always puts the built-in verification last.
     if not checks or checks[-1].status != "PASSED":
         return True
     return any(
         check.required
-        and (
-            (check.exit_code is not None or not check.reason)
-            if check.status == "UNAVAILABLE"
-            else (check.status != "PASSED" or check.exit_code != 0 or check.reason is not None)
+        and not (
+            (check.status == "UNAVAILABLE" and check.exit_code is None and check.reason)
+            or (check.status == "PASSED" and check.exit_code == 0 and check.reason is None)
+            or (
+                allow_failed
+                and check.status == "FAILED"
+                and check.exit_code not in (None, 0)
+                and check.reason is None
+            )
         )
         for check in checks
     )
@@ -518,10 +523,10 @@ def _validate_check(
                 raise RepositoryValidationError("The validation container did not finish normally.")
             exit_code = state["ExitCode"]
         text = output.decode("utf-8", errors="replace")
-        unavailable = None
-        if check.check_id == FLASK_CHECK and exit_code == NO_ROUTE_REQUESTS:
+        unavailable = reason
+        if reason is None and check.check_id == FLASK_CHECK and exit_code == NO_ROUTE_REQUESTS:
             unavailable = "The tests did not send a request to a changed Flask route."
-        elif check.check_id in _PYTHON_CHECKS:
+        elif reason is None and check.check_id in _PYTHON_CHECKS:
             unavailable = python_unavailable_reason(exit_code, text, declared)
         if unavailable:
             return ValidationResult(

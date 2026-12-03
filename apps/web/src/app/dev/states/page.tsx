@@ -1,4 +1,5 @@
-import { CheckCircleFillIcon, GitPullRequestDraftIcon, MarkGithubIcon } from "@primer/octicons-react";
+import { AlertIcon, CheckCircleFillIcon, GitPullRequestDraftIcon, MarkGithubIcon } from "@primer/octicons-react";
+import { FailedChecksNotice } from "@/components/candidate-result-panel";
 import { DiffView } from "@/components/diff-view";
 import { RiskyLines } from "@/components/risky-lines";
 import { HistoryFiltersPreview } from "@/components/run-history";
@@ -141,6 +142,19 @@ export default function StatesPage() {
     <section className="repository-card" aria-labelledby="diff-preview">
       <h2 id="diff-preview">Candidate diff</h2>
       <DiffView diff={review} />
+    </section>
+    <section className="repository-card" aria-labelledby="failed-check-preview">
+      <h2 id="failed-check-preview">Candidate with a failed check</h2>
+      <FailedChecksNotice />
+      <ul className="plan-rows"><li>
+        <div className="plan-row-head">
+          <AlertIcon size={16} className="tone-attention" aria-hidden="true" />
+          <code className="inline-code">python.pytest</code>
+          <span className="label label-attention">Failed</span>
+          <span className="plan-muted">Required · exit code 1</span>
+        </div>
+        <details className="check-output"><summary>Show output</summary><pre>AssertionError: expected 140, got 90</pre></details>
+      </li></ul>
     </section>
     <section className="repository-card" aria-labelledby="risky-preview">
       <h2 id="risky-preview">Lines to read before approving</h2>
