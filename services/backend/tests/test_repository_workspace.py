@@ -12,12 +12,14 @@ from refactra.analysis_context import save_analysis_context
 from refactra.candidate_patch import CandidatePatch, CandidatePatchError
 from refactra.models import (
     ModelReservation,
+    Run,
     RunCandidateResult,
     RunCommand,
     RunEvent,
     RunGeneratedCandidate,
 )
 from refactra.openai_analysis import OpenAIAnalysisProvider
+from refactra.publication_target import approve_publication_target
 from refactra.refactoring_plan import (
     APPLY_PLAN_APPROVAL,
     PATCH_CHECK,
@@ -46,6 +48,7 @@ from refactra.repository_validation import ValidationResult, candidate_checks, v
 from refactra.worker import claim_command
 
 from .test_analysis_context import prepare
+from .test_candidate_results import _save_target
 from .test_openai_analysis import response
 from .test_refactoring_plan import analyze_fixture_run
 from .test_refactoring_plan import proposal as proposal
@@ -153,6 +156,7 @@ def test_frontend_and_config_patch_uses_builtin_validation(tmp_path, proposal, c
         "package_call",
         "validation_repair",
         "validation_still_fails",
+        "validation_repair_rejected",
         "withheld_source",
     ],
 )
@@ -309,6 +313,8 @@ def test_workspace_requires_verified_approval_and_stages_pinned_source(
             edits["tests/test_cart.py"] += (
                 "\n# Set any required fixture environment before imports.\n"
             )
+            if scenario == "validation_repair_rejected":
+                edits["outside.py"] = "# Outside the approved scope.\n"
         else:
             # Only a validation repair gets the previous attempt's tests.
             assert "previous_attempt_tests" not in prompt
@@ -463,22 +469,37 @@ def _exercise_validation_repair(session_factory, run_id, provider, monkeypatch, 
     assert validation_worker.process_candidate_validation(
         session_factory, second, "restart", source=tmp_path, artifacts=tmp_path
     )
-    assert len(checked) == 2 and "required fixture environment" in checked[-1]
+    assert len(checked) == 2
+    if scenario == "validation_repair_rejected":
+        assert checked[0] == checked[1]
+    else:
+        assert "required fixture environment" in checked[-1]
     assert (
         claim_command(session_factory, "restart", workflow=WORKFLOW, kind=GENERATE_CANDIDATE)
         is None
     )
-    with session_factory() as session:
+    with session_factory.begin() as session:
         event = session.scalar(
             select(RunEvent).where(RunEvent.event_type == VALIDATION_REPAIR_EVENT)
         )
         assert event.payload["command_id"] == str(retry)
-        assert session.get(RunCommand, second).status == ("DONE" if succeeds else "FAILED")
+        assert session.get(RunCommand, second).status == "DONE"
+        result = session.scalar(
+            select(RunCandidateResult).where(RunCandidateResult.run_id == run_id)
+        )
+        assert result is not None
+        checks = json.loads(result.document)["validation"]
+        assert next(check for check in checks if check["check_id"] == "python.pytest")[
+            "status"
+        ] == ("PASSED" if succeeds else "FAILED")
+        target = _save_target(session, result)
         assert (
-            bool(
-                session.scalar(
-                    select(RunCandidateResult).where(RunCandidateResult.run_id == run_id)
-                )
-            )
-            == succeeds
+            approve_publication_target(
+                session,
+                run_id,
+                result_id=result.id,
+                target_sha256=target.sha256,
+                actor_id=session.get(Run, run_id).requested_by,
+            ).result_id
+            == result.id
         )

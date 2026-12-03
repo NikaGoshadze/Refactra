@@ -53,6 +53,7 @@ class CandidateReplyRejected(CandidatePatchError):
 AttemptMode = Literal["initial", "repair", "operator", "validation_repair"]
 VALIDATION_REPAIR_EVENT = "CANDIDATE_VALIDATION_REPAIR_QUEUED"
 VALIDATION_REPAIR_SUFFIX = ":validation-repair"
+VALIDATION_FALLBACK_SUFFIX = ":validation-fallback"
 _ATTEMPT_PREFIXES = {
     "initial": "repository:candidate:v1",
     "repair": "repository:candidate:retry:v1",
@@ -401,13 +402,30 @@ def process_repository_candidate(
         command = _claimed_command(session, command_id, worker_id)
         if command is None or command.attempts != attempt:
             return False
+        event_type = "CANDIDATE_GENERATION_FAILED" if error_code else "CANDIDATE_GENERATED"
         command.status = "FAILED" if error_code else "DONE"
+        if error_code and repair is not None:
+            original = session.get(RunGeneratedCandidate, run_id)
+            if original is not None and str(original.reservation_id) == repair.get(
+                "reservation_id"
+            ):
+                # Review the original patch if the repair could not replace it.
+                session.add(
+                    RunCommand(
+                        run_id=run_id,
+                        kind=VALIDATE_CANDIDATE,
+                        dedupe_key=validation_command_key(run_id, plan.revision)
+                        + VALIDATION_FALLBACK_SUFFIX,
+                    )
+                )
+                command.status = "DONE"
+                event_type = "CANDIDATE_VALIDATION_REPAIR_SKIPPED"
         command.completed_at = session.scalar(select(func.now()))
         command.lease_until = None
         session.add(
             RunEvent(
                 run_id=run_id,
-                event_type="CANDIDATE_GENERATION_FAILED" if error_code else "CANDIDATE_GENERATED",
+                event_type=event_type,
                 payload={
                     "command_id": str(command_id),
                     **({"code": error_code} if error_code else {}),

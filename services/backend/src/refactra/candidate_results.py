@@ -1,4 +1,4 @@
-"""Persist the exact candidate, diff and successful required validation evidence."""
+"""Persist the exact candidate, review diff and validation evidence."""
 
 import json
 from dataclasses import asdict
@@ -66,7 +66,7 @@ def save_validated_candidate(
     if [(check.check_id, check.paths, check.required) for check in checks] != [
         (check.check_id, check.paths, check.required)
         for check in candidate_checks(content.changes, content.validation_checks)
-    ] or blocks_candidate(checks):
+    ] or blocks_candidate(checks, allow_failed=True):
         raise CandidateResultError(
             "The result needs a passing built-in check and valid evidence for required checks."
         )

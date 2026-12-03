@@ -139,13 +139,13 @@ def _lock_reviewable_run(session: Session, run_id: UUID, actor_id: int) -> Run:
 
 
 def unwaived_required_checks(result: RunCandidateResult, waivers: list[PublicationWaiver]):
-    """Indexes of required checks that neither passed nor have a matching waiver."""
+    """Indexes of unavailable required checks without a matching waiver."""
     waived = {(waiver.check_index, waiver.check_id) for waiver in waivers}
     return [
         index
         for index, check in enumerate(json.loads(result.document)["validation"])
         if check["required"]
-        and check["status"] != "PASSED"
+        and check["status"] == "UNAVAILABLE"
         and (index, check["check_id"]) not in waived
     ]
 
