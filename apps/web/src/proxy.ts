@@ -3,7 +3,7 @@ import { signInPath } from "@/lib/navigation";
 
 const SESSION_COOKIES = ["refactra_session", "__Host-refactra_session"];
 // App pages that need a session; other pages are public.
-const PROTECTED = /^\/(?:history|waitlist|runs(?:\/.*)?)?$/;
+const PROTECTED = /^\/(?:history|waitlist(?:\/review)?|runs(?:\/.*)?)?$/;
 
 /**
  * The Content-Security-Policy for one page response. Scripts run only with this response's

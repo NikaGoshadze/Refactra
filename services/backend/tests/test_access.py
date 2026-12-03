@@ -167,3 +167,41 @@ def test_session_status_reports_access(session_factory, database, monkeypatch):
             assert client.get("/api/v1/usage").status_code == (
                 200 if expected == "allowed" else 403
             )
+
+
+@pytest.mark.parametrize("decision,expected", [("approve", "invited"), ("decline", "removed")])
+def test_only_an_owner_can_confirm_the_current_waitlist_entry(
+    decision, expected, session_factory, database, monkeypatch
+):
+    monkeypatch.setenv("REFACTRA_ALLOWED_GITHUB_USER_IDS", str(OWNER))
+    origin = "http://localhost:3000"
+    monkeypatch.setenv("REFACTRA_GITHUB_CALLBACK_URL", f"{origin}/api/v1/auth/github/callback")
+    add(session_factory, GUEST, "waitlisted")
+    with session_factory.begin() as session:
+        owner = issue_session(session, GitHubIdentity(OWNER, "owner"))
+        guest = issue_session(session, GitHubIdentity(GUEST, "guest"))
+    path = f"/api/v1/waitlist/{GUEST}/review"
+    headers = {"Origin": origin, "X-Refactra-CSRF": "1"}
+    with TestClient(create_app(Settings("unused"), database)) as client:
+        assert client.get(path).status_code == 401
+        client.cookies.set("refactra_session", owner)
+        opened = client.get(f"{path}?decision={decision}")
+        assert opened.status_code == 200
+        assert opened.headers["Cache-Control"] == "no-store"
+        assert opened.json()["status"] == "waitlisted"
+        assert status(session_factory, GUEST) == "waitlisted"
+        choice = {"decision": decision, "requested_at": opened.json()["requested_at"]}
+
+        client.cookies.set("refactra_session", guest)
+        assert client.get(path).status_code == 403
+        assert client.post(path, json=choice, headers=headers).status_code == 403
+        client.cookies.set("refactra_session", owner)
+        assert client.post(path, json=choice).status_code == 403
+        stale = {**choice, "requested_at": "2000-01-01T00:00:00Z"}
+        assert client.post(path, json=stale, headers=headers).status_code == 409
+        assert status(session_factory, GUEST) == "waitlisted"
+        decided = client.post(path, json=choice, headers=headers)
+        assert decided.status_code == 200
+        assert decided.json() == {**opened.json(), "status": expected}
+        assert status(session_factory, GUEST) == expected
+        assert client.post(path, json=choice, headers=headers).status_code == 409

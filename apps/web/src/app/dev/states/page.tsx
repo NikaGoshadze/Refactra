@@ -5,6 +5,7 @@ import { RiskyLines } from "@/components/risky-lines";
 import { HistoryFiltersPreview } from "@/components/run-history";
 import { ActionLabel, FilePath, RichText, SimpleMarkdown } from "@/components/rich-text";
 import { IdChip, Spinner, StageList, Working } from "@/components/working";
+import { WaitlistReviewCard } from "@/components/waitlist-review";
 import { WorkspaceAllowance } from "@/components/workspace-sidebar";
 import { WorkspaceSteps } from "@/components/workspace-steps";
 import { notFound } from "next/navigation";
@@ -77,6 +78,13 @@ export default function StatesPage() {
     <section className="repository-card" aria-labelledby="history-preview">
       <h2 id="history-preview">History filters</h2>
       <HistoryFiltersPreview />
+    </section>
+    <section aria-labelledby="waitlist-review-preview">
+      <h2 id="waitlist-review-preview">Waitlist review</h2>
+      {(["waitlisted", "invited", "removed"] as const).map((status) => (
+        <WaitlistReviewCard key={status}
+          entry={{ github_login: "octocat", requested_at: "2026-12-03T12:00:00Z", status }} />
+      ))}
     </section>
     <section className="repository-card" aria-labelledby="steps-preview">
       <h2 id="steps-preview">Workspace steps</h2>

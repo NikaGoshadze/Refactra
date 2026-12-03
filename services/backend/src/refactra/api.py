@@ -29,6 +29,7 @@ from refactra.schemas import EventPage, EventRead, MockRunCreate, MockRunRead
 from refactra.session_routes import create_session_router
 from refactra.usage_limits import create_usage_router
 from refactra.user_repository_routes import create_user_repository_router
+from refactra.waitlist_review import create_waitlist_review_router
 from refactra.worker_health import (
     ANALYSIS_WORKER_MODES,
     PUBLICATION_WORKER_MODES,
@@ -82,6 +83,7 @@ def create_app(
     app.include_router(create_usage_router(session_factory))
     app.include_router(create_github_webhook_router(session_factory))
     app.include_router(create_account_router(session_factory))
+    app.include_router(create_waitlist_review_router(session_factory))
 
     @app.exception_handler(HTTPException)
     async def http_error(_, exc: HTTPException):

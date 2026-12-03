@@ -596,6 +596,8 @@ docker compose exec api uv run --no-sync python -m refactra.access remove octoca
 docker compose exec api uv run --no-sync python -m refactra.access list
 ```
 
+Owners can also review a waitlist entry in the browser at `/waitlist/review?user=12345`, using the numeric ID shown by the waitlist command. Sign in with an owner account and confirm **Approve access** or **Decline request**. Declining records the same access restriction as the `remove` command. Opening a review link only displays the request.
+
 ### Usage limits
 
 The owner pays for model usage, so these settings cap spending. Days and months are UTC.
