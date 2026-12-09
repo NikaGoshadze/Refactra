@@ -15,7 +15,9 @@ You can return to the run and pick up where you left off from **History**.
 
 ## Demo
 
-[![Watch a one-minute video tour of Refactra](https://gitdiagram.com/api/video/file?username=nikagoshadze&repo=refactra&format=poster)](https://gitdiagram.com/nikagoshadze/refactra/video)
+https://github.com/user-attachments/assets/089292ec-1fef-4e00-9b43-c86e5bd9f420
+
+[Open the one-minute tour on GitDiagram](https://gitdiagram.com/nikagoshadze/refactra/video).
 
 A verified run extracted `summary_lines` from the AI-Hub pizza chatbot and preserved its Georgian output. The worker completed the queued workflow, offline tests passed, and the draft [pull request #4](https://github.com/NikaGoshadze/AI-Hub/pull/4) was published and merged.
 
