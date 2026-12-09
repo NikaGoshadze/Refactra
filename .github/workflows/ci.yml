@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  repository_dispatch:
+    types: [dependabot-merged]
 
 permissions:
   contents: read
@@ -96,6 +98,9 @@ jobs:
       - name: ShellCheck deploy scripts
         working-directory: .
         run: shellcheck deploy/*.sh
+      - name: Test the Dependabot merge policy
+        working-directory: .
+        run: python3 -m unittest discover -s .github/scripts
       - name: Pytest against PostgreSQL
         run: uv run --no-sync pytest -q
 
@@ -280,7 +285,7 @@ jobs:
   publish:
     name: Build and push images
     needs: [changes, backend, web, docker]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
