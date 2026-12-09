@@ -11,5 +11,5 @@
     "typecheck": "npm run typecheck --workspace @refactra/web",
     "test:e2e": "playwright test"
   },
-  "devDependencies": { "@playwright/test": "^1.56.0" }
+  "devDependencies": { "@playwright/test": "^1.65.2" }
 }
