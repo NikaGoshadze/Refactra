@@ -170,6 +170,10 @@ The on-demand live workflow test costs model tokens and creates a draft pull req
 
 It is never part of normal CI or `npm run test:e2e`.
 
+### Dependabot updates
+
+Dependabot can merge a stable patch to FastAPI, pytest, or Ruff after full PR CI passes against current `main`. The update must change only that package and its release artifacts in `services/backend/uv.lock`. Other updates stay in the PR queue for review. Add a custom label such as `hold` to keep an eligible PR open for manual review. GitHub runs main CI after an automated merge so the release images are published.
+
 ## Development
 
 Backend development outside Docker requires Python 3.12 and uv:
