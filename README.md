@@ -19,8 +19,6 @@ https://github.com/user-attachments/assets/089292ec-1fef-4e00-9b43-c86e5bd9f420
 
 [Open the one-minute tour on GitDiagram](https://gitdiagram.com/nikagoshadze/refactra/video).
 
-A verified run extracted `summary_lines` from the AI-Hub pizza chatbot and preserved its Georgian output. The worker completed the queued workflow, offline tests passed, and the draft [pull request #4](https://github.com/NikaGoshadze/AI-Hub/pull/4) was published and merged.
-
 ## Run locally
 
 Install Docker Desktop with Linux containers, then run from the repository root:
