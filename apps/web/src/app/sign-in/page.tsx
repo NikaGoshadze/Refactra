@@ -44,12 +44,12 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
         <Link className="signin-privacy" href="/privacy">Privacy</Link>
       </header>
       <main className="signin-grid">
-        <section className="signin-pitch" aria-labelledby="signin-title">
-          <h1 id="signin-title">Refactoring you review before it reaches GitHub.</h1>
+        <h1 className="signin-title">Refactoring you review before it reaches GitHub.</h1>
+        <SignInCard next={target} />
+        <div className="signin-example">
           <Flow />
           <BeforeAfter />
-        </section>
-        <SignInCard next={target} />
+        </div>
       </main>
     </div>
   );

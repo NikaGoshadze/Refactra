@@ -4,7 +4,7 @@ Refactra helps you turn a small refactoring task into a GitHub draft pull reques
 
 ## How it works
 
-1. **Sign in with GitHub.** If you haven't been invited yet, you'll see the waitlist.
+1. **Sign in with GitHub.** On phones, the sign-in card is directly below the headline. If you haven't been invited yet, you'll see the waitlist.
 2. **Choose a repository and branch.** If needed, install the Refactra GitHub App on a repository you can write to.
 3. **Describe the change.** Say what to refactor and what behavior to preserve, then select **Generate plan**.
 4. **Review the plan.** Check which files Refactra proposes to change and how it will verify the work. Request changes if needed, then approve the plan revision.

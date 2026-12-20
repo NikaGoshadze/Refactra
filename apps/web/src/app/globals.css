@@ -201,10 +201,17 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 /* Sign-in page (Concept A): an example before/after on the left, GitHub-only sign-in on the right. */
 .signin-top { display: flex; align-items: center; justify-content: space-between; height: 72px; border-bottom: 1px solid var(--border-muted); }
 .signin-privacy { color: var(--muted); font-size: 13px; font-weight: 600; }
-.signin-grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 56px; align-items: start; padding: 64px 0 72px; }
-.signin-pitch h1 { font-size: clamp(32px, 3.4vw, 44px); letter-spacing: -1.2px; max-width: 640px; margin-bottom: 18px; }
+.signin-grid {
+  display: grid;
+  grid-template: "title card" auto "example card" 1fr / minmax(0, 1fr) 380px;
+  column-gap: 56px;
+  align-items: start;
+  padding: 64px 0 72px;
+}
+.signin-title { grid-area: title; font-size: clamp(32px, 3.4vw, 44px); letter-spacing: -1.2px; max-width: 640px; margin-bottom: 18px; }
+.signin-example { grid-area: example; }
 .signin-copy { max-width: 600px; margin: 0 0 32px; color: var(--muted); font-size: 16px; line-height: 1.65; }
-.signin-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-large); padding: 28px; }
+.signin-card { grid-area: card; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-large); padding: 28px; }
 .signin-card h2 { font-size: 20px; font-weight: 600; margin: 0 0 8px; }
 .signin-card-copy { margin: 0 0 20px; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .signin-button { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding: 11px 16px; border: 1px solid rgba(240, 246, 252, 0.1); border-radius: var(--radius); background: var(--green); color: #fff; font-size: 15px; font-weight: 600; }
@@ -220,7 +227,7 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 .signin-note a:hover, .waitlist-card a:hover { text-decoration: underline; }
 
 /* How it works: a small job graph in the style of GitHub Actions. */
-.signin-flow { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; margin: 8px 0 28px; padding: 0; }
+.signin-flow { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; margin: 0 0 28px; padding: 0; }
 .signin-flow li { min-width: 0; }
 .flow-node { position: relative; display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 .flow-node svg { flex-shrink: 0; color: var(--muted); }
@@ -240,7 +247,7 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 .wipe-layer { grid-area: 1 / 1; position: relative; isolation: isolate; min-width: 0; background: var(--canvas); }
 .wipe-after { clip-path: inset(0 0 0 var(--split)); }
 .wipe-code { margin: 0; padding: 8px 0 36px; overflow: hidden; font: 13px/20px var(--font-mono); }
-.wipe-line { display: block; padding: 0 16px; white-space: pre; }
+.wipe-line { display: block; padding: 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .wipe-del { background: rgba(248, 81, 73, 0.1); }
 .wipe-add { background: rgba(46, 160, 67, 0.15); }
 .wipe-tag { position: absolute; bottom: 8px; z-index: 1; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 11px; font-weight: 600; }
@@ -265,8 +272,12 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 .waitlist-card p { margin: 0 0 12px; color: var(--muted); font-size: 14px; line-height: 1.6; }
 .waitlist-card strong { color: var(--fg); }
 
-@media (max-width: 960px) { .signin-grid { grid-template-columns: 1fr; gap: 32px; padding: 40px 0 48px; } .signin-card { max-width: 480px; } }
-@media (max-width: 760px) { .signin-flow { grid-template-columns: 1fr; gap: 12px; } .signin-flow li { display: flex; align-items: center; gap: 12px; } .signin-flow .flow-node { flex: 1; } .signin-flow li:not(:last-child) .flow-node::after { top: 100%; left: 20px; width: 1px; height: 13px; } .flow-approve { margin-top: 0; white-space: nowrap; } .signin-card { padding: 22px; } .waitlist-card { margin: 32px 0; padding: 22px; } .wipe-file, .wipe-results { padding-left: 12px; padding-right: 12px; } .wipe-code { font-size: 11px; line-height: 18px; } .wipe-line { padding: 0 12px; } }
+@media (max-width: 960px) {
+  .signin-grid { grid-template: "title" "card" "example" / minmax(0, 1fr); row-gap: 24px; padding: 40px 0 48px; }
+  .signin-title { margin-bottom: 0; }
+  .signin-card { max-width: 480px; }
+}
+@media (max-width: 760px) { .signin-flow { grid-template-columns: 1fr; gap: 12px; } .signin-flow li { display: flex; align-items: center; gap: 12px; } .signin-flow .flow-node { flex: 1; } .signin-flow li:not(:last-child) .flow-node::after { top: 100%; left: 20px; width: 1px; height: 13px; } .flow-approve { margin-top: 0; white-space: nowrap; } .signin-card { padding: 22px; } .waitlist-card { margin: 32px 0; padding: 22px; } .wipe-file, .wipe-results { padding-left: 12px; padding-right: 12px; } .wipe-code { font-size: 11px; line-height: 18px; } }
 
 /* ---- Workspace (D4) ---- */
 .workspace { position: relative; }

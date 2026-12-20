@@ -9,7 +9,7 @@ async function signIn(context: import("@playwright/test").BrowserContext, origin
   await context.addCookies([{ name: "refactra_session", value, url: origin, httpOnly: true }]);
 }
 
-test("the sign-in page shows an example before and after and a GitHub-only card at both widths", async ({ page, authProxy }, testInfo) => {
+test("the sign-in page shows an example before and after and a GitHub-only card", async ({ page, authProxy }, testInfo) => {
   // Reduced motion shows the finished wipe at once, so screenshots are stable.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -32,11 +32,26 @@ test("the sign-in page shows an example before and after and a GitHub-only card 
   await expect(example.locator(".wipe-stage")).toHaveAttribute("style", /--split: ?100%/);
   await page.keyboard.press("Home");
   await expect(split).toHaveValue("0");
-  await page.setViewportSize({ width: 390, height: 844 });
-  // The page never scrolls sideways on phones.
-  await expect(example).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath("sign-in-mobile.png"), fullPage: true });
+});
+
+test("the GitHub button is in view and both code layers fit on narrow phones", async ({ page, authProxy }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const width of [320, 360, 390]) {
+    await test.step(`${width} × 844`, async () => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`${authProxy.origin}/sign-in`);
+      await page.evaluate(() => document.fonts.ready);
+
+      await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeInViewport({ ratio: 1 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      const example = page.getByRole("figure", { name: "Example refactor, before and after" });
+      const code = example.locator(".wipe-code");
+      await expect(code).toHaveCount(2);
+      expect(await code.evaluateAll((layers) => layers.map((layer) => layer.scrollWidth <= layer.clientWidth)))
+        .toEqual([true, true]);
+      await page.screenshot({ path: testInfo.outputPath(`sign-in-mobile-${width}.png`), fullPage: true });
+    });
+  }
 });
 
 test("the before/after wipe plays once and ends on the after version with the results", async ({ page, authProxy }) => {
