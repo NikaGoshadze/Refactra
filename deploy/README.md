@@ -57,25 +57,13 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
    echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
    ```
 
-5. Install Docker Engine from Docker's apt repository ([instructions](https://docs.docker.com/engine/install/ubuntu/)), plus Git, and age and rclone for encrypted off-server backups:
+5. Install Docker Engine from Docker's apt repository ([instructions](https://docs.docker.com/engine/install/ubuntu/)), plus Git, curl and bzip2 for setup, and age and rclone for encrypted off-server backups:
 
    ```bash
-   sudo apt-get install -y git age rclone
+   sudo apt-get install -y git age rclone curl bzip2
    ```
 
-6. Install gVisor. Use the same pinned release and checksum as CI (`.github/workflows/ci.yml`):
-
-   ```bash
-   GVISOR_RELEASE=20261109
-   GVISOR_SHA512=1a6b8f74c37b4931ef473f67ec1f601690855bedc52ac709f2fac965c69677aa0426ef44598d8eee1aed72cfdb9df87a2a5f352cb3348880fc61a7732bc10f2a
-   curl -fsSLo /tmp/gvisor.tar.bz2 "https://storage.googleapis.com/gvisor/releases/release/${GVISOR_RELEASE}/x86_64/gvisor.tar.bz2"
-   echo "${GVISOR_SHA512}  /tmp/gvisor.tar.bz2" | sha512sum -c -
-   sudo tar -xjf /tmp/gvisor.tar.bz2 -C /usr/local/bin
-   sudo /usr/local/bin/runsc install && sudo systemctl restart docker
-   docker info --format '{{json .Runtimes}}' | grep -q '"runsc"' && echo "gVisor ready"
-   ```
-
-7. Install uv 0.13.9 (the version CI uses) to `/usr/local/bin`. Like gVisor, the release is downloaded directly and checked against a pinned checksum, instead of piping an install script into a shell:
+6. Install uv 0.13.9 (the version CI uses) to `/usr/local/bin`. Verify the download against the pinned checksum before extraction.
 
    ```bash
    UV_VERSION=0.13.9
@@ -90,6 +78,8 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
 
 ## 2. Code and settings
 
+CI, live E2E and the server use [the same gVisor installer](install-gvisor.sh). It checks the pinned Linux x86-64 archive against its SHA-512 before extracting `runsc` and its helpers, then restarts Docker. On an existing server, drain active runs and schedule downtime before rerunning the installer for a runtime update. Application rollback does not change the host runtime.
+
 ```bash
 sudo useradd --system --create-home --home-dir /var/lib/refactra --shell /usr/sbin/nologin refactra
 # Not in the docker group: Docker access is root on the host. The worker reaches Docker through
@@ -97,6 +87,7 @@ sudo useradd --system --create-home --home-dir /var/lib/refactra --shell /usr/sb
 # Root owns the code and its Python environment. The worker can read them but not change them,
 # so a compromised worker cannot rewrite the code it runs or the backup script that runs as root.
 sudo git clone https://github.com/NikaGoshadze/Refactra.git /opt/refactra
+sudo bash /opt/refactra/deploy/install-gvisor.sh
 sudo -u refactra mkdir -p /var/lib/refactra/artifacts
 # The worker's Python environment, synced once per deploy. Ubuntu's own Python 3.12 is used, so
 # the environment never points into root's home directory.
