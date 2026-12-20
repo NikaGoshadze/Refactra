@@ -9,18 +9,31 @@ import { signInPath } from "@/lib/navigation";
 
 export type WaitlistDecision = "approve" | "decline";
 
+const invitationMessages = {
+  disabled: "Invitation email is disabled. Access was approved.",
+  missing_email: "No verified GitHub email is on file. Ask the user to sign in again.",
+  pending: "The invitation email has not been sent yet.",
+  sending: "Sending the invitation email. Refresh this page to check delivery.",
+  sent: "Invitation email sent.",
+  failed: "The invitation email failed. You can retry it here.",
+  uncertain: "Delivery could not be confirmed. Check the mail relay before contacting the user.",
+};
+
 type Entry = {
   github_login: string;
   requested_at: string;
   status: "waitlisted" | "invited" | "removed";
+  invitation_delivery?: keyof typeof invitationMessages | null;
+  invitation_attempt?: number;
 };
 
-export function WaitlistReviewCard({ entry, decision, busy, error, onDecide }: {
+export function WaitlistReviewCard({ entry, decision, busy, error, onDecide, onRetry }: {
   entry: Entry;
   decision?: WaitlistDecision;
   busy?: boolean;
   error?: string;
   onDecide?: (decision: WaitlistDecision) => void;
+  onRetry?: () => void;
 }) {
   const titles = {
     waitlisted: "Review access request",
@@ -28,6 +41,7 @@ export function WaitlistReviewCard({ entry, decision, busy, error, onDecide }: {
     removed: "Access declined",
   };
   const waiting = entry.status === "waitlisted";
+  const delivery = entry.status === "invited" ? entry.invitation_delivery : null;
   const StatusIcon = { waitlisted: ClockIcon, invited: CheckCircleIcon, removed: XCircleIcon }[entry.status];
   const instruction = {
     approve: "Approving gives this account access to the Refactra workspace.",
@@ -53,8 +67,15 @@ export function WaitlistReviewCard({ entry, decision, busy, error, onDecide }: {
         )}
         <Link className="button-secondary" href="/">Back to workspace</Link>
       </div>}
-      {!waiting && <Link href="/">Back to workspace</Link>}
-      {busy && <p role="status">Saving your decision…</p>}
+      {delivery && <p role="status">{invitationMessages[delivery]}</p>}
+      {!waiting && <div className="mt-5 flex flex-wrap gap-2">
+        {(delivery === "pending" || delivery === "failed") && (
+          <button type="button" className="account-signin disabled:opacity-50" disabled={busy || !onRetry}
+            onClick={onRetry}>Retry invitation email</button>
+        )}
+        <Link href="/">Back to workspace</Link>
+      </div>}
+      {busy && <p role="status">{waiting ? "Saving your decision…" : "Retrying invitation email…"}</p>}
       {error && <p role="alert" className="error-box">{error}</p>}
     </section>
   );
@@ -82,7 +103,7 @@ export function WaitlistReview({ userId, decision }: { userId: string; decision?
     return () => abort.abort();
   }, [endpoint, router]);
 
-  async function decide(choice: WaitlistDecision) {
+  async function decide(choice: WaitlistDecision | "retry_email") {
     if (!entry || busy) return;
     setBusy(true);
     setError("");
@@ -90,7 +111,10 @@ export function WaitlistReview({ userId, decision }: { userId: string; decision?
       setEntry(await request<Entry>(endpoint, {
         method: "POST",
         headers: { "X-Refactra-CSRF": "1" },
-        body: JSON.stringify({ decision: choice, requested_at: entry.requested_at }),
+        body: JSON.stringify({
+          decision: choice, requested_at: entry.requested_at,
+          invitation_attempt: choice === "retry_email" ? entry.invitation_attempt : undefined,
+        }),
       }));
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : "Could not confirm your decision. Reload to check its status.");
@@ -100,7 +124,8 @@ export function WaitlistReview({ userId, decision }: { userId: string; decision?
   }
 
   return entry
-    ? <WaitlistReviewCard entry={entry} decision={decision} busy={busy} error={error} onDecide={decide} />
+    ? <WaitlistReviewCard entry={entry} decision={decision} busy={busy} error={error}
+        onDecide={decide} onRetry={() => decide("retry_email")} />
     : <section className="waitlist-card">
         <h1>Review access request</h1>
         {error ? <p role="alert">{error}</p> : <p role="status">Loading request…</p>}

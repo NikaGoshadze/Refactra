@@ -70,12 +70,15 @@ def resolve(session: Session, who: str, transport=None) -> tuple[int, str]:
 
 
 def set_status(session: Session, user_id: int, login: str, status: str) -> None:
+    changes = {"github_login": login, "status": status, "decided_at": func.now()}
+    if status == "removed":
+        changes["invitation_email"] = None
     session.execute(
         insert(UserAccess)
         .values(github_user_id=user_id, github_login=login, status=status, decided_at=func.now())
         .on_conflict_do_update(
             index_elements=[UserAccess.github_user_id],
-            set_={"github_login": login, "status": status, "decided_at": func.now()},
+            set_=changes,
         )
     )
 

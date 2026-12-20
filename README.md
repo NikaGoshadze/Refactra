@@ -70,7 +70,13 @@ Automated tests simulate GitHub responses. Verify real sign-in manually once: au
 
 ### Privacy and account deletion
 
-The Privacy page describes stored data and GitHub/OpenAI sharing. Account deletion clears saved run content, queued work, sessions, GitHub tokens, and invite or waitlist entries. For accounts previously removed by an owner, Refactra keeps a minimal access record to enforce that decision. Existing GitHub branches, pull requests, and App installations are managed separately on GitHub.
+The Privacy page describes stored data and sharing. Account deletion clears saved run content, queued work, sessions, GitHub tokens, and invite or waitlist entries. For accounts previously removed by an owner, Refactra keeps a minimal access record to enforce that decision. Existing GitHub branches, pull requests, and App installations are managed separately on GitHub.
+
+### Waitlist invitation email
+
+The owner approves access on the waitlist review page. When email is configured, approval sends a Refactra invitation with a sign-in link to the account's verified primary GitHub email. Declining or reopening a review does not send mail. Use **Retry invitation email** on that review if delivery failed. When a relay may already have accepted a message, Refactra shows that delivery could not be confirmed and prevents a duplicate send. The `refactra.access` CLI still supports granting access manually.
+
+Set `REFACTRA_INVITATION_FROM` to the sender address and `REFACTRA_INVITATION_SMTP_URL` in the API environment. Use `smtps://` for implicit TLS or `smtp://` for STARTTLS. Plain SMTP is accepted only on loopback without credentials, for example `smtp://127.0.0.1:1025` for a local capture inbox with the API running on the host. The sign-in link uses the origin of `REFACTRA_GITHUB_CALLBACK_URL`. Leave the SMTP URL empty to disable sending. The GitHub App needs read-only **Email addresses** user permission. Existing waitlisted users can sign in again to supply their verified address after email is enabled.
 
 Run IDs and usage records remain to enforce shared budgets after deletion. Runs and cost records are pruned according to `REFACTRA_RUN_RETENTION_DAYS` and `REFACTRA_COST_RETENTION_MONTHS`.
 

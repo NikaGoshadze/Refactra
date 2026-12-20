@@ -8,7 +8,7 @@ from hashlib import sha256
 from secrets import compare_digest, token_urlsafe
 from urllib.parse import urlencode, urlsplit
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from httpx import Client, HTTPError
 from itsdangerous import BadData, URLSafeTimedSerializer
@@ -17,6 +17,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from refactra.auth_sessions import SESSION_TTL, GitHubIdentity, issue_session, revoke_session
 from refactra.diagnostics import database_error_details, workflow_log
 from refactra.github_user_tokens import GitHubUserToken, TokenCipher, TokenRejected
+from refactra.invitation_email import InvitationMailer, capture_email
+from refactra.models import UserAccess
 from refactra.repository_access import RepositoryAccessPolicy
 
 OAUTH_TTL_SECONDS = 600
@@ -234,6 +236,7 @@ def create_github_auth_router(
     config = config or GitHubOAuthConfig.from_env()
     # Read once at startup so an invalid key stops the API instead of failing each sign-in.
     cipher = TokenCipher.from_env()
+    invitations_enabled = InvitationMailer.from_env() is not None
     router = APIRouter(prefix="/api/v1/auth/github", tags=["GitHub sign-in"])
 
     @router.get("/login", response_class=RedirectResponse, status_code=302)
@@ -272,6 +275,7 @@ def create_github_auth_router(
     @router.get("/callback")
     def login_callback(
         request: Request,
+        background_tasks: BackgroundTasks,
         code: str | None = None,
         state: str | None = None,
         error: str | None = None,
@@ -289,11 +293,34 @@ def create_github_auth_router(
                     },
                 )
             identity, user_token = _github_identity(config, code, verifier)
+            email_requested_at = None
             with session_factory.begin() as session:
                 revoke_session(session, request.cookies.get(config.session_cookie_name))
                 token = issue_session(session, identity, user_token, cipher)
                 # Anyone may sign in; users who are not invited yet join the waitlist.
                 RepositoryAccessPolicy.from_env().join_waitlist(session, identity)
+                if invitations_enabled:
+                    entry = session.get(UserAccess, identity.user_id)
+                    if (
+                        entry
+                        and entry.invitation_email is None
+                        and (
+                            entry.status == "waitlisted"
+                            or (
+                                entry.status == "invited"
+                                and entry.invitation_delivery in {"pending", "failed"}
+                            )
+                        )
+                    ):
+                        email_requested_at = entry.requested_at
+            if email_requested_at is not None:
+                background_tasks.add_task(
+                    capture_email,
+                    session_factory,
+                    identity.user_id,
+                    email_requested_at,
+                    user_token.access_token,
+                )
             # The transaction has committed before an authenticated cookie is issued.
             origin = urlsplit(config.callback_url)._replace(path="", query="", fragment="").geturl()
             destination = origin + attempt_next(config, request.cookies.get(config.cookie_name))

@@ -146,7 +146,7 @@ def delete_account(session: Session, user_id: int) -> int:
     session.execute(
         update(UserAccess)
         .where(UserAccess.github_user_id == user_id)
-        .values(github_login="deleted")
+        .values(github_login="deleted", invitation_email=None)
     )
     return len(run_ids)
 
