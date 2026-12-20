@@ -5,6 +5,8 @@ Everything runs on one Linux server:
 - **In Docker:** PostgreSQL, the API, the website and Caddy (automatic HTTPS).
 - **On the host:** the worker. It starts each run's tests in containers under gVisor, so it needs the host's Docker.
 
+The website image runs the Next.js standalone server as a non-root user. It has no shell or npm. Use `docker compose exec web node --version` with the production Compose file and environment to check Node. Set runtime values in Compose. The Docker build excludes website `.env` files.
+
 Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22).
 
 | File | Purpose |
