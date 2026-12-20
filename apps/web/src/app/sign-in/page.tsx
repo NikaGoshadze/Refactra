@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import {
-  BeakerIcon, ChecklistIcon, CommentIcon, FileDiffIcon, GitPullRequestDraftIcon, PersonIcon,
+  BeakerIcon, ChecklistIcon, CommentIcon, GitPullRequestDraftIcon, PersonIcon,
 } from "@primer/octicons-react";
+import { BeforeAfter } from "@/components/before-after";
 import { SignInCard } from "@/components/sign-in-card";
 import { safeNext } from "@/lib/navigation";
 
@@ -30,35 +31,6 @@ function Flow() {
   );
 }
 
-// What you check at each stage, in place of a sample change from a real repository.
-const REVIEWS = [
-  {
-    icon: ChecklistIcon, title: "Plan",
-    detail: "See which files Refactra proposes to change and how it will check the work. Ask for changes, then approve the plan.",
-  },
-  {
-    icon: FileDiffIcon, title: "Diff",
-    detail: "Read the full change and the result of each check, run in an isolated sandbox. Warnings stay visible.",
-  },
-  {
-    icon: GitPullRequestDraftIcon, title: "Approval",
-    detail: "Nothing reaches GitHub until you approve. Refactra then opens a draft pull request for your usual review.",
-  },
-];
-
-function ReviewSteps() {
-  return (
-    <section className="signin-review" aria-labelledby="signin-review-title">
-      <h2 id="signin-review-title">What you review</h2>
-      <ul>
-        {REVIEWS.map(({ icon: Icon, title, detail }) => <li key={title}>
-          <Icon size={16} aria-hidden="true" />
-          <span><strong>{title}</strong>{detail}</span>
-        </li>)}
-      </ul>
-    </section>
-  );
-}
 
 export default async function SignInPage({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
   const { next } = await searchParams;
@@ -75,7 +47,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
         <section className="signin-pitch" aria-labelledby="signin-title">
           <h1 id="signin-title">Refactoring you review before it reaches GitHub.</h1>
           <Flow />
-          <ReviewSteps />
+          <BeforeAfter />
         </section>
         <SignInCard next={target} />
       </main>

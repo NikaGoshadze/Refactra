@@ -198,7 +198,7 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 .page-heading { padding: 32px 0 24px; }
 .page-heading h1 { font-size: 24px; letter-spacing: -.4px; margin-bottom: 10px; }
 
-/* Sign-in page (Concept A): how review works on the left, GitHub-only sign-in on the right. */
+/* Sign-in page (Concept A): an example before/after on the left, GitHub-only sign-in on the right. */
 .signin-top { display: flex; align-items: center; justify-content: space-between; height: 72px; border-bottom: 1px solid var(--border-muted); }
 .signin-privacy { color: var(--muted); font-size: 13px; font-weight: 600; }
 .signin-grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 56px; align-items: start; padding: 64px 0 72px; }
@@ -229,14 +229,35 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 .signin-flow li:not(:last-child) .flow-node::after { content: ""; position: absolute; top: 50%; left: 100%; width: 25px; height: 1px; background: var(--border); }
 .flow-approve { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; padding: 2px 8px; border: 1px solid rgba(63, 185, 80, 0.4); border-radius: 999px; background: rgba(46, 160, 67, 0.1); color: var(--success); font-size: 11px; font-weight: 600; }
 
-/* What you review: a GitHub-style box with one row per checkpoint. */
-.signin-review { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--canvas); }
-.signin-review h2 { margin: 0; padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--border); font-size: 13px; font-weight: 600; }
-.signin-review ul { list-style: none; margin: 0; padding: 0; }
-.signin-review li { display: grid; grid-template-columns: 16px 1fr; gap: 12px; padding: 14px 16px; font-size: 13px; line-height: 1.55; color: var(--muted); }
-.signin-review li + li { border-top: 1px solid var(--border-muted); }
-.signin-review svg { margin-top: 2px; color: var(--muted); }
-.signin-review strong { display: block; margin-bottom: 2px; color: var(--fg); font-weight: 600; }
+/* Before/after wipe: the "after" layer is clipped from --split, which animates once and then follows the range input. */
+@property --split { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
+.wipe { margin: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--canvas); }
+.wipe-file { display: flex; justify-content: space-between; gap: 12px; padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+.wipe-path { font-family: var(--font-mono); color: var(--fg); }
+.wipe-stage { position: relative; display: grid; }
+.wipe-playing .wipe-stage { animation: wipe-reveal 1.6s cubic-bezier(.65, 0, .35, 1) .4s both; }
+@keyframes wipe-reveal { from { --split: 100%; } }
+.wipe-layer { grid-area: 1 / 1; position: relative; isolation: isolate; min-width: 0; background: var(--canvas); }
+.wipe-after { clip-path: inset(0 0 0 var(--split)); }
+.wipe-code { margin: 0; padding: 8px 0 36px; overflow: hidden; font: 13px/20px var(--font-mono); }
+.wipe-line { display: block; padding: 0 16px; white-space: pre; }
+.wipe-del { background: rgba(248, 81, 73, 0.1); }
+.wipe-add { background: rgba(46, 160, 67, 0.15); }
+.wipe-tag { position: absolute; bottom: 8px; z-index: 1; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 11px; font-weight: 600; }
+.wipe-tag-before { left: 10px; color: var(--danger); }
+.wipe-tag-after { right: 10px; color: var(--success); }
+.wipe-handle { position: absolute; top: 0; bottom: 0; left: clamp(14px, var(--split), calc(100% - 14px)); z-index: 2; width: 2px; margin-left: -1px; background: var(--link); pointer-events: none; }
+.wipe-handle::after { content: "⇆"; position: absolute; top: 50%; left: 50%; display: grid; place-items: center; width: 28px; height: 28px; transform: translate(-50%, -50%); border: 2px solid var(--canvas); border-radius: 50%; background: var(--focus); color: #fff; font-size: 14px; }
+.wipe-stage:has(.wipe-range:focus-visible) .wipe-handle::after { outline: 2px solid var(--fg); outline-offset: 2px; }
+.wipe-range { position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; touch-action: pan-y; }
+.wipe-results { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--border); background: var(--surface); }
+.wipe-results span { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid rgba(63, 185, 80, 0.4); border-radius: 999px; background: rgba(46, 160, 67, 0.1); color: var(--success); font-size: 12px; font-weight: 600; }
+.wipe-playing .wipe-results span { animation: wipe-pop .4s ease-out both; }
+.wipe-playing .wipe-results span:nth-child(1) { animation-delay: 2.1s; }
+.wipe-playing .wipe-results span:nth-child(2) { animation-delay: 2.35s; }
+.wipe-playing .wipe-results span:nth-child(3) { animation-delay: 2.6s; }
+@keyframes wipe-pop { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .wipe-playing .wipe-stage, .wipe-playing .wipe-results span { animation: none; } }
 
 .waitlist-card { max-width: 620px; margin: 56px auto; padding: 32px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-large); }
 .waitlist-icon { color: var(--attention); }
@@ -245,7 +266,7 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 .waitlist-card strong { color: var(--fg); }
 
 @media (max-width: 960px) { .signin-grid { grid-template-columns: 1fr; gap: 32px; padding: 40px 0 48px; } .signin-card { max-width: 480px; } }
-@media (max-width: 760px) { .signin-flow { grid-template-columns: 1fr; gap: 12px; } .signin-flow li { display: flex; align-items: center; gap: 12px; } .signin-flow .flow-node { flex: 1; } .signin-flow li:not(:last-child) .flow-node::after { top: 100%; left: 20px; width: 1px; height: 13px; } .flow-approve { margin-top: 0; white-space: nowrap; } .signin-card { padding: 22px; } .waitlist-card { margin: 32px 0; padding: 22px; } .signin-review h2, .signin-review li { padding-left: 12px; padding-right: 12px; } }
+@media (max-width: 760px) { .signin-flow { grid-template-columns: 1fr; gap: 12px; } .signin-flow li { display: flex; align-items: center; gap: 12px; } .signin-flow .flow-node { flex: 1; } .signin-flow li:not(:last-child) .flow-node::after { top: 100%; left: 20px; width: 1px; height: 13px; } .flow-approve { margin-top: 0; white-space: nowrap; } .signin-card { padding: 22px; } .waitlist-card { margin: 32px 0; padding: 22px; } .wipe-file, .wipe-results { padding-left: 12px; padding-right: 12px; } .wipe-code { font-size: 11px; line-height: 18px; } .wipe-line { padding: 0 12px; } }
 
 /* ---- Workspace (D4) ---- */
 .workspace { position: relative; }

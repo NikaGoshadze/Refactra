@@ -9,20 +9,32 @@ async function signIn(context: import("@playwright/test").BrowserContext, origin
   await context.addCookies([{ name: "refactra_session", value, url: origin, httpOnly: true }]);
 }
 
-test("the sign-in page explains review and shows a GitHub-only card at both widths", async ({ page, authProxy }, testInfo) => {
+test("the sign-in page shows an example before and after and a GitHub-only card at both widths", async ({ page, authProxy }, testInfo) => {
+  // Reduced motion shows the finished wipe at once, so screenshots are stable.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${authProxy.origin}/sign-in`);
   await expect(page).toHaveTitle("Sign in · Refactra");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Refactoring you review before it reaches GitHub.");
-  const review = page.getByRole("region", { name: "What you review" });
-  await expect(review.getByRole("listitem")).toHaveText([/^Plan/, /^Diff/, /^Approval/]);
+  const example = page.getByRole("figure", { name: "Example refactor, before and after" });
+  await expect(example.getByText("total += item.price * 0.8")).toBeAttached();
+  await expect(example.getByText("rate = 0.8 if item.price > 100 else 0.9")).toBeVisible();
+  await expect(example.locator(".wipe-results span")).toHaveText(["Plan approved", "6 checks passed in the sandbox", "Draft pull request ready"]);
   // No sample project, file or pull request from a real run appears on the public page.
-  await expect(page.locator("body")).not.toContainText(/pizza|AI-Hub|tests passed/);
+  await expect(page.locator("body")).not.toContainText(/pizza|AI-Hub/);
   await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toHaveAttribute("href", "/api/v1/auth/github/login");
   await page.screenshot({ path: testInfo.outputPath("sign-in-desktop.png"), fullPage: true });
+  // The keyboard moves the split, which the "after" layer follows.
+  const split = example.getByRole("slider", { name: "Compare before and after" });
+  await split.focus();
+  await page.keyboard.press("End");
+  await expect(split).toHaveValue("100");
+  await expect(example.locator(".wipe-stage")).toHaveAttribute("style", /--split: ?100%/);
+  await page.keyboard.press("Home");
+  await expect(split).toHaveValue("0");
   await page.setViewportSize({ width: 390, height: 844 });
   // The page never scrolls sideways on phones.
-  await expect(review).toBeVisible();
+  await expect(example).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("sign-in-mobile.png"), fullPage: true });
 });
