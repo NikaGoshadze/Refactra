@@ -39,6 +39,16 @@ test("the sign-in page shows an example before and after and a GitHub-only card 
   await page.screenshot({ path: testInfo.outputPath("sign-in-mobile.png"), fullPage: true });
 });
 
+test("the before/after wipe plays once and ends on the after version with the results", async ({ page, authProxy }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(`${authProxy.origin}/sign-in`);
+  const stage = page.locator(".wipe-stage");
+  expect(await stage.evaluate((element) => getComputedStyle(element).animationName)).toBe("wipe-reveal");
+  const last = page.locator(".wipe-results span").last();
+  await expect.poll(() => last.evaluate((element) => getComputedStyle(element).opacity), { timeout: 6000 }).toBe("1");
+  expect(await stage.evaluate((element) => getComputedStyle(element).getPropertyValue("--split").trim())).toBe("0%");
+});
+
 test("only same-site return paths are passed on to GitHub sign-in", async ({ page, authProxy }) => {
   await page.goto(`${authProxy.origin}/sign-in?next=${encodeURIComponent("/runs/abc?tab=plan")}`);
   await expect(page.getByRole("link", { name: "Sign in with GitHub" }))
