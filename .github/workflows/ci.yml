@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       web_only: ${{ steps.diff.outputs.web_only }}
+      caddy_changed: ${{ steps.diff.outputs.caddy_changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,6 +43,9 @@ jobs:
           fi
           files=$(git diff --name-only "$BASE...$HEAD")
           echo "$files"
+          if grep -Eq '^deploy/(caddy/|Caddyfile$|compose\.production\.yaml$)' <<< "$files"; then
+            echo "caddy_changed=true" >> "$GITHUB_OUTPUT"
+          fi
           web_only=true
           [ -n "$files" ] || web_only=false
           while IFS= read -r file; do
@@ -211,6 +215,13 @@ jobs:
           sudo /usr/local/bin/runsc install
           sudo systemctl restart docker
           docker info --format '{{json .Runtimes}}' | grep -q '"runsc"'
+      - name: Check the production proxy
+        if: needs.changes.outputs.caddy_changed == 'true'
+        run: |
+          docker build --tag refactra-caddy:check deploy/caddy
+          docker run --rm --network none --read-only --cap-drop ALL -e REFACTRA_DOMAIN=refactra.example \
+            -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" refactra-caddy:check \
+            validate --config /etc/caddy/Caddyfile --adapter caddyfile
       - name: Build and start the Compose stack
         # This also builds refactra-backend:local (Git and the archive reader) and
         # refactra-validation:local, the offline sandbox the repository checks run in.
@@ -310,6 +321,7 @@ jobs:
             --tag "$registry/refactra-web:$COMMIT" .
           docker build "${labels[@]}" --file services/backend/Dockerfile --target validation \
             --tag "$registry/refactra-validation:$COMMIT" .
+          docker build "${labels[@]}" --tag "$registry/refactra-caddy:$COMMIT" deploy/caddy
       - name: Check the images start
         run: |
           docker run --rm --entrypoint uv "$REGISTRY/refactra-backend:$COMMIT" \
@@ -317,6 +329,9 @@ jobs:
           docker run --rm --entrypoint sh "$REGISTRY/refactra-web:$COMMIT" -c "test -s apps/web/.next/BUILD_ID"
           docker run --rm --entrypoint /app/.venv/bin/python "$REGISTRY/refactra-validation:$COMMIT" \
             -I -c "import pytest, flask; from refactra import flask_smoke"
+          docker run --rm --network none --read-only --cap-drop ALL -e REFACTRA_DOMAIN=refactra.example \
+            -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" "$REGISTRY/refactra-caddy:$COMMIT" \
+            validate --config /etc/caddy/Caddyfile --adapter caddyfile
       - name: Push
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -325,4 +340,5 @@ jobs:
           docker push "$REGISTRY/refactra-backend:$COMMIT"
           docker push "$REGISTRY/refactra-web:$COMMIT"
           docker push "$REGISTRY/refactra-validation:$COMMIT"
+          docker push "$REGISTRY/refactra-caddy:$COMMIT"
           docker logout ghcr.io

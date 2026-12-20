@@ -13,6 +13,7 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
 | `database-roles.sql` | one-time creation of database logins and transfer of the Refactra schema |
 | `deploy.sh` | deploys the checked-out commit: backup, new images (pulled or built), smoke test, automatic rollback |
 | `Caddyfile` | HTTPS for the domain; request bodies capped at 256 KiB (1 MiB for webhooks, which go straight to the API) |
+| `caddy/` | Stock Caddy command built with the pinned Go toolchain and dependencies in `go.mod` and `go.sum` |
 | `refactra-worker.service` | systemd unit for the host worker |
 | `refactra-docker-proxy.service` | the Docker policy proxy the worker uses instead of the Docker socket |
 | `backup.sh`, `refactra-backup.service`, `refactra-backup.timer`, `backup.env.example` | nightly database backup, encrypted and copied off the server, 14 days kept locally |
@@ -82,7 +83,7 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
    uv --version
    ```
 
-   Every image in the Dockerfiles and Compose files is pinned by digest as well (`tag@sha256:…`), so a republished tag can't change what gets built. Dependabot proposes new digests when a tag is rebuilt.
+   External base images are pinned by digest (`tag@sha256:…`). Dependabot checks those digests and the Go modules in `deploy/caddy`. The Caddy runtime contains the static executable, its license and trusted CA certificates. Its root filesystem is read-only. Keep the `caddy_data` and `caddy_config` volumes writable across updates so certificates and configuration persist.
 
 ## 2. Code and settings
 
@@ -232,7 +233,7 @@ sudo deploy/deploy.sh
 `deploy/deploy.sh` deploys the commit that is checked out:
 
 1. It takes a backup (`refactra-backup`), because migrations run when the API starts and this dump is the way back from one. If the backup fails, it stops before changing anything.
-2. It syncs the worker's Python environment and keeps the running images as `refactra-backend:previous`, `refactra-web:previous` and `refactra-validation:previous` (the offline sandbox repository tests run in; Compose builds or pulls it but never runs it).
+2. It syncs the worker's Python environment and keeps the running images as `refactra-backend:previous`, `refactra-web:previous`, `refactra-validation:previous` and `refactra-caddy:previous`. The worker starts the validation sandbox on demand.
 3. It gets the new images. With `REFACTRA_IMAGE_REGISTRY` set in `refactra.env`, it pulls the images the **Build and push images** job in **CI** built and checked for this exact commit. A failed pull leaves the running release in place. With the setting empty, the script builds the images on the server.
 4. It starts the stack, restarts the worker and runs a smoke test: `https://$REFACTRA_DOMAIN/sign-in` and `/api/v1/capabilities` must answer within a minute.
 5. If the start or the smoke test fails, it goes back to the previous release on its own: the previous commit is checked out (detached), the worker is synced to it and the `:previous` images are started again. Run `sudo git checkout main` before the next update. If the failed release ran a database migration, the previous code can't use the database and won't start; the script then says to restore the backup from step 1 (see [Backups and restore](#backups-and-restore)) or fix forward.
@@ -241,7 +242,9 @@ To go back after a deploy that passed but misbehaves, run `sudo deploy/deploy.sh
 
 After a successful deploy it frees disk space: registry images of other commits, sandbox images of older backend images, sandbox dependency images unused for a week, untagged images and old build cache. The current and previous releases always stay.
 
-**Pulling images from GitHub.** After checks pass on a push to `main`, CI publishes `ghcr.io/<owner>/refactra-backend:<commit>`, `refactra-web:<commit>` and `refactra-validation:<commit>`. To use them, make all three packages public in the repository's **Packages** settings (or log the server in with a read-only token), then set `REFACTRA_IMAGE_REGISTRY=ghcr.io/<owner>` (lowercase). Wait for **Build and push images** to pass for the commit before running `deploy/deploy.sh` with the registry configured.
+**Pulling images from GitHub.** After checks pass on a push to `main`, CI publishes `refactra-backend`, `refactra-web`, `refactra-validation` and `refactra-caddy` under `ghcr.io/<owner>`, each tagged with the full commit SHA. Make all four packages public or log the server in with a read-only token. Set `REFACTRA_IMAGE_REGISTRY=ghcr.io/<owner>` (lowercase). Wait for **Build and push images** to pass for that commit and verify all four pulls before running `deploy/deploy.sh`.
+
+To check a proxy update locally, run `docker build -t refactra-caddy:check deploy/caddy` from the repository root, then `docker run --rm refactra-caddy:check version`. The image runs Caddy directly. For a running deployment, use `docker compose exec caddy /usr/bin/caddy version` with the production Compose file and environment.
 
 A server set up from an earlier version of this guide gave `/opt/refactra` to the `refactra` user; run `sudo chown -R root:root /opt/refactra` once before updating. If the backup fails, stop and fix it before you go on. Migrations run automatically before the API starts.
 
