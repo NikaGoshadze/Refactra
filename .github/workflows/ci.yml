@@ -326,7 +326,20 @@ jobs:
         run: |
           docker run --rm --entrypoint uv "$REGISTRY/refactra-backend:$COMMIT" \
             run --no-sync python -c "import refactra.api, refactra.worker"
-          docker run --rm --entrypoint sh "$REGISTRY/refactra-web:$COMMIT" -c "test -s apps/web/.next/BUILD_ID"
+          docker run --rm --network none --entrypoint node "$REGISTRY/refactra-web:$COMMIT" -e '
+            const fs = require("node:fs");
+            const assert = require("node:assert/strict");
+            assert.notEqual(process.getuid(), 0);
+            for (const path of ["apps/web/server.js", "apps/web/.next/BUILD_ID"]) {
+              assert(fs.statSync(path).size > 0, path);
+            }
+            assert(fs.readdirSync("apps/web/.next/static").length > 0);
+            for (const path of [
+              "/bin/sh", "/usr/local/bin/npm", "apps/web/src", "apps/web/.env", "apps/web/.env.production",
+              "node_modules/eslint", "node_modules/typescript", "apps/web/node_modules/typescript",
+            ]) {
+              assert(!fs.existsSync(path), path);
+            }'
           docker run --rm --entrypoint /app/.venv/bin/python "$REGISTRY/refactra-validation:$COMMIT" \
             -I -c "import pytest, flask; from refactra import flask_smoke"
           docker run --rm --network none --read-only --cap-drop ALL -e REFACTRA_DOMAIN=refactra.example \

@@ -10,6 +10,9 @@
 .env
 .env.*
 !.env.example
+# Next.js can copy loaded environment files into the standalone server.
+apps/web/.env
+apps/web/.env.*
 docs/architecture
 docs/contracts
 docs/adr
