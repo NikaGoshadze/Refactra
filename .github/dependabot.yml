@@ -49,12 +49,13 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
 
-  # Base images for the backend, validation sandbox, website and proxy builder.
+  # Base images for the backend, validation sandbox, website, proxy builder and database.
   - package-ecosystem: docker
     directories:
       - /services/backend
       - /apps/web
       - /deploy/caddy
+      - /deploy/postgres
     schedule:
       interval: weekly
       day: monday
@@ -65,17 +66,6 @@ updates:
       # Node 24 is pinned in CI and local tooling; a major move is its own planned change.
       - dependency-name: node
         update-types: ["version-update:semver-major"]
-
-  # PostgreSQL images in the production and local stacks. Images are pinned by
-  # digest; Dependabot also updates the digest when a tag is republished (security rebuilds).
-  - package-ecosystem: docker-compose
-    directories:
-      - /
-      - /deploy
-    schedule:
-      interval: weekly
-      day: monday
-    ignore:
       # A PostgreSQL major version needs a data upgrade (pg_upgrade or dump and restore), not
       # just a new image tag, so it is planned separately.
       - dependency-name: postgres
