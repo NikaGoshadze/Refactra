@@ -29,7 +29,7 @@ DEFAULTS = {
     "REFACTRA_USER_DAILY_RUNS": "5",
     "REFACTRA_USER_MONTHLY_USD": "3",
     "REFACTRA_MONTHLY_USD": "12",
-    # The last part of the monthly budget that only owners can spend, so the demo keeps working.
+    # Portion of the monthly budget that only owners can spend.
     "REFACTRA_OWNER_RESERVE_USD": "2",
 }
 
