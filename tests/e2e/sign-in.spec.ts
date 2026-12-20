@@ -15,7 +15,8 @@ test("the sign-in page shows an example before and after and a GitHub-only card"
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${authProxy.origin}/sign-in`);
   await expect(page).toHaveTitle("Sign in · Refactra");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Refactoring you review before it reaches GitHub.");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review every refactor before it reaches GitHub.");
+  await expect(page.locator(".signin-cannot")).toContainText("Bake you a cake");
   const example = page.getByRole("figure", { name: "Example refactor, before and after" });
   await expect(example.getByText("total += item.price * 0.8")).toBeAttached();
   await expect(example.getByText("rate = 0.8 if item.price > 100 else 0.9")).toBeVisible();
@@ -24,14 +25,19 @@ test("the sign-in page shows an example before and after and a GitHub-only card"
   await expect(page.locator("body")).not.toContainText(/pizza|AI-Hub/);
   await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toHaveAttribute("href", "/api/v1/auth/github/login");
   await page.screenshot({ path: testInfo.outputPath("sign-in-desktop.png"), fullPage: true });
-  // The keyboard moves the split, which the "after" layer follows.
+  // Home shows the original code. End reveals the full refactor.
   const split = example.getByRole("slider", { name: "Compare before and after" });
+  const after = example.locator(".wipe-after");
   await split.focus();
-  await page.keyboard.press("End");
-  await expect(split).toHaveValue("100");
-  await expect(example.locator(".wipe-stage")).toHaveAttribute("style", /--split: ?100%/);
   await page.keyboard.press("Home");
   await expect(split).toHaveValue("0");
+  await expect(split).toHaveAttribute("aria-valuetext", "0% of the after version shown");
+  await expect(after).toHaveCSS("clip-path", "inset(0px 100% 0px 0px)");
+  await page.screenshot({ path: testInfo.outputPath("sign-in-desktop-before.png"), fullPage: true });
+  await page.keyboard.press("End");
+  await expect(split).toHaveValue("100");
+  await expect(split).toHaveAttribute("aria-valuetext", "100% of the after version shown");
+  await expect(after).toHaveCSS("clip-path", "inset(0px 0% 0px 0px)");
 });
 
 test("the GitHub button is in view and both code layers fit on narrow phones", async ({ page, authProxy }, testInfo) => {
@@ -44,6 +50,11 @@ test("the GitHub button is in view and both code layers fit on narrow phones", a
 
       await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeInViewport({ ratio: 1 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      const flow = page.locator(".signin-flow li");
+      const rowStarts = await flow.evaluateAll((steps) => steps.map((step) => step.getBoundingClientRect().top));
+      expect(rowStarts[0]).toBe(rowStarts[1]);
+      expect(rowStarts[2]).toBe(rowStarts[3]);
+      expect(rowStarts[2]).toBeGreaterThan(rowStarts[0]);
       const example = page.getByRole("figure", { name: "Example refactor, before and after" });
       const code = example.locator(".wipe-code");
       await expect(code).toHaveCount(2);
@@ -61,7 +72,7 @@ test("the before/after wipe plays once and ends on the after version with the re
   expect(await stage.evaluate((element) => getComputedStyle(element).animationName)).toBe("wipe-reveal");
   const last = page.locator(".wipe-results span").last();
   await expect.poll(() => last.evaluate((element) => getComputedStyle(element).opacity), { timeout: 6000 }).toBe("1");
-  expect(await stage.evaluate((element) => getComputedStyle(element).getPropertyValue("--split").trim())).toBe("0%");
+  expect(await stage.evaluate((element) => getComputedStyle(element).getPropertyValue("--split").trim())).toBe("100%");
 });
 
 test("only same-site return paths are passed on to GitHub sign-in", async ({ page, authProxy }) => {

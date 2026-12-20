@@ -38,7 +38,7 @@ export function SignInCard({ next }: { next: string }) {
   return (
     <section className="signin-card" aria-labelledby="signin-card-title">
       <h2 id="signin-card-title">Sign in to Refactra</h2>
-      <p className="signin-card-copy">Refactra uses your GitHub account. There is no separate password.</p>
+      <p className="signin-card-copy">Use your GitHub account to sign in.</p>
       {/* A plain link: OAuth needs full navigation without prefetching. */}
       <a className={`signin-button${redirecting ? " is-redirecting" : ""}`} href={loginHref(next)} onClick={start}
         aria-disabled={redirecting || undefined}>
@@ -46,17 +46,17 @@ export function SignInCard({ next }: { next: string }) {
       </a>
       <h3>Refactra can</h3>
       <ul className="signin-scope signin-can">
-        <li><CheckIcon size={16} aria-hidden="true" />Read only the repositories you install the Refactra GitHub App on</li>
-        <li><CheckIcon size={16} aria-hidden="true" />Push a new branch and open a draft pull request, after you approve both the plan and the change</li>
+        <li><CheckIcon size={16} aria-hidden="true" />Read only repositories where you install the Refactra GitHub App</li>
+        <li><CheckIcon size={16} aria-hidden="true" />Push a new branch and open a draft PR after you approve the plan and the change</li>
       </ul>
       <h3>Refactra cannot</h3>
       <ul className="signin-scope signin-cannot">
-        <li><XIcon size={16} aria-hidden="true" />See repositories you have not installed it on</li>
-        <li><XIcon size={16} aria-hidden="true" />Change your existing branches or merge pull requests</li>
+        <li><XIcon size={16} aria-hidden="true" />See repositories without the app installed</li>
+        <li><XIcon size={16} aria-hidden="true" />Change existing branches or merge PRs</li>
+        <li><XIcon size={16} aria-hidden="true" />Bake you a cake</li>
       </ul>
       <p className="signin-note">
-        New accounts join a waitlist until they are invited. You can delete your account and data at any
-        time on the <a href="/privacy">privacy page</a>.
+        New accounts wait for an invite. Delete your account and data on the <a href="/privacy">privacy page</a>.
       </p>
     </section>
   );

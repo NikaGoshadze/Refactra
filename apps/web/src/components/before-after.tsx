@@ -57,9 +57,9 @@ export function BeforeAfter() {
         </div>
         <span className="wipe-handle" aria-hidden="true" />
         <input
-          className="wipe-range" type="range" min={0} max={100} step={1} value={split ?? 0}
+          className="wipe-range" type="range" min={0} max={100} step={1} value={split ?? 100}
           aria-label="Compare before and after"
-          aria-valuetext={`${100 - (split ?? 0)}% of the after version shown`}
+          aria-valuetext={`${split ?? 100}% of the after version shown`}
           onChange={(event) => setSplit(Number(event.target.value))}
         />
       </div>

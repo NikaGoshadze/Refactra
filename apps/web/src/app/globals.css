@@ -236,23 +236,23 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 .signin-flow li:not(:last-child) .flow-node::after { content: ""; position: absolute; top: 50%; left: 100%; width: 25px; height: 1px; background: var(--border); }
 .flow-approve { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; padding: 2px 8px; border: 1px solid rgba(63, 185, 80, 0.4); border-radius: 999px; background: rgba(46, 160, 67, 0.1); color: var(--success); font-size: 11px; font-weight: 600; }
 
-/* Before/after wipe: the "after" layer is clipped from --split, which animates once and then follows the range input. */
-@property --split { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
+/* The "after" layer expands from the left as --split increases. */
+@property --split { syntax: "<percentage>"; inherits: true; initial-value: 100%; }
 .wipe { margin: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--canvas); }
 .wipe-file { display: flex; justify-content: space-between; gap: 12px; padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); }
 .wipe-path { font-family: var(--font-mono); color: var(--fg); }
 .wipe-stage { position: relative; display: grid; }
 .wipe-playing .wipe-stage { animation: wipe-reveal 1.6s cubic-bezier(.65, 0, .35, 1) .4s both; }
-@keyframes wipe-reveal { from { --split: 100%; } }
+@keyframes wipe-reveal { from { --split: 0%; } }
 .wipe-layer { grid-area: 1 / 1; position: relative; isolation: isolate; min-width: 0; background: var(--canvas); }
-.wipe-after { clip-path: inset(0 0 0 var(--split)); }
+.wipe-after { clip-path: inset(0 calc(100% - var(--split)) 0 0); }
 .wipe-code { margin: 0; padding: 8px 0 36px; overflow: hidden; font: 13px/20px var(--font-mono); }
 .wipe-line { display: block; padding: 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .wipe-del { background: rgba(248, 81, 73, 0.1); }
 .wipe-add { background: rgba(46, 160, 67, 0.15); }
 .wipe-tag { position: absolute; bottom: 8px; z-index: 1; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 11px; font-weight: 600; }
-.wipe-tag-before { left: 10px; color: var(--danger); }
-.wipe-tag-after { right: 10px; color: var(--success); }
+.wipe-tag-before { right: 10px; color: var(--danger); }
+.wipe-tag-after { left: 10px; color: var(--success); }
 .wipe-handle { position: absolute; top: 0; bottom: 0; left: clamp(14px, var(--split), calc(100% - 14px)); z-index: 2; width: 2px; margin-left: -1px; background: var(--link); pointer-events: none; }
 .wipe-handle::after { content: "⇆"; position: absolute; top: 50%; left: 50%; display: grid; place-items: center; width: 28px; height: 28px; transform: translate(-50%, -50%); border: 2px solid var(--canvas); border-radius: 50%; background: var(--focus); color: #fff; font-size: 14px; }
 .wipe-stage:has(.wipe-range:focus-visible) .wipe-handle::after { outline: 2px solid var(--fg); outline-offset: 2px; }
@@ -277,7 +277,26 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
   .signin-title { margin-bottom: 0; }
   .signin-card { max-width: 480px; }
 }
-@media (max-width: 760px) { .signin-flow { grid-template-columns: 1fr; gap: 12px; } .signin-flow li { display: flex; align-items: center; gap: 12px; } .signin-flow .flow-node { flex: 1; } .signin-flow li:not(:last-child) .flow-node::after { top: 100%; left: 20px; width: 1px; height: 13px; } .flow-approve { margin-top: 0; white-space: nowrap; } .signin-card { padding: 22px; } .waitlist-card { margin: 32px 0; padding: 22px; } .wipe-file, .wipe-results { padding-left: 12px; padding-right: 12px; } .wipe-code { font-size: 11px; line-height: 18px; } }
+@media (max-width: 760px) {
+  .signin-page { padding-inline: 16px; }
+  .signin-top { height: 56px; }
+  .signin-grid { row-gap: 16px; padding: 24px 0 32px; }
+  .signin-title { font-size: clamp(24px, 6.4vw, 30px); line-height: 1.12; letter-spacing: -.75px; }
+  .signin-card { padding: 16px; }
+  .signin-card h2 { margin-bottom: 4px; }
+  .signin-card-copy { margin-bottom: 12px; }
+  .signin-card h3 { margin: 14px 0 6px; }
+  .signin-scope { gap: 6px; }
+  .signin-note { margin-top: 14px; padding-top: 10px; }
+  .signin-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-bottom: 12px; }
+  .signin-flow .flow-node { gap: 8px; padding: 7px 8px; }
+  .signin-flow li:not(:last-child) .flow-node::after { width: 13px; }
+  .signin-flow li:nth-child(even) .flow-node::after { display: none; }
+  .flow-approve { margin-top: 4px; }
+  .waitlist-card { margin: 32px 0; padding: 22px; }
+  .wipe-file, .wipe-results { padding-left: 12px; padding-right: 12px; }
+  .wipe-code { font-size: 11px; line-height: 18px; }
+}
 
 /* ---- Workspace (D4) ---- */
 .workspace { position: relative; }
