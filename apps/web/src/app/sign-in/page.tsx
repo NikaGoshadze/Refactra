@@ -11,10 +11,10 @@ export const metadata: Metadata = { title: "Sign in · Refactra" };
 
 // The workflow as a small job graph, like GitHub Actions: four steps, two human checkpoints.
 const STEPS = [
-  { icon: CommentIcon, title: "Describe", detail: "Your task, your repo" },
+  { icon: CommentIcon, title: "Describe", detail: "Task and repo" },
   { icon: ChecklistIcon, title: "Plan", detail: "Refactra proposes", approve: true },
   { icon: BeakerIcon, title: "Code + tests", detail: "Run in a sandbox" },
-  { icon: GitPullRequestDraftIcon, title: "Draft PR", detail: "Opened on GitHub", approve: true },
+  { icon: GitPullRequestDraftIcon, title: "Draft PR", detail: "On GitHub", approve: true },
 ];
 
 function Flow() {
@@ -44,12 +44,12 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
         <Link className="signin-privacy" href="/privacy">Privacy</Link>
       </header>
       <main className="signin-grid">
-        <section className="signin-pitch" aria-labelledby="signin-title">
-          <h1 id="signin-title">Refactoring you review before it reaches GitHub.</h1>
+        <h1 className="signin-title">Review every refactor before it reaches GitHub.</h1>
+        <SignInCard next={target} />
+        <div className="signin-example">
           <Flow />
           <BeforeAfter />
-        </section>
-        <SignInCard next={target} />
+        </div>
       </main>
     </div>
   );
