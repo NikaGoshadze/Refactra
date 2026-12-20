@@ -9,20 +9,20 @@ async function signIn(context: import("@playwright/test").BrowserContext, origin
   await context.addCookies([{ name: "refactra_session", value, url: origin, httpOnly: true }]);
 }
 
-test("the sign-in page shows a real change and a GitHub-only card at both widths", async ({ page, authProxy }, testInfo) => {
+test("the sign-in page explains review and shows a GitHub-only card at both widths", async ({ page, authProxy }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${authProxy.origin}/sign-in`);
   await expect(page).toHaveTitle("Sign in · Refactra");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Refactoring you review before it reaches GitHub.");
-  const diff = page.getByRole("figure", { name: "Example change from a Refactra run" });
-  await expect(diff.getByText("pizza_app/main.py")).toBeVisible();
-  await expect(diff.locator(".diff-split")).toBeVisible();
+  const review = page.getByRole("region", { name: "What you review" });
+  await expect(review.getByRole("listitem")).toHaveText([/^Plan/, /^Diff/, /^Approval/]);
+  // No sample project, file or pull request from a real run appears on the public page.
+  await expect(page.locator("body")).not.toContainText(/pizza|AI-Hub|tests passed/);
   await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toHaveAttribute("href", "/api/v1/auth/github/login");
   await page.screenshot({ path: testInfo.outputPath("sign-in-desktop.png"), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  // Phones get the unified view, and the page never scrolls sideways.
-  await expect(diff.locator(".diff-unified")).toBeVisible();
-  await expect(diff.locator(".diff-split")).toBeHidden();
+  // The page never scrolls sideways on phones.
+  await expect(review).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("sign-in-mobile.png"), fullPage: true });
 });
