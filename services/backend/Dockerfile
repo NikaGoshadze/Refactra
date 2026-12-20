@@ -4,7 +4,7 @@ COPY package.json package-lock.json ./
 COPY apps/web/package.json ./apps/web/package.json
 RUN npm ci --ignore-scripts --no-audit --no-fund
 
-FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runtime
+FROM python:3.12.16-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS runtime
 COPY --from=ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d /uv /usr/local/bin/uv
 COPY --from=typescript-tools /usr/local/bin/node /usr/local/bin/node
 COPY --from=typescript-tools /tools/node_modules/typescript /node_modules/typescript
@@ -30,7 +30,7 @@ FROM runtime AS test
 # check's packages, uv for locked dependencies, and Node with TypeScript. Refactra's source,
 # its dependencies, Git and its settings are not in it; only the two small modules the pytest
 # runner imports are.
-FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS validation
+FROM python:3.12.16-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS validation
 COPY --from=ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d /uv /usr/local/bin/uv
 COPY --from=typescript-tools /usr/local/bin/node /usr/local/bin/node
 COPY --from=typescript-tools /tools/node_modules/typescript /node_modules/typescript
