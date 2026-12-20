@@ -13,12 +13,6 @@ Refactra helps you turn a small refactoring task into a GitHub draft pull reques
 
 You can return to the run and pick up where you left off from **History**.
 
-## Product tour
-
-https://github.com/user-attachments/assets/089292ec-1fef-4e00-9b43-c86e5bd9f420
-
-[Open the product tour on GitDiagram](https://gitdiagram.com/nikagoshadze/refactra/video).
-
 ## Run locally
 
 Install Docker Desktop with Linux containers, then run from the repository root:
