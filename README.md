@@ -13,11 +13,11 @@ Refactra helps you turn a small refactoring task into a GitHub draft pull reques
 
 You can return to the run and pick up where you left off from **History**.
 
-## Demo
+## Product tour
 
 https://github.com/user-attachments/assets/089292ec-1fef-4e00-9b43-c86e5bd9f420
 
-[Open the one-minute tour on GitDiagram](https://gitdiagram.com/nikagoshadze/refactra/video).
+[Open the product tour on GitDiagram](https://gitdiagram.com/nikagoshadze/refactra/video).
 
 ## Run locally
 
@@ -100,11 +100,11 @@ Set `REFACTRA_OPENAI_API_KEY` in `.env` and install Python 3.12 and uv. A separa
 
 ```powershell
 $env:REFACTRA_GITHUB_PRIVATE_KEY_PATH = (Resolve-Path '.runtime/secrets/github-app.pem').Path
-$artifacts = (New-Item -ItemType Directory -Path '.runtime/demo-artifacts' -Force).FullName
+$artifacts = (New-Item -ItemType Directory -Path '.runtime/candidate-artifacts' -Force).FullName
 .\scripts\run-worker.ps1 --repository-workflow --candidate-artifacts $artifacts
 ```
 
-Add `--candidate-source ../AI-Hub` to read from a trusted local clone.
+Add `--candidate-source ../your-repository` to read from a trusted local clone.
 
 Refactra pins the branch commit, validates approved file actions, prepares the patch, runs repository checks in the sandbox, and records the exact commit and PR target. It rechecks GitHub access before accepting a task or approval and before publishing to GitHub.
 
