@@ -135,13 +135,16 @@ test("a waitlist review link opens a confirmation before access changes", async 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("waitlist-review-mobile.png") });
   await page.getByRole("button", { name: "Approve access" }).click();
-  await expect(page.getByRole("heading", { name: "Access approved" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Invitation email failed" })).toHaveCSS("color", "rgb(248, 81, 73)");
   expect(decisions).toEqual([{ decision: "approve", requested_at: entry.requested_at }]);
-  await expect(page.getByText("The invitation email failed.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Workspace access is approved.")).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "You can retry sending the sign-in email." }))
+    .toHaveCSS("color", "rgb(255, 161, 152)");
   await page.screenshot({ path: testInfo.outputPath("waitlist-invitation-retry-mobile.png") });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.screenshot({ path: testInfo.outputPath("waitlist-invitation-retry-desktop.png") });
   await page.getByRole("button", { name: "Retry invitation email" }).click();
+  await expect(page.getByRole("heading", { name: "Access approved" })).toBeVisible();
   await expect(page.getByText("Invitation email sent.", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry invitation email" })).toHaveCount(0);
   expect(decisions[1]).toEqual({

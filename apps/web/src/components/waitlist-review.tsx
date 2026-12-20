@@ -10,13 +10,19 @@ import { signInPath } from "@/lib/navigation";
 export type WaitlistDecision = "approve" | "decline";
 
 const invitationMessages = {
-  disabled: "Invitation email is disabled. Access was approved.",
-  missing_email: "No verified GitHub email is on file. Ask the user to sign in again.",
-  pending: "The invitation email has not been sent yet.",
-  sending: "Sending the invitation email. Refresh this page to check delivery.",
-  sent: "Invitation email sent.",
-  failed: "The invitation email failed. You can retry it here.",
-  uncertain: "Delivery could not be confirmed. Check the mail relay before contacting the user.",
+  disabled: { heading: "Invitation email disabled", message: "Set up email delivery to send invitations." },
+  missing_email: {
+    heading: "Verified email unavailable",
+    message: "Ask the user to sign in again to provide their verified GitHub email address.",
+  },
+  pending: { message: "The invitation email has not been sent yet." },
+  sending: { message: "Sending the invitation email. Refresh this page to check delivery." },
+  sent: { message: "Invitation email sent." },
+  failed: { heading: "Invitation email failed", message: "You can retry sending the sign-in email." },
+  uncertain: {
+    heading: "Email delivery unconfirmed",
+    message: "Check the mail relay before contacting the user.",
+  },
 };
 
 type Entry = {
@@ -42,7 +48,10 @@ export function WaitlistReviewCard({ entry, decision, busy, error, onDecide, onR
   };
   const waiting = entry.status === "waitlisted";
   const delivery = entry.status === "invited" ? entry.invitation_delivery : null;
-  const StatusIcon = { waitlisted: ClockIcon, invited: CheckCircleIcon, removed: XCircleIcon }[entry.status];
+  const notice: { heading?: string; message: string } | null = delivery ? invitationMessages[delivery] : null;
+  const problem = notice?.heading;
+  const StatusIcon = problem ? XCircleIcon
+    : { waitlisted: ClockIcon, invited: CheckCircleIcon, removed: XCircleIcon }[entry.status];
   const instruction = {
     approve: "Approving gives this account access to the Refactra workspace.",
     decline: "Declining blocks this account from using the Refactra workspace.",
@@ -52,8 +61,8 @@ export function WaitlistReviewCard({ entry, decision, busy, error, onDecide, onR
   });
   return (
     <section className="waitlist-card">
-      <StatusIcon size={24} aria-hidden="true" className="waitlist-icon" />
-      <h1>{titles[entry.status]}</h1>
+      <StatusIcon size={24} aria-hidden="true" className={problem ? "waitlist-icon tone-danger" : "waitlist-icon"} />
+      <h1 className={problem ? "tone-danger" : undefined}>{problem ?? titles[entry.status]}</h1>
       <p><strong>@{entry.github_login}</strong> joined the waitlist on {joined}.</p>
       {waiting && <p>{decision ? instruction[decision] : "Approve access to the Refactra workspace or decline this request."}</p>}
       {waiting && <div className="mt-5 flex flex-wrap gap-2">
@@ -67,13 +76,14 @@ export function WaitlistReviewCard({ entry, decision, busy, error, onDecide, onR
         )}
         <Link className="button-secondary" href="/">Back to workspace</Link>
       </div>}
-      {delivery && <p role="status">{invitationMessages[delivery]}</p>}
-      {!waiting && <div className="mt-5 flex flex-wrap gap-2">
+      {problem && <p>Workspace access is approved.</p>}
+      {notice && <p role={problem ? "alert" : "status"} className={problem ? "error-box" : undefined}>{notice.message}</p>}
+      {!waiting && <div className="mt-5 flex flex-wrap items-center justify-center gap-3 text-[0.8125rem] sm:text-base">
         {(delivery === "pending" || delivery === "failed") && (
-          <button type="button" className="account-signin disabled:opacity-50" disabled={busy || !onRetry}
+          <button type="button" className="account-signin min-h-11 disabled:opacity-50" disabled={busy || !onRetry}
             onClick={onRetry}>Retry invitation email</button>
         )}
-        <Link href="/">Back to workspace</Link>
+        <Link className="inline-flex min-h-11 items-center" href="/">Back to workspace</Link>
       </div>}
       {busy && <p role="status">{waiting ? "Saving your decision…" : "Retrying invitation email…"}</p>}
       {error && <p role="alert" className="error-box">{error}</p>}
@@ -128,6 +138,6 @@ export function WaitlistReview({ userId, decision }: { userId: string; decision?
         onDecide={decide} onRetry={() => decide("retry_email")} />
     : <section className="waitlist-card">
         <h1>Review access request</h1>
-        {error ? <p role="alert">{error}</p> : <p role="status">Loading request…</p>}
+        {error ? <p role="alert" className="error-box">{error}</p> : <p role="status">Loading request…</p>}
       </section>;
 }
