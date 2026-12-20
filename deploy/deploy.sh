@@ -22,6 +22,7 @@ declare -A IMAGES=(
   [refactra-web:production]=refactra-web
   [refactra-validation:local]=refactra-validation
   [refactra-caddy:production]=refactra-caddy
+  [refactra-postgres:production]=refactra-postgres
 )
 
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
@@ -131,7 +132,7 @@ rollback() {
 }
 
 deploy() {
-  local commit ref
+  local commit ref postgres_image
   commit=$(git rev-parse HEAD)
   mkdir -p "$STATE_DIR"
   log "Deploying $commit."
@@ -143,9 +144,13 @@ deploy() {
     log "PostgreSQL is not running yet: first start, nothing to back up."
   fi
   sync_worker
+  # Older releases used the upstream PostgreSQL image directly, without our local tag.
+  postgres_image=$(compose images -q postgres)
   # Keep what runs now before anything replaces it.
   for ref in "${!IMAGES[@]}"; do
-    if docker image inspect "$ref" >/dev/null 2>&1; then
+    if [[ $ref == refactra-postgres:production && -n $postgres_image ]]; then
+      docker tag "$postgres_image" refactra-postgres:previous
+    elif docker image inspect "$ref" >/dev/null 2>&1; then
       docker tag "$ref" "${ref%:*}:previous"
     fi
   done

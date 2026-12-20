@@ -31,7 +31,9 @@ x-backend: &backend
 
 services:
   postgres:
-    image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    image: refactra-postgres:production
+    build: ./postgres
+    pull_policy: never
     logging: *logging
     deploy:
       resources:

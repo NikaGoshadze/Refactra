@@ -20,7 +20,8 @@ REGISTRY = "ghcr.io/owner"
 BACKEND, WEB = "refactra-backend:local", "refactra-web:production"
 SANDBOX = "refactra-validation:local"
 CADDY = "refactra-caddy:production"
-IMAGES = (BACKEND, WEB, SANDBOX, CADDY)
+POSTGRES = "refactra-postgres:production"
+IMAGES = (BACKEND, WEB, SANDBOX, CADDY, POSTGRES)
 
 # Images are files named after their reference; the content stands for the image ID. A web
 # image whose ID contains "bad" fails the smoke test.
@@ -56,7 +57,9 @@ case $1 in
       *" build "*) echo "$FAKE_NEW_ID" >"$(file refactra-backend:local)"
                    echo "$FAKE_NEW_ID" >"$(file refactra-web:production)"
                    echo "$FAKE_NEW_ID" >"$(file refactra-validation:local)"
-                   echo "$FAKE_NEW_ID" >"$(file refactra-caddy:production)" ;;
+                   echo "$FAKE_NEW_ID" >"$(file refactra-caddy:production)"
+                   echo "$FAKE_NEW_ID" >"$(file refactra-postgres:production)" ;;
+      *" images -q postgres "*) echo "${FAKE_POSTGRES_IMAGE:-}" ;;
       *" up "*) [[ -n ${FAKE_UP_FAIL:-} ]] && exit 1 ;;
       *" ps "*) [[ -z ${FAKE_FIRST_START:-} ]] && echo postgres-container ;;
     esac ;;
@@ -151,6 +154,8 @@ def test_deploy_pulls_this_commit_keeps_the_old_release_and_checks_the_site(depl
     result, log = deploy()
     assert result.returncode == 0, result.stdout + result.stderr
     assert all(image_id(deploy.tmp, ref) == "v2" for ref in IMAGES)
+    assert f"docker pull {REGISTRY}/refactra-postgres:bbb" in log
+    assert image_id(deploy.tmp, "refactra-postgres:previous") == "v1"
     assert f"docker pull {REGISTRY}/refactra-caddy:bbb" in log
     assert image_id(deploy.tmp, "refactra-caddy:previous") == "v1"
     assert f"docker pull {REGISTRY}/refactra-validation:bbb" in log
@@ -182,6 +187,16 @@ def test_a_failed_smoke_test_goes_back_to_the_previous_release(deploy):
     assert "Back on aaa" in result.stdout
 
 
+def test_rollback_from_first_patched_database_keeps_the_upstream_image(deploy):
+    image(deploy.tmp, POSTGRES).unlink()
+    image(deploy.tmp, "upstream").write_text("v1\n")
+    result, log = deploy(new_id="v2-bad", FAKE_POSTGRES_IMAGE="upstream")
+    assert result.returncode == 1
+    assert "docker tag upstream refactra-postgres:previous" in log
+    assert image_id(deploy.tmp, POSTGRES) == "v1"
+    assert "Back on aaa" in result.stdout
+
+
 def test_a_release_that_cannot_start_is_rolled_back_with_a_restore_hint(deploy):
     result, _ = deploy(FAKE_UP_FAIL="1")
     assert result.returncode == 1
@@ -204,6 +219,7 @@ def test_without_a_registry_the_images_are_built_on_the_server(deploy):
     assert any(line.startswith("docker compose") and line.endswith(" build") for line in log)
     assert not any(line.startswith("docker pull") for line in log)
     assert image_id(deploy.tmp, CADDY) == "v2"
+    assert image_id(deploy.tmp, POSTGRES) == "v2"
     assert image_id(deploy.tmp, "refactra-backend:previous") == "v1"
 
 
