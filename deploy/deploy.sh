@@ -21,6 +21,7 @@ declare -A IMAGES=(
   [refactra-backend:local]=refactra-backend
   [refactra-web:production]=refactra-web
   [refactra-validation:local]=refactra-validation
+  [refactra-caddy:production]=refactra-caddy
 )
 
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }

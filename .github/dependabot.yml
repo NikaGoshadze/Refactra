@@ -38,11 +38,23 @@ updates:
       actions:
         patterns: ["*"]
 
-  # Base images of the backend (and validation sandbox) and the website.
+  # Stock Caddy and its Go dependencies. Review proxy updates manually.
+  - package-ecosystem: gomod
+    directory: /deploy/caddy
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      caddy-minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  # Base images for the backend, validation sandbox, website and proxy builder.
   - package-ecosystem: docker
     directories:
       - /services/backend
       - /apps/web
+      - /deploy/caddy
     schedule:
       interval: weekly
       day: monday
@@ -54,7 +66,7 @@ updates:
       - dependency-name: node
         update-types: ["version-update:semver-major"]
 
-  # PostgreSQL and Caddy images in the production and local stacks. Images are pinned by
+  # PostgreSQL images in the production and local stacks. Images are pinned by
   # digest; Dependabot also updates the digest when a tag is republished (security rebuilds).
   - package-ecosystem: docker-compose
     directories:
