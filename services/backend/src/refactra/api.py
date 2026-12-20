@@ -64,9 +64,12 @@ def create_app(
             engine.dispose()
 
     app = FastAPI(
-        title="Refactra Foundation API",
+        title="Refactra API",
         version="0.1.0",
-        description="Local mock queue and optional protected repository analysis.",
+        description=(
+            "Review refactoring plans and code changes, then approve publication "
+            "as a GitHub draft pull request."
+        ),
         lifespan=lifespan,
     )
     app.include_router(create_github_auth_router(session_factory))
