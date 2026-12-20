@@ -98,6 +98,10 @@ class UserAccess(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    invitation_email: Mapped[str | None] = mapped_column(String(254))
+    invitation_delivery: Mapped[str | None] = mapped_column(String(16))
+    invitation_attempt: Mapped[int] = mapped_column(Integer, server_default="0")
+    invitation_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Run(Base):

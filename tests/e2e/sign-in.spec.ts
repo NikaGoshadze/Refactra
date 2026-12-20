@@ -113,25 +113,43 @@ test("a waitlist review link opens a confirmation before access changes", async 
   await expect(page).toHaveURL(`${authProxy.origin}/sign-in?next=${encodeURIComponent(target)}`);
   await signIn(context, authProxy.origin);
   const entry = { github_login: "octocat", requested_at: "2026-12-03T12:00:00Z", status: "waitlisted" };
-  let approval: unknown;
+  const decisions: unknown[] = [];
   await page.route("**/api/v1/waitlist/42/review", async (route) => {
     if (route.request().method() === "GET") return route.fulfill({ json: entry });
-    approval = route.request().postDataJSON();
+    decisions.push(route.request().postDataJSON());
     expect(route.request().headers()["x-refactra-csrf"]).toBe("1");
-    await route.fulfill({ json: { ...entry, status: "invited" } });
+    await route.fulfill({
+      json: {
+        ...entry, status: "invited", invitation_attempt: decisions.length,
+        invitation_delivery: decisions.length === 1 ? "failed" : "sent",
+      },
+    });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${authProxy.origin}${target}`);
   await expect(page.getByRole("heading", { name: "Review access request" })).toBeVisible();
   await expect(page.getByText("@octocat")).toBeVisible();
-  expect(approval).toBeUndefined();
+  expect(decisions).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath("waitlist-review-desktop.png") });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("waitlist-review-mobile.png") });
   await page.getByRole("button", { name: "Approve access" }).click();
+  await expect(page.getByRole("heading", { name: "Invitation email failed" })).toHaveCSS("color", "rgb(248, 81, 73)");
+  expect(decisions).toEqual([{ decision: "approve", requested_at: entry.requested_at }]);
+  await expect(page.getByText("Workspace access is approved.")).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "You can retry sending the sign-in email." }))
+    .toHaveCSS("color", "rgb(255, 161, 152)");
+  await page.screenshot({ path: testInfo.outputPath("waitlist-invitation-retry-mobile.png") });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.screenshot({ path: testInfo.outputPath("waitlist-invitation-retry-desktop.png") });
+  await page.getByRole("button", { name: "Retry invitation email" }).click();
   await expect(page.getByRole("heading", { name: "Access approved" })).toBeVisible();
-  expect(approval).toEqual({ decision: "approve", requested_at: entry.requested_at });
+  await expect(page.getByText("Invitation email sent.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry invitation email" })).toHaveCount(0);
+  expect(decisions[1]).toEqual({
+    decision: "retry_email", requested_at: entry.requested_at, invitation_attempt: 1,
+  });
 });
 
 for (const [access, heading] of [

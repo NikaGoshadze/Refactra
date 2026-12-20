@@ -66,6 +66,10 @@ export function PrivacyPanel() {
               {retentionDays !== null && ` Refactra deletes this content ${retentionDays} days after a run's last activity, keeping only the run's ID and model cost for the budget.`}</dd>
           </div>
           <div>
+            <dt>Invitation email</dt>
+            <dd>When invitation email is enabled, Refactra keeps your verified primary GitHub email while you wait or your invitation needs follow-up. The mail relay receives it to deliver your invitation after approval.</dd>
+          </div>
+          <div>
             <dt>Shared with GitHub</dt>
             <dd>Access checks, and the branches and draft pull requests you approve. Your profile picture in the header loads straight from GitHub, so GitHub sees your IP address when a page shows it, but not which page.</dd>
           </div>

@@ -202,6 +202,11 @@ def test_only_an_owner_can_confirm_the_current_waitlist_entry(
         assert status(session_factory, GUEST) == "waitlisted"
         decided = client.post(path, json=choice, headers=headers)
         assert decided.status_code == 200
-        assert decided.json() == {**opened.json(), "status": expected}
+        delivery = "disabled" if decision == "approve" else None
+        assert decided.json() == {
+            **opened.json(),
+            "status": expected,
+            "invitation_delivery": delivery,
+        }
         assert status(session_factory, GUEST) == expected
         assert client.post(path, json=choice, headers=headers).status_code == 409
