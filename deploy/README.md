@@ -302,6 +302,22 @@ Disk space: each container keeps at most five 10 MB log files (`logging` in the 
 - **Encryption (`REFACTRA_BACKUP_AGE_RECIPIENT`).** Each dump is encrypted to your [age](https://age-encryption.org) public key as it's written, so no unencrypted copy touches the disk. The private key never goes on the server. Create the pair on your own computer with `age-keygen -o refactra-backup.key`, keep that file somewhere safe and offline (a password manager), and put the printed public key (`age1…`) in `backup.env`. **Without the private key the backups can't be restored.**
 - **Off-server copy (`REFACTRA_BACKUP_REMOTE`).** Each encrypted dump is copied to an rclone remote, such as a storage box over SFTP or an S3 bucket, and remote copies older than `REFACTRA_BACKUP_REMOTE_KEEP_DAYS` (30) are deleted. Set the remote up with `sudo rclone config --config /etc/refactra/rclone.conf`; that file holds its credentials and only root can read it. Unencrypted dumps never leave the server: a remote without a recipient is refused.
 
+  **Cloudflare R2.** Create an R2 Account API token with **Object Read & Write** on the backup bucket only; the 30-day cleanup needs delete access. Leave the token's client IP address filter empty: in our setup, R2 returned `AccessDenied` even to the listed server address. `/etc/refactra/rclone.conf` should contain:
+
+  ```ini
+  [r2]
+  type = s3
+  provider = Cloudflare
+  access_key_id = <ACCESS_KEY_ID>
+  secret_access_key = <SECRET_ACCESS_KEY>
+  region = auto
+  endpoint = https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+  no_check_bucket = true
+  no_head = true
+  ```
+
+  For a bucket in the EU jurisdiction, use `https://<ACCOUNT_ID>.eu.r2.cloudflarestorage.com`. Keep `no_head = true` with Ubuntu 24.04's rclone 1.60.1. Without it, rclone checks each upload with a `HEAD ...?versionId=<id>` request, R2 answers `501 Not Implemented` and the backup fails. Then set `REFACTRA_BACKUP_REMOTE=r2:<BUCKET>` in `backup.env`.
+
 The health check counts a backup as done only after every configured step succeeded, so a failed off-server copy shows up as a backup alert. Without `backup.env`, dumps stay unencrypted on this server only, and the log warns about it.
 
 Rehearse restores on an isolated recovery target. Start its PostgreSQL service with a fresh, dedicated database,
