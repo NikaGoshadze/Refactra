@@ -123,8 +123,15 @@ def test_approval_delivers_once_and_only_definite_failures_can_retry(
     assert message["To"].addresses[0].addr_spec == ADDRESS
     assert message["From"].addresses[0].display_name == "Refactra"
     assert "Refactra" in message["Subject"]
-    assert ORIGIN + "/sign-in" in message.get_body(preferencelist=("plain",)).get_content()
-    assert f'href="{ORIGIN}/sign-in"' in message.get_body(preferencelist=("html",)).get_content()
+    plain = message.get_body(preferencelist=("plain",)).get_content()
+    html = message.get_body(preferencelist=("html",)).get_content()
+    assert ORIGIN + "/sign-in" in plain
+    assert f'href="{ORIGIN}/sign-in"' in html
+    assert ">r/</span>" in html
+    for body in (plain, html):
+        assert "Your waitlist request has been approved." in body
+        assert "Sign in with the same GitHub account" in body
+        assert "choose a repository to get started." in body
     with session_factory() as session:
         assert session.get(UserAccess, 2).invitation_email is None
 

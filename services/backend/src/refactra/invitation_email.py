@@ -24,6 +24,62 @@ from refactra.models import UserAccess
 
 DeliveryResult = Literal["sent", "failed", "uncertain"]
 
+_APPROVAL = (
+    "Your waitlist request has been approved. You can now use Refactra to plan a refactor, "
+    "review the changes, and open a draft pull request when you're ready."
+)
+_NEXT_STEP = (
+    "Sign in with the same GitHub account you used to join the waitlist. "
+    "After signing in, choose a repository to get started."
+)
+
+
+def _invitation_html(sign_in_url: str) -> str:
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>You're invited to Refactra</title>
+</head>
+<body style="margin:0;background:#0d1117;color:#e6edf3;font-family:Arial,sans-serif">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+         bgcolor="#0d1117" style="width:100%;background:#0d1117">
+    <tr>
+      <td align="center" style="padding:24px 12px">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+               bgcolor="#161b22" style="width:100%;max-width:480px;background:#161b22;
+               border:1px solid #30363d;border-radius:12px;text-align:left">
+          <tr>
+            <td style="padding:28px 24px;color:#e6edf3">
+              <p style="margin:0 0 24px;font-size:16px;font-weight:bold;line-height:30px">
+                <span aria-hidden="true" style="display:inline-block;width:30px;
+                      border-radius:7px;background:#e6edf3;color:#0d1117;text-align:center;
+                      font: bold 16px/30px monospace;vertical-align:middle">r/</span>
+                &nbsp;Refactra
+              </p>
+              <h1 style="margin:0 0 14px;font-size:28px;line-height:1.2;color:#e6edf3">
+                You're invited to Refactra
+              </h1>
+              <p style="margin:0 0 14px;font-size:16px;line-height:1.55;color:#c9d1d9">
+                {_APPROVAL}
+              </p>
+              <p style="margin:0 0 22px;font-size:16px;line-height:1.55;color:#c9d1d9">
+                {_NEXT_STEP}
+              </p>
+              <a href="{escape(sign_in_url, quote=True)}"
+                 style="display:inline-block;padding:12px 16px;background:#238636;color:#fff;
+                 border-radius:6px;font-size:16px;line-height:20px;font-weight:bold;
+                 text-decoration:none">Sign in to Refactra</a>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
 
 def mailbox(value: object) -> str | None:
     if not isinstance(value, str) or not value.isascii() or len(value) > 254:
@@ -143,22 +199,10 @@ class InvitationMailer:
         message["Date"] = formatdate(usegmt=True)
         message["Message-ID"] = make_msgid(domain=self.sender.rsplit("@", 1)[1])
         message.set_content(
-            "You're invited to Refactra.\n\n"
-            "Your waitlist request was approved. "
-            "Sign in with the GitHub account you used to join.\n\n"
+            f"You're invited to Refactra.\n\n{_APPROVAL}\n\n{_NEXT_STEP}\n\n"
             f"Sign in to Refactra: {sign_in_url}\n"
         )
-        message.add_alternative(
-            '<div style="background:#0d1117;color:#e6edf3;padding:28px;'
-            'font-family:Arial,sans-serif">'
-            '<p style="font-weight:bold">r/ Refactra</p><h1>You’re invited to Refactra</h1>'
-            "<p>Your waitlist request was approved. Sign in with the GitHub account "
-            "you used to join.</p>"
-            f'<p><a href="{escape(sign_in_url, quote=True)}" '
-            'style="display:inline-block;padding:10px 16px;background:#238636;color:#fff;'
-            'border-radius:6px">Sign in to Refactra</a></p></div>',
-            subtype="html",
-        )
+        message.add_alternative(_invitation_html(sign_in_url), subtype="html")
         smtp = None
         try:
             smtp = (
