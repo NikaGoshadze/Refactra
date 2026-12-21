@@ -158,13 +158,21 @@ On the App's settings page on GitHub:
   Leave every other repository, organization and account permission at **No access**. If you add a permission later, each installation has to accept it on GitHub before Refactra's tokens get it.
 - **Expire user authorization tokens:** enabled. Sign-in stores the refresh token and renews the 8-hour token with it.
 - **Request user authorization during installation:** off. People sign in through Refactra's own link.
-- **Make it public:** so other people can install it.
+- **Visibility:** keep the App private for the initial owner trial. Enable installations on other accounts only after the private trial passes and the owner approves inviting external testers.
 - **Credentials:** generate a new client secret and private key for production.
 
 ## 4. Start
 
+Prepare the backup unit and destination before the first deploy. The database role setup in [step 2](#database-logins)
+leaves PostgreSQL running. When PostgreSQL is running, `deploy.sh` requires a successful backup before it starts
+the API and its migrations, including on the first deploy.
+
+Set the public age recipient and off-server destination as described under [Backups and restore](#backups-and-restore).
+If a remote is configured, set up its rclone credentials and confirm the destination is writable before continuing.
+
 ```bash
 cd /opt/refactra
+sudo install -d -o root -g root -m 0700 /var/backups/refactra
 sudo cp deploy/refactra-docker-proxy.service deploy/refactra-worker.service \
   deploy/refactra-backup.service deploy/refactra-backup.timer \
   deploy/refactra-monitor.service deploy/refactra-monitor.timer /etc/systemd/system/
@@ -174,7 +182,9 @@ sudo deploy/deploy.sh
 sudo systemctl enable --now refactra-worker refactra-backup.timer refactra-monitor.timer
 ```
 
-`deploy/deploy.sh` starts the containers and the worker, then opens the site through Caddy as a smoke test (see [Updates](#updates)). On this first start there is no database to back up yet, so it skips the backup.
+`deploy/deploy.sh` starts the containers and the worker, then opens the site through Caddy as a smoke test
+(see [Updates](#updates)). If the backup fails, check `sudo journalctl -u refactra-backup -n 30`,
+fix the destination or configuration, and rerun the deploy after `sudo systemctl start refactra-backup` succeeds.
 
 The API and worker refuse to start in production mode if a setting is unsafe or missing, and print only the setting's name. Check them with:
 
@@ -194,14 +204,23 @@ journalctl -u refactra-worker -n 50
 
 When the set of problems changes, it pushes one notification to `REFACTRA_ALERT_URL`. A lasting problem alerts once, and an "all clear" follows when it's fixed. Alerts name the problem only, never secrets or user data.
 
-To receive them, install the ntfy app on your phone (or open ntfy.sh in a browser), subscribe to the same topic, then send a test:
+Subscribe to the topic in the ntfy app or browser. Keep `/etc/refactra/monitor.env` owned by root with mode `0600`.
+For a direct test, use a transient systemd service so systemd reads the private environment file and sends the
+notification as the `refactra` user:
 
 ```bash
-sudo -u refactra sh -c '. /etc/refactra/monitor.env; curl -fsS -H "Title: Refactra test" -d "Alerts work." "$REFACTRA_ALERT_URL"'
-sudo systemctl start refactra-monitor && journalctl -u refactra-monitor -n 20
+sudo systemd-run --wait --collect --expand-environment=no --property=User=refactra \
+  --property=EnvironmentFile=/etc/refactra/monitor.env \
+  /bin/bash -c 'printf "url = \"%s\"\n" "${REFACTRA_ALERT_URL:?}" |
+    curl --config - --fail --silent --show-error --max-time 10 --output /dev/null \
+      --header "Title: Refactra test" --data "Alerts work."'
 ```
 
-Anyone who knows the topic name can read and post to it, so use a long random one. The first backup runs at night, so until then the check reports a missing backup. Run `sudo systemctl start refactra-backup` once to clear it.
+Anyone who knows the topic name can read and post to it, so use a long random one. Run
+`sudo systemctl start refactra-monitor` and inspect `sudo journalctl -u refactra-monitor -n 20`. A healthy check
+with no previous alert sends no notification. On the isolated rehearsal target, use a missing backup marker to
+exercise an alert, then run `sudo systemctl start refactra-backup` and rerun the monitor to verify the recovery
+notification. Fix other reported problems before expecting an all-clear.
 
 ## 5. Check the live site
 
@@ -216,10 +235,13 @@ Invite people from the waitlist:
 ```bash
 cd /opt/refactra
 sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env exec api uv run --no-sync python -m refactra.access waitlist
-sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env exec api uv run --no-sync python -m refactra.access invite <login>
+read -r -p 'GitHub login to invite: ' github_login
+sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env exec api uv run --no-sync python -m refactra.access invite "$github_login"
 ```
 
 ## Updates
+
+Confirm the existing PostgreSQL service is running and healthy before updating so `deploy.sh` can back it up.
 
 ```bash
 cd /opt/refactra
@@ -256,19 +278,30 @@ Disk space: each container keeps at most five 10 MB log files (`logging` in the 
 
 The health check counts a backup as done only after every configured step succeeded, so a failed off-server copy shows up as a backup alert. Without `backup.env`, dumps stay unencrypted on this server only, and the log warns about it.
 
-To restore, stop the API and worker. On a fresh database server, create the database logins first with `database-roles.sql`, because PostgreSQL's database dump includes ownership and grants but does not create logins. Decrypt with your private key and stream the dump into PostgreSQL:
+Rehearse restores on an isolated recovery target. Start its PostgreSQL service with a fresh, dedicated database,
+keep the API and worker stopped, and create the database logins and set their passwords using
+[Database logins](#database-logins). The backup contains database objects and grants. PostgreSQL logins are
+cluster-wide and must already exist on the target.
+
+Download the encrypted archive to a trusted recovery workstation. Keep the age identity there and use SSH with
+a verified host key to stream the decrypted archive to the isolated database. In this example,
+`refactra-restore` is an SSH alias for the recovery host. The recovery account needs non-interactive sudo
+for the Compose command because standard input carries the archive.
 
 ```bash
-sudo systemctl stop refactra-worker
-sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env stop api
-# From the server's copy, or fetch one first: sudo rclone --config /etc/refactra/rclone.conf copy <remote>/<file> .
-age -d -i refactra-backup.key /var/backups/refactra/<file>.dump.age |   sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env exec -T postgres   sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --exit-on-error'
-sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env run --rm migrate
-sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env up -d api
-sudo systemctl start refactra-worker
+set -o pipefail
+age --decrypt --identity /path/to/refactra-backup.key ./refactra-example.dump.age |
+  ssh -T refactra-restore "sudo -n docker compose -f /opt/refactra/deploy/compose.production.yaml \
+    --env-file /etc/refactra/refactra.env exec -T postgres sh -c \
+    'exec pg_restore -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" --single-transaction --exit-on-error'"
 ```
 
-Copy the private key to the server only for the restore, then delete it (`shred -u refactra-backup.key`). An unencrypted `.dump` restores the same way, without `age -d`.
+For a local unencrypted `.dump`, redirect the archive into the same restore command. Keep sensitive data and
+credentials on the isolated target until validation is complete. After a successful restore, run
+`"${compose[@]}" run --rm migrate` on the recovery host using the [Compose command from step 2](#database-logins).
+Verify the schema revision, representative rows, and access through the application logins. Record elapsed time
+through successful verification. Bring the API and worker up only after confirming the recovery target and
+approving the cutover.
 
 For a dump from before the role split, rerun `database-roles.sql` after restoring and before running `migrate` to transfer the tables to the current migration role.
 
