@@ -155,11 +155,26 @@ On the App's settings page on GitHub:
   - **Pull requests: Read and write**, to open the draft pull request;
   - **Metadata: Read-only**, which GitHub requires.
 
-  Leave every other repository, organization and account permission at **No access**. If you add a permission later, each installation has to accept it on GitHub before Refactra's tokens get it.
+  Leave other repository and organization permissions at **No access**. Each installation must
+  approve any additional repository or organization permissions you request later.
+- **Account permissions:** Set **Email addresses: Read-only** if you enable
+  [waitlist invitation email](#waitlist-invitation-email). This lets Refactra look up the user's
+  verified primary address. Leave other account permissions at **No access**. If you enable the
+  permission later, [existing users must approve the change][github-permission-changes].
 - **Expire user authorization tokens:** enabled. Sign-in stores the refresh token and renews the 8-hour token with it.
 - **Request user authorization during installation:** off. People sign in through Refactra's own link.
 - **Visibility:** keep the App private for the initial owner trial. Enable installations on other accounts only after the private trial passes and the owner approves inviting external testers.
 - **Credentials:** generate a new client secret and private key for production.
+
+### Waitlist invitation email
+
+To send invitations, add `REFACTRA_INVITATION_FROM` and `REFACTRA_INVITATION_SMTP_URL` to the
+root-owned `/etc/refactra/api.env` file with mode `0600`. Use a sender verified by your mail provider
+and follow the [SMTP settings in the project README](../README.md#waitlist-invitation-email).
+Leave the SMTP URL empty for manual access grants. Once email is enabled, an existing waitlisted
+user can sign in again to provide their verified address.
+
+[github-permission-changes]: https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration#changing-the-permissions-of-a-github-app
 
 ## 4. Start
 
@@ -230,11 +245,22 @@ notification. Fix other reported problems before expecting an all-clear.
 4. On the App's **Advanced** page, **Recent Deliveries** shows the webhook answered `2xx`.
 5. Run a backup and a restore test (below).
 
-Invite people from the waitlist:
+### Invite people from the waitlist
+
+After the private owner trial, list the waitlisted accounts and their numeric GitHub IDs:
 
 ```bash
 cd /opt/refactra
 sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env exec api uv run --no-sync python -m refactra.access waitlist
+```
+
+To send an invitation to an approved tester, sign in as the owner, open
+`https://<domain>/waitlist/review?user=<github-user-id>&decision=approve`, and confirm the approval.
+Check the delivery status on the review page and have the tester follow the received sign-in link.
+
+For a manual grant, run this from `/opt/refactra`. The CLI grants access without sending email.
+
+```bash
 read -r -p 'GitHub login to invite: ' github_login
 sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env exec api uv run --no-sync python -m refactra.access invite "$github_login"
 ```
