@@ -12,7 +12,7 @@
   "dependencies": {
     "@fontsource-variable/mona-sans": "5.3.1",
     "@fontsource/monaspace-neon": "5.3.1",
-    "@primer/octicons-react": "19.43.1",
+    "@primer/octicons-react": "19.44.0",
     "@shikijs/core": "4.6.1",
     "@shikijs/engine-javascript": "4.6.1",
     "@shikijs/langs": "4.6.1",
@@ -29,6 +29,6 @@
     "eslint": "^10.17.0",
     "eslint-config-next": "16.5.3",
     "tailwindcss": "^4.1.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   }
 }
