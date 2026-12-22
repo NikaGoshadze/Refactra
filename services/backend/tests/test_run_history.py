@@ -10,7 +10,12 @@ from refactra.auth_sessions import GitHubIdentity, issue_session
 from refactra.config import Settings
 from refactra.models import Run, RunCommand, RunEvent, RunPlan
 from refactra.publication_target import PUBLICATION_APPROVED, PUBLICATION_PR_OPENED
-from refactra.refactoring_plan import approve_refactoring_plan, save_refactoring_plan
+from refactra.refactoring_plan import (
+    PlanFeedback,
+    approve_refactoring_plan,
+    queue_plan_feedback,
+    save_refactoring_plan,
+)
 from refactra.repository_analysis_worker import enqueue_repository_analysis
 from refactra.repository_candidate import GENERATE_CANDIDATE
 from refactra.repository_revision import RepositoryRevision
@@ -275,6 +280,48 @@ def test_the_detail_timeline_uses_plain_labels_and_stays_private(session_factory
     assert detail.task_text == "Extract   the cart\ncalculation"
     assert detail.summary.task_summary == "Extract the cart calculation"
     assert detail.summary.stage == "published"
+
+
+def test_the_detail_returns_each_requested_plan_update(session_factory, proposal):
+    run, _, context = prepare(session_factory, task_text="updated")
+    with session_factory.begin() as session:
+        save_analysis_context(session, context)
+        enqueue_repository_analysis(session, run.id)
+    analyze_fixture_run(session_factory)
+    questions = ["How should empty carts behave?", "Which currency applies?", "Keep the log?"]
+    asking = dict(proposal, blocking_questions=questions)
+    requests = [
+        (0, asking, "", [" Return zero. ", "", "Yes."]),
+        (1, proposal, "Keep the change small.\nDo not rename files.", []),
+    ]
+    for revision, plan, notes, answers in requests:
+        with session_factory.begin() as session:
+            save_refactoring_plan(session, run.id, plan, expected_revision=revision)
+        with session_factory.begin() as session:
+            feedback = PlanFeedback(expected_revision=revision + 1, notes=notes, answers=answers)
+            queue_plan_feedback(session, run.id, feedback)
+            # As the plan worker does before it saves the next revision.
+            for job in session.scalars(select(RunCommand).where(RunCommand.run_id == run.id)):
+                job.status = "DONE"
+    quiet, _, _ = prepare(session_factory, task_text="no updates")
+
+    with session_factory() as session:
+        detail = load_run_detail(session, OWNER, run.id)
+        assert load_run_detail(session, 999, run.id) is None
+        assert load_run_detail(session, OWNER, quiet.id).plan_updates == []
+    assert [update.model_dump(exclude={"at"}) for update in detail.plan_updates] == [
+        {
+            "revision": 1,
+            "notes": "",
+            "answers": [
+                {"question": questions[0], "answer": "Return zero."},
+                {"question": questions[2], "answer": "Yes."},
+            ],
+        },
+        {"revision": 2, "notes": "Keep the change small.\nDo not rename files.", "answers": []},
+    ]
+    requested = [entry.at for entry in detail.timeline if entry.label == "Plan changes requested"]
+    assert [update.at for update in detail.plan_updates] == requested
 
 
 def test_a_failed_analysis_explains_the_stop(session_factory):
