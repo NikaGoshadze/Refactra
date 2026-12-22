@@ -151,12 +151,12 @@ test("switching History categories keeps the previous results visible until the 
   }
 });
 
-test("an empty history points to the workspace and stays usable on mobile", async ({ page, context, authProxy }) => {
+test("an empty history says so and stays usable on mobile", async ({ page, context, authProxy }) => {
   await signIn(context, authProxy.origin);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route("**/api/v1/runs?*", (route) => route.fulfill({ json: { runs: [], next_cursor: null } }));
   await page.goto(`${authProxy.origin}/history`);
-  await expect(page.getByRole("link", { name: "Start one in the workspace." })).toHaveAttribute("href", "/");
+  await expect(page.locator(".history-results")).toHaveText("No runs yet.");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 

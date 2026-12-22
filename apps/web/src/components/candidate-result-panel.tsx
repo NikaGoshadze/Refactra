@@ -6,7 +6,7 @@ import { request } from "@/lib/api";
 import { similarTaskHref } from "@/lib/similar-task";
 import { nextUnchanged, pollDelay } from "@/lib/polling";
 import {
-  AlertIcon, ArrowRightIcon, CheckCircleFillIcon, GitBranchIcon, GitPullRequestDraftIcon, LinkExternalIcon, SkipIcon, SyncIcon,
+  AlertIcon, ArrowRightIcon, CheckCircleFillIcon, GitBranchIcon, GitPullRequestDraftIcon, LinkExternalIcon, SkipIcon,
 } from "@primer/octicons-react";
 import { DiffView } from "@/components/diff-view";
 import { RiskyLines } from "@/components/risky-lines";
@@ -91,6 +91,9 @@ type CandidateProgress = {
   stop_code?: string | null;
 };
 
+// Polling retries this many failed updates in a row before it waits for "Try again".
+const MAX_FAILED_POLLS = 5;
+
 type RunTimeline = { summary: { repository_id: number; base_branch: string }; task_text: string };
 
 /** After the base branch moved, the same task has to start again on the current branch. */
@@ -117,7 +120,7 @@ export function FailedChecksNotice() {
 export function CandidateResultPanel({ runId }: { runId: string }) {
   const [progress, setProgress] = useState<CandidateProgress | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [approving, setApproving] = useState(false);
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const [waiverReasons, setWaiverReasons] = useState<Record<number, string>>({});
@@ -126,13 +129,11 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
   const pending = useRef<AbortController | null>(null);
   const lastResponse = useRef<string | null>(null);
   const unchanged = useRef(0);
+  const failures = useRef(0);
   const loadResult = useCallback(async () => {
     if (pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
-    setLoading(true);
-    setLoadError(null);
-    setApprovalError(null);
     try {
       const saved = await request<CandidateProgress>(`runs/${runId}/result?progress=true`, {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65000)]),
@@ -141,18 +142,29 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
         const signature = JSON.stringify(saved);
         unchanged.current = nextUnchanged(lastResponse.current, signature, unchanged.current);
         lastResponse.current = signature;
+        failures.current = 0;
         setProgress(saved);
+        setLoadError(null);
       }
     } catch (error) {
       if (controller.signal.aborted) return;
+      failures.current += 1;
+      unchanged.current += 1; // Wait longer before each retry.
       setLoadError(error instanceof DOMException && error.name === "TimeoutError"
-        ? "Result lookup timed out. Refresh to try again."
+        ? "Loading the result timed out."
         : error instanceof Error ? error.message : "Could not load the saved result.");
     } finally {
       pending.current = null;
-      if (!controller.signal.aborted) setLoading(false);
     }
   }, [runId]);
+
+  async function tryAgain() {
+    setRetrying(true);
+    setApprovalError(null);
+    failures.current = 0;
+    await loadResult();
+    setRetrying(false);
+  }
 
   useEffect(() => {
     const initial = window.setTimeout(loadResult, 0);
@@ -174,13 +186,14 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
 
   const status = progress?.status;
   useEffect(() => {
-    if (!status || status === "idle" || status === "failed" || loadError || approving) return;
+    if (!status || status === "idle" || status === "failed" || approving) return;
     let timer: number;
     let stopped = false;
     // Poll every 4 s while progress changes, backing off to 15 s while it stays the same. A busy
     // queue can take a while, so polling never gives up; a hidden tab skips its requests and
-    // checks at once when it is shown again.
+    // checks at once when it is shown again. A failed update is retried a few times.
     const schedule = (delay = pollDelay(4000, unchanged.current)) => {
+      if (failures.current >= MAX_FAILED_POLLS) return;
       timer = window.setTimeout(async () => {
         if (!document.hidden && !pending.current) await loadResult();
         if (!stopped) schedule(); // A request still in flight when the effect ended stops here.
@@ -190,6 +203,7 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
       if (document.hidden) return;
       window.clearTimeout(timer);
       unchanged.current = 0;
+      failures.current = 0;
       schedule(0);
     };
     schedule();
@@ -267,29 +281,27 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
   // Required checks that could not run block publication until the owner waives each one.
   const unwaived = result?.validation.filter((check, index) =>
     check.required && check.status === "UNAVAILABLE" && !waiverFor(index, check.check_id)).length ?? 0;
+  const retryLabel = (label: string) => retrying ? <><Spinner />Loading…</> : label;
   const hasFailedChecks = result?.validation.some((check) => check.status === "FAILED");
   const canWaive = status === "idle" && Boolean(target) && !result?.publication_approval && !publication;
   const activity = status && status !== "failed" && status !== "idle" ? activeMessages[status] : null;
   return (
     <section className="saved-run candidate" aria-labelledby="candidate-result-title">
-      <div className="candidate-head">
-        <h4 id="candidate-result-title">Candidate result</h4>
-        <button className="icon-button" type="button" onClick={loadResult} disabled={loading || approving}
-          aria-label="Refresh saved result" title="Refresh saved result">
-          <SyncIcon size={16} aria-hidden="true" className={loading ? "spin" : undefined} />
-        </button>
-      </div>
+      <h4 id="candidate-result-title" className="candidate-title">Candidate result</h4>
       {!progress && !loadError && <><p className="sr-only" role="status">Loading saved result…</p>
         <div className="skeleton-list" aria-hidden="true"><span /><span /></div></>}
       {status === "idle" && !result && <p className="plan-muted" role="status">No validated candidate has been saved for this run yet.</p>}
-      {activity && !loadError && (status === "publishing"
+      {activity && (status === "publishing"
         ? <StageList steps={PUBLICATION_STEPS} current={publication?.status === "branch_pushed" ? "open" : "push"} />
         : progress?.repair ? <>
           <StageList key="repair" steps={REPAIR_STEPS} current={status ?? "generating"} />
           {progress.repair_reason && <p className="repair-reason"><RichText text={progress.repair_reason} /></p>}
         </> : <StageList steps={GENERATION_STEPS} current={status ?? "queued"} />)}
-      {activity && !loadError && queueNote(progress?.runs_ahead) && <p className="queue-note">{queueNote(progress?.runs_ahead)}</p>}
-      {loadError && <p className="error-box" role="alert">{loadError}</p>}
+      {activity && queueNote(progress?.runs_ahead) && <p className="queue-note">{queueNote(progress?.runs_ahead)}</p>}
+      {loadError && <div className="error-box">
+        <p role="alert">{loadError}</p>
+        <button type="button" onClick={tryAgain} disabled={retrying}>{retryLabel("Try again")}</button>
+      </div>}
       {status === "failed" && <p className="error-box" role="alert">{progress?.message}</p>}
       {status === "failed" && progress?.stop_code === "publication_base_moved" && <SimilarTaskLink runId={runId} />}
       {result && <div className="appear">
@@ -328,7 +340,7 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
                 <textarea id={reasonId} maxLength={500} rows={2} value={waiverReasons[index] ?? ""}
                   onChange={(event) => setWaiverReasons((reasons) => ({ ...reasons, [index]: event.target.value }))} />
                 <button className="repository-check" type="button" onClick={() => waiveCheck(result, index)}
-                  disabled={!(waiverReasons[index] ?? "").trim() || waiving !== null || loading || approving}>
+                  disabled={!(waiverReasons[index] ?? "").trim() || waiving !== null || approving}>
                   {waiving === index ? <><Spinner />Recording waiver…</> : `Waive check ${index + 1}`}
                 </button>
               </div>}
@@ -425,11 +437,14 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
             {!publisherAvailable && <p className="plan-muted">No publication worker is running. An approval waits in the queue until one starts.</p>}
           </div>
           <button className="primary-button generate-button" type="button" onClick={() => approvePublication(result)}
-            disabled={loading || approving || waiving !== null || unwaived > 0 || Boolean(loadError)}>
+            disabled={approving || waiving !== null || unwaived > 0 || Boolean(loadError)}>
             {approving ? <><Spinner />Recording approval…</> : "Approve publication"}
           </button>
         </div> : <p className="plan-muted">Publication target has not been prepared.</p>)}
-        {approvalError && <p className="error-box" role="alert">{approvalError}</p>}
+        {approvalError && <div className="error-box">
+          <p role="alert">{approvalError}</p>
+          <button type="button" onClick={tryAgain} disabled={retrying}>{retryLabel("Load the latest result")}</button>
+        </div>}
       </div>}
     </section>
   );

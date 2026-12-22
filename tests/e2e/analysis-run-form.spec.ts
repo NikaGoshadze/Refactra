@@ -1,8 +1,14 @@
-import { PLAN, PLAN_APPROVAL_PATH, PLAN_PATH, PUBLICATION_APPROVAL_PATH, RESULT, RESULT_PATH, REVISED_ARTIFACT, RUN_ID, RUN_PATH, WAIVER_PATH, chooseRepository, expect, signOut, test } from "../fixtures/auth-proxy";
+import type { Page } from "@playwright/test";
+import { PLAN, PLAN_APPROVAL_PATH, PLAN_PATH, PUBLICATION_APPROVAL_PATH, RESULT, RESULT_PATH, REVISED_ARTIFACT, RUN_DETAIL, RUN_ID, RUN_PATH, WAIVER_PATH, chooseRepository, expect, signOut, test } from "../fixtures/auth-proxy";
 
 const REPOSITORY_ID = 1001132861;
 const receipt = { run_id: RUN_ID, base_branch: "feature/cart", base_sha: "a".repeat(40) };
 const analysis = "<strong>Review cart extraction</strong>";
+
+/** Opens a run on its own page, as History and Recent runs do. */
+async function openRun(page: Page) {
+  await page.goto(new URL(`/runs/${RUN_ID}`, page.url()).href);
+}
 
 test.beforeEach(async ({ context, page, authProxy }) => {
   await context.addCookies([{ name: "refactra_session", value: "fixture-session", url: authProxy.origin, httpOnly: true }]);
@@ -73,9 +79,7 @@ test("a missing deletion target shows a saved result without an approval action"
       acceptance_criteria: [], validation_checks: [], preserve_behavior: [] },
     readiness: { outcome: "unsupported", unsupported_check_ids: [], scope_errors: [] } },
   }));
-  await page.getByText("Open a saved run", { exact: true }).click();
-  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
-  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  await openRun(page);
   const plan = page.getByRole("region", { name: "Refactoring plan" });
   await expect(plan.getByText(summary, { exact: true })).toBeVisible();
   await expect(plan.getByText("No changes proposed.")).toBeVisible();
@@ -112,13 +116,11 @@ test("submission retry reuses its key and a failed run shows the backend reason"
 
 test("opens, revises, and approves a saved plan", async ({ page, authProxy }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByText("Open a saved run", { exact: true }).click();
-  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
   const plan = page.getByRole("region", { name: "Refactoring plan" });
   await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({
     status: 404, json: { error: { code: "plan_pending" } },
   }), { times: 1 });
-  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  await openRun(page);
   await expect(plan.getByRole("status")).toHaveText("Writing the plan");
   await expect(plan.locator("p").filter({ hasText: PLAN.content.summary })).toBeVisible();
   // Long hashes show short, with the full value on hover.
@@ -133,7 +135,7 @@ test("opens, revises, and approves a saved plan", async ({ page, authProxy }) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const runCalls = authProxy.calls.filter((call) => call.url.startsWith("/api/v1/runs"));
   expect(runCalls.slice(-2).map(({ method, url }) => [method, url])).toEqual([
-    ["GET", RUN_PATH], ["GET", PLAN_PATH],
+    ["GET", `${RUN_PATH}/timeline`], ["GET", PLAN_PATH],
   ]);
 
   await expect(plan.getByText("Edit plan", { exact: true })).toHaveCount(0);
@@ -240,9 +242,7 @@ test("a failed check keeps the diff reviewable and publication available", async
   await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({
     json: { status: "idle", message: null, result: failed },
   }));
-  await page.getByText("Open a saved run", { exact: true }).click();
-  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
-  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  await openRun(page);
   const result = page.getByRole("region", { name: "Candidate result" });
   await expect(result.getByText("Some checks failed.", { exact: false })).toBeVisible();
   await expect(result.getByText("Failed", { exact: true })).toBeVisible();
@@ -264,9 +264,7 @@ test("an unavailable required check must be waived before publication approval",
   await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({
     json: { status: "idle", message: null, result: unavailable },
   }));
-  await page.getByText("Open a saved run", { exact: true }).click();
-  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
-  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  await openRun(page);
   const result = page.getByRole("region", { name: "Candidate result" });
   const approve = result.getByRole("button", { name: "Approve publication" });
   await expect(result.getByText("Unavailable", { exact: true })).toBeVisible();
@@ -295,9 +293,7 @@ test("candidate review explains when no publication worker is running", async ({
   await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({
     json: { status: "idle", message: null, result: RESULT },
   }));
-  await page.getByText("Open a saved run", { exact: true }).click();
-  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
-  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  await openRun(page);
   const result = page.getByRole("region", { name: "Candidate result" });
   await expect(result.getByText("No publication worker is running.", { exact: false })).toBeVisible();
   await expect(result.getByRole("button", { name: "Approve publication" })).toBeEnabled();
@@ -320,9 +316,7 @@ test("the AI-written publication text is shown before approval", async ({ page }
   await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({
     json: { status: "idle", message: null, result: withText },
   }));
-  await page.getByText("Open a saved run", { exact: true }).click();
-  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
-  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  await openRun(page);
   const result = page.getByRole("region", { name: "Candidate result" });
   await expect(result.getByText("refactra/extract-cart-367dfc44")).toBeVisible();
   await expect(result.locator(".pr-title")).toHaveText("Extract the cart calculation");
@@ -336,17 +330,13 @@ test("the AI-written publication text is shown before approval", async ({ page }
 
 test("candidate polling backs off while progress stays the same", async ({ page }) => {
   await page.clock.install();
-  await page.reload();
-  await chooseRepository(page);
   let polls = 0;
   await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({ json: { ...PLAN, approval: { revision: 1 } } }));
   await page.route(`**${RESULT_PATH}?progress=true`, (route) => {
     polls += 1;
     return route.fulfill({ json: { status: "validating", message: null, result: null } });
   });
-  await page.getByText("Open a saved run", { exact: true }).click();
-  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
-  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  await openRun(page);
   const result = page.getByRole("region", { name: "Candidate result" });
   await expect(result.getByRole("status")).toHaveText("Run the checks in the sandbox");
   for (let second = 0; second < 60; second += 1) {
@@ -379,14 +369,58 @@ test("candidate polling backs off while progress stays the same", async ({ page 
   await expect.poll(() => polls).toBe(hiddenPolls + 1);
 });
 
+test("a failed progress update recovers by itself and a failed first load can be tried again", async ({ page }) => {
+  let reply: "error" | "validating" | "review" = "error";
+  await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({ json: { ...PLAN, approval: { revision: 1 } } }));
+  await page.route(`**${RESULT_PATH}?progress=true`, (route) => reply === "error"
+    ? route.fulfill({ status: 502, json: { error: { message: "Repository access could not be verified." } } })
+    : route.fulfill({ json: reply === "validating"
+      ? { status: "validating", message: null, result: null }
+      : { status: "idle", message: null, result: RESULT } }));
+  await openRun(page);
+  const result = page.getByRole("region", { name: "Candidate result" });
+  await expect(result.getByRole("alert")).toHaveText("Repository access could not be verified.");
+  reply = "validating";
+  await result.getByRole("button", { name: "Try again" }).click();
+  await expect(result.getByRole("status")).toHaveText("Run the checks in the sandbox");
+  await expect(result.getByRole("alert")).toHaveCount(0);
+  // Nothing to press while a run is in progress.
+  await expect(result.getByRole("button")).toHaveCount(0);
+  reply = "error";
+  await expect(result.getByRole("alert")).toBeVisible({ timeout: 10000 });
+  await expect(result.getByRole("status")).toHaveText("Run the checks in the sandbox");
+  reply = "review";
+  await expect(result.getByRole("button", { name: "Approve publication" })).toBeEnabled({ timeout: 15000 });
+  await expect(result.getByRole("alert")).toHaveCount(0);
+});
+
+test("a publication conflict offers the latest result", async ({ page }) => {
+  let current = RESULT;
+  await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({ json: { ...PLAN, approval: { revision: 1 } } }));
+  await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({
+    json: { status: "idle", message: null, result: current },
+  }));
+  await page.route(`**${PUBLICATION_APPROVAL_PATH}`, (route) => route.fulfill({
+    status: 409, json: { error: { message: "The publication target changed. Refresh the saved result." } },
+  }));
+  await openRun(page);
+  const result = page.getByRole("region", { name: "Candidate result" });
+  await result.getByRole("button", { name: "Approve publication" }).click();
+  await expect(result.getByRole("alert")).toHaveText("The publication target changed. Refresh the saved result.");
+  current = { ...RESULT, revision: 2 };
+  await result.getByRole("button", { name: "Load the latest result" }).click();
+  await expect(result.getByText("Result revision 2", { exact: false })).toBeVisible();
+  await expect(result.getByRole("alert")).toHaveCount(0);
+});
+
 test("a queued run and a queued candidate say how many runs are ahead", async ({ page }, testInfo) => {
   await page.route(`**${RUN_PATH}`, (route) => route.fulfill({
     json: { ...receipt, repository_id: REPOSITORY_ID, status: "CREATED", stop_reason: null, runs_ahead: 2 },
   }));
-  await page.getByText("Open a saved run", { exact: true }).click();
-  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
-  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  await page.route("**/api/v1/runs", (route) => route.fulfill({ status: 202, json: receipt }));
   const panel = page.getByRole("region", { name: "Describe the change" });
+  await panel.getByLabel("What would you like to refactor?").fill("Review cart");
+  await panel.getByRole("button", { name: "Generate plan" }).click();
   await expect(panel.getByRole("status")).toHaveText("Waiting for the worker");
   await expect(panel.getByText("2 runs are ahead of yours in the queue.")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("queued-plan.png"), fullPage: true });
@@ -396,11 +430,7 @@ test("a queued run and a queued candidate say how many runs are ahead", async ({
   await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({
     json: { status: "queued", message: null, result: null, runs_ahead: 1 },
   }));
-  await page.reload();
-  await chooseRepository(page);
-  await page.getByText("Open a saved run", { exact: true }).click();
-  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
-  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  await openRun(page);
   const result = page.getByRole("region", { name: "Candidate result" });
   await expect(result.getByText("1 run is ahead of yours in the queue.")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("queued-candidate.png"), fullPage: true });
@@ -414,11 +444,9 @@ test("a moved base branch explains itself and offers a similar task", async ({ p
     json: { status: "failed", message: moved, stop_code: "publication_base_moved", result: null },
   }));
   await page.route(`**${RUN_PATH}/timeline`, (route) => route.fulfill({
-    json: { summary: { repository_id: REPOSITORY_ID, base_branch: "feature/cart" }, task_text: "Review cart", timeline: [] },
+    json: { ...RUN_DETAIL, summary: { ...RUN_DETAIL.summary, base_branch: "feature/cart" }, task_text: "Review cart" },
   }));
-  await page.getByText("Open a saved run", { exact: true }).click();
-  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
-  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  await openRun(page);
   const result = page.getByRole("region", { name: "Candidate result" });
   await expect(result.getByRole("alert")).toHaveText(moved);
   const link = result.getByRole("link", { name: "Start a similar task" });
@@ -433,9 +461,7 @@ test("shows a worker failure when reopening an approved run", async ({ page }) =
   await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({
     json: { status: "failed", message: "Candidate validation failed.", result: null },
   }));
-  await page.getByText("Open a saved run", { exact: true }).click();
-  await page.getByLabel("Run ID", { exact: true }).fill(RUN_ID);
-  await page.getByRole("button", { name: "Open run", exact: true }).click();
+  await openRun(page);
   const result = page.getByRole("region", { name: "Candidate result" });
   await expect(result.getByRole("alert")).toHaveText("Candidate validation failed.");
   await expect(result.getByRole("button", { name: "Approve publication" })).toHaveCount(0);
@@ -475,6 +501,12 @@ test("candidate review preserves header-like edited lines and adapts the diff la
   await page.goto(`${authProxy.origin}/runs/${RUN_ID}`);
   const layouts = page.getByRole("group", { name: "Diff layout" });
   await expect(layouts.getByRole("button", { name: "Split" })).toHaveAttribute("aria-pressed", "true");
+  // Both buttons fill the box they share.
+  const box = (await layouts.boundingBox())!;
+  for (const name of ["Unified", "Split"]) {
+    const button = (await layouts.getByRole("button", { name }).boundingBox())!;
+    expect(button.height).toBeCloseTo(box.height - 2, 0);
+  }
   const diffView = layouts.locator("..");
   await expect(diffView.getByRole("table")).toHaveCount(2);
   const notes = diffView.getByRole("table", { name: "Changes to notes.txt" });
