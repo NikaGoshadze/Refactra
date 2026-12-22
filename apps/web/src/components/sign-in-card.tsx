@@ -1,14 +1,17 @@
 "use client";
 
 import { CheckIcon, MarkGithubIcon, XIcon } from "@primer/octicons-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type MouseEvent } from "react";
+import { useSession } from "@/components/site-shell";
 import { Spinner } from "@/components/working";
 import { accessNotice, request, type SessionStatus } from "@/lib/api";
 import { loginHref } from "@/lib/navigation";
 
 export function SignInCard({ next }: { next: string }) {
   const router = useRouter();
+  const { setSession } = useSession();
   const [redirecting, setRedirecting] = useState(false);
 
   // Coming back with the browser's Back button restores this page from cache; reset the button.
@@ -28,12 +31,13 @@ export function SignInCard({ next }: { next: string }) {
     const controller = new AbortController();
     request<SessionStatus>("auth/session", { signal: controller.signal })
       .then((session) => {
-        if (controller.signal.aborted || !session.authenticated) return;
-        router.replace(accessNotice(session) ? "/waitlist" : next);
+        if (controller.signal.aborted) return;
+        setSession(session);
+        if (session.authenticated) router.replace(accessNotice(session) ? "/waitlist" : next);
       })
       .catch(() => { /* The sign-in button works without this check. */ });
     return () => controller.abort();
-  }, [next, router]);
+  }, [next, router, setSession]);
 
   return (
     <section className="signin-card" aria-labelledby="signin-card-title">
@@ -56,7 +60,7 @@ export function SignInCard({ next }: { next: string }) {
         <li><XIcon size={16} aria-hidden="true" />Bake you a cake…</li>
       </ul>
       <p className="signin-note">
-        New accounts wait for an invite. Delete your account and data on the <a href="/privacy">privacy page</a>.
+        New accounts wait for an invite. Delete your account and data on the <Link href="/privacy">privacy page</Link>.
       </p>
     </section>
   );

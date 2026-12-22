@@ -1,10 +1,8 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import {
   BeakerIcon, ChecklistIcon, CommentIcon, GitPullRequestDraftIcon, PersonIcon,
 } from "@primer/octicons-react";
 import { BeforeAfter } from "@/components/before-after";
-import { BrandMark } from "@/components/brand-mark";
 import { SignInCard } from "@/components/sign-in-card";
 import { safeNext } from "@/lib/navigation";
 
@@ -37,21 +35,13 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
   const { next } = await searchParams;
   const target = safeNext(typeof next === "string" ? next : null);
   return (
-    <div className="workspace signin-page">
-      <header className="signin-top">
-        <Link className="brand" href="/sign-in" aria-label="Refactra">
-          <BrandMark />Refactra
-        </Link>
-        <Link className="signin-privacy" href="/privacy">Privacy</Link>
-      </header>
-      <main className="signin-grid">
-        <h1 className="signin-title">Review every refactor before it reaches GitHub.</h1>
-        <SignInCard next={target} />
-        <div className="signin-example">
-          <Flow />
-          <BeforeAfter />
-        </div>
-      </main>
-    </div>
+    <main className="signin-grid">
+      <h1 className="signin-title">Review every refactor before it reaches GitHub.</h1>
+      <SignInCard next={target} />
+      <div className="signin-example">
+        <Flow />
+        <BeforeAfter />
+      </div>
+    </main>
   );
 }

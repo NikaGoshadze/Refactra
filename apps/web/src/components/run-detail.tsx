@@ -2,14 +2,13 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { AuthControls } from "@/components/auth-controls";
 import { RichText } from "@/components/rich-text";
 import { RunTitle } from "@/components/run-title";
 import { IdChip } from "@/components/working";
 import { STAGE_LABELS, STAGE_TONE, formatDate, type RunSummary, type Stage } from "@/components/run-history";
 import { SavedPlanPanel } from "@/components/saved-plan-panel";
-import { accessNotice, request, type SessionStatus } from "@/lib/api";
-import { cached } from "@/lib/cache";
+import { useSession } from "@/components/site-shell";
+import { accessNotice, request } from "@/lib/api";
 import { similarTaskHref } from "@/lib/similar-task";
 import { nextUnchanged, pollDelay } from "@/lib/polling";
 
@@ -136,10 +135,9 @@ function Timeline({ entries, live }: { entries: Detail["timeline"]; live: boolea
 }
 
 export function RunDetail({ runId }: { runId: string }) {
-  const [session, setSession] = useState<SessionStatus | null>(() => cached<SessionStatus>("session") ?? null);
+  const { session } = useSession();
   const notice = accessNotice(session);
   return <>
-    <AuthControls session={session} onSessionChange={setSession} gate />
     {notice ? <p className="repository-state" role="status">{notice}</p>
       : session?.authenticated ? <RunDetailBody key={session.user.user_id} runId={runId} />
       : session ? <p className="repository-state" role="status">Sign in with GitHub to see this run.</p> : null}
