@@ -372,6 +372,21 @@ def load_plan_feedback(session: Session, run_id: UUID, command_id: UUID) -> dict
     )
 
 
+def pair_plan_answers(document: bytes, answers: list[str]) -> list[tuple[str, str]]:
+    """Each question in a saved plan with the answer sent for it, in the plan's order.
+
+    Placeholders such as "None" are not questions. Feedback sent before they were filtered has an
+    answer for them too, so those answers are dropped with their placeholders.
+    """
+    asked = json.loads(document)["blocking_questions"]
+    questions = [question for question in asked if not _question_placeholder(question)]
+    if len(asked) != len(questions) and len(answers) == len(asked):
+        answers = [
+            answer for question, answer in zip(asked, answers, strict=True) if question in questions
+        ]
+    return list(zip(questions, answers, strict=True))
+
+
 def queue_plan_feedback(session: Session, run_id: UUID, feedback: PlanFeedback) -> RunPlan:
     run = session.get(Run, run_id, with_for_update=True)
     plan = load_refactoring_plan(session, run_id)

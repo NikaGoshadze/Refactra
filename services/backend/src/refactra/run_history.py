@@ -34,6 +34,7 @@ from refactra.publication_target import (
     PUBLISH_CANDIDATE,
 )
 from refactra.publication_text import clean_title
+from refactra.refactoring_plan import GENERATE_PLAN, PLAN_FEEDBACK_REQUESTED, pair_plan_answers
 from refactra.repository_access import RepositoryAccessPolicy
 from refactra.repository_analysis_worker import WORKFLOW
 from refactra.run_stages import (
@@ -43,9 +44,6 @@ from refactra.run_stages import (
 )
 from refactra.session_routes import is_trusted_mutation
 
-GENERATE_PLAN = (
-    "GENERATE_PLAN"  # refactoring_plan.GENERATE_PLAN, without importing the worker side.
-)
 PLAN_FAILURE = "The worker could not generate a plan. Start the run again."
 
 Stage = Literal[
@@ -357,10 +355,25 @@ class TimelineEntry(BaseModel):
     link: str | None = None
 
 
+class PlanAnswer(BaseModel):
+    question: str
+    answer: str
+
+
+class PlanUpdate(BaseModel):
+    """Changes the owner asked for, and the plan revision they were looking at."""
+
+    at: datetime
+    revision: int
+    notes: str
+    answers: list[PlanAnswer]
+
+
 class RunDetail(BaseModel):
     summary: RunSummary
     task_text: str
     timeline: list[TimelineEntry]
+    plan_updates: list[PlanUpdate]
 
 
 def _revision(payload: dict) -> str:
@@ -385,7 +398,7 @@ def _timeline_entry(kind: str, payload: dict, succeeded: bool) -> tuple[str, str
         "ANALYSIS_CONTEXT_SAVED": "Repository snapshot prepared",
         "ANALYSIS_STARTED": "Analysis started",
         "PLAN_SAVED": f"Plan revision{_revision(payload)} saved",
-        "PLAN_FEEDBACK_REQUESTED": "Plan changes requested",
+        PLAN_FEEDBACK_REQUESTED: "Plan changes requested",
         "PLAN_GENERATION_FAILED": "Plan generation failed",
         "PLAN_APPROVED": f"Plan revision{_revision(payload)} approved",
         "CANDIDATE_GENERATION_FAILED": "Change generation failed",
@@ -402,6 +415,36 @@ def _timeline_entry(kind: str, payload: dict, succeeded: bool) -> tuple[str, str
     return (label, None) if label else None
 
 
+def _plan_updates(
+    session: Session, run_id: UUID, requests: list[tuple[dict, datetime]]
+) -> list[PlanUpdate]:
+    """What the owner wrote for each requested update, oldest first, without blank answers."""
+    if not requests:
+        return []
+    revisions = {payload["expected_revision"] for payload, _ in requests}
+    plans = session.execute(
+        select(RunPlan.revision, RunPlan.document).where(
+            RunPlan.run_id == run_id, RunPlan.revision.in_(revisions)
+        )
+    )
+    documents = {revision: document for revision, document in plans}
+    return [
+        PlanUpdate(
+            at=at,
+            revision=payload["expected_revision"],
+            notes=payload["notes"],
+            answers=[
+                PlanAnswer(question=question, answer=answer)
+                for question, answer in pair_plan_answers(
+                    documents[payload["expected_revision"]], payload["answers"]
+                )
+                if answer
+            ],
+        )
+        for payload, at in requests
+    ]
+
+
 def load_run_detail(session: Session, user_id: int, run_id: UUID) -> RunDetail | None:
     """The full record of one of the user's runs; the caller has rechecked access."""
     row = session.execute(
@@ -413,6 +456,7 @@ def load_run_detail(session: Session, user_id: int, run_id: UUID) -> RunDetail |
         return None
     run, stage = row
     timeline = []
+    requests = []
     for kind, payload, at in session.execute(
         select(RunEvent.event_type, RunEvent.payload, RunEvent.occurred_at)
         .where(RunEvent.run_id == run_id)
@@ -423,8 +467,15 @@ def load_run_detail(session: Session, user_id: int, run_id: UUID) -> RunDetail |
         )
         if entry is not None:
             timeline.append(TimelineEntry(at=at, label=entry[0], link=entry[1]))
+        if kind == PLAN_FEEDBACK_REQUESTED:
+            requests.append((payload, at))
     (summary,) = summarize_runs(session, [(run, cast(Stage, stage))])
-    return RunDetail(summary=summary, task_text=run.task_text, timeline=timeline)
+    return RunDetail(
+        summary=summary,
+        task_text=run.task_text,
+        timeline=timeline,
+        plan_updates=_plan_updates(session, run_id, requests),
+    )
 
 
 def create_run_history_router(session_factory) -> APIRouter:

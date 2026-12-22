@@ -21,6 +21,7 @@ from refactra.refactoring_plan import (
     evaluate_plan_readiness,
     load_plan_feedback,
     load_refactoring_plan,
+    pair_plan_answers,
     plan_edit_kind,
     plan_retry_attempt_id,
 )
@@ -180,16 +181,7 @@ def load_planning_context(
             raise ValueError("The plan for this feedback is unavailable.")
         payload["previous_plan"] = json.loads(previous.document)
         previous_content = PlanContent.model_validate_json(previous.document)
-        questions = previous_content.blocking_questions
-        original_questions = payload["previous_plan"]["blocking_questions"]
-        answers = feedback["answers"]
-        if len(original_questions) != len(questions) and len(answers) == len(original_questions):
-            answers = [
-                answer
-                for question, answer in zip(original_questions, answers, strict=True)
-                if question in questions
-            ]
-        payload["previous_plan"]["blocking_questions"] = questions
+        payload["previous_plan"]["blocking_questions"] = previous_content.blocking_questions
         requirements = requested_paths(
             feedback["notes"],
             tracked,
@@ -205,7 +197,7 @@ def load_planning_context(
             "notes": feedback["notes"],
             "questions_and_answers": [
                 {"question": question, "answer": answer}
-                for question, answer in zip(questions, answers, strict=True)
+                for question, answer in pair_plan_answers(previous.document, feedback["answers"])
             ],
         }
     if requirements:

@@ -638,6 +638,15 @@ def test_plan_feedback_is_queued_once_and_revises_the_saved_plan(
                 )
             )
             event.payload = event.payload | {"answers": ["", "Return zero."]}
+    timeline_url = f"{receipt.headers['Location']}/timeline"
+    (update,) = client.get(timeline_url).json()["plan_updates"]
+    assert datetime.fromisoformat(update["at"]).tzinfo is not None
+    assert update == {
+        "at": update["at"],
+        "revision": 1,
+        "notes": "Keep the change small.",
+        "answers": [{"question": question, "answer": "Return zero."}],
+    }
     approval = {"plan_id": str(plan.id), "revision": 1, "sha256": plan.sha256}
     assert client.post(f"{url}/approve", json=approval, headers=headers).status_code == 409
     edit = {"expected_revision": 1, "proposal": proposal}
@@ -671,6 +680,59 @@ def test_plan_feedback_is_queued_once_and_revises_the_saved_plan(
     assert updated["artifact"]["revision"] == 2 and updated["feedback_status"] is None
     assert updated["content"]["blocking_questions"] == []
     assert client.get(f"{url}?revision=1").json()["content"]["blocking_questions"] == [question]
+    assert client.get(timeline_url).json()["plan_updates"] == [update]
+
+
+@pytest.mark.parametrize(
+    "problem,expected",
+    [("anonymous", 401), ("other_user", 404), ("uninvited", 404), ("non_writer", 404)],
+)
+def test_only_the_run_owner_reads_requested_plan_updates(
+    browser, session_factory, proposal, monkeypatch, problem, expected
+):
+    client, _, switches, _ = browser
+    receipt = submit(client)
+    url = receipt.headers["Location"]
+    analyze_fixture_run(session_factory)
+    question = "How should empty carts behave?"
+    with session_factory.begin() as session:
+        run_id = UUID(receipt.json()["run_id"])
+        asking = dict(proposal, blocking_questions=[question])
+        save_refactoring_plan(session, run_id, asking, expected_revision=0)
+    feedback = {"expected_revision": 1, "notes": "Private note.", "answers": ["Private answer."]}
+    headers = {"Origin": "https://refactra.example", "X-Refactra-CSRF": "1"}
+    assert client.post(f"{url}/plan", json=feedback, headers=headers).status_code == 200
+    owner = dict(client.cookies)
+
+    with monkeypatch.context() as denied:
+        if problem == "anonymous":
+            client.cookies.clear()
+        elif problem == "other_user":
+            denied.setenv("REFACTRA_ALLOWED_GITHUB_USER_IDS", "12345,56789")
+            with session_factory.begin() as session:
+                token = issue_session(session, GitHubIdentity(56789, "other-user"))
+            client.cookies.clear()
+            client.cookies.set(
+                "__Host-refactra_session", token, domain="refactra.example", path="/"
+            )
+        elif problem == "uninvited":
+            denied.setenv("REFACTRA_ALLOWED_GITHUB_USER_IDS", "56789")
+        else:
+            switches[problem] = True
+        refused = client.get(f"{url}/timeline")
+    assert refused.status_code == expected and refused.headers["cache-control"] == "no-store"
+    assert set(refused.json()) == {"error"}
+    assert not any(text in refused.text for text in ("Private", question))
+
+    switches.pop(problem, None)
+    client.cookies.clear()
+    for name, value in owner.items():
+        client.cookies.set(name, value, domain="refactra.example", path="/")
+    allowed = client.get(f"{url}/timeline")
+    assert allowed.status_code == 200 and allowed.headers["cache-control"] == "no-store"
+    (update,) = allowed.json()["plan_updates"]
+    assert update["notes"] == "Private note."
+    assert update["answers"] == [{"question": question, "answer": "Private answer."}]
 
 
 @pytest.mark.parametrize("legacy", [False, True])
