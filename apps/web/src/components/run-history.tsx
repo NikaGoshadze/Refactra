@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   CheckCircleFillIcon, ClockIcon, DotFillIcon, GitBranchIcon, GitPullRequestDraftIcon, RepoIcon, XCircleFillIcon,
 } from "@primer/octicons-react";
@@ -9,6 +10,7 @@ import { RichText } from "@/components/rich-text";
 import { useSession } from "@/components/site-shell";
 import { IdChip, Spinner } from "@/components/working";
 import { accessNotice, request } from "@/lib/api";
+import { cached, remember } from "@/lib/cache";
 
 export type Stage = "analyzing" | "plan_ready" | "generating" | "ready_to_publish" | "publishing" | "published" | "failed";
 export type RunSummary = {
@@ -61,9 +63,7 @@ type Facets = {
 };
 const EMPTY_FILTERS: Filters = { q: "", repository: "", branch: "", status: "" };
 
-function readFilters(): Filters {
-  if (typeof window === "undefined") return EMPTY_FILTERS;
-  const params = new URLSearchParams(window.location.search);
+function readFilters(params: { get(name: string): string | null }): Filters {
   const repository = params.get("repository") ?? "";
   return {
     q: (params.get("q") ?? "").trim().slice(0, 100),
@@ -187,25 +187,51 @@ function RunRow({ run }: { run: RunSummary }) {
           </article>;
 }
 
-function HistoryList() {
-  const [runs, setRuns] = useState<RunSummary[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [filters, setFilters] = useState<Filters>(readFilters);
-  const [loadedFilters, setLoadedFilters] = useState<Filters | null>(null);
+function LoadingRuns() {
+  return <>
+    <p className="sr-only" role="status">Loading your runs…</p>
+    <div className="skeleton-list history-skeleton" aria-hidden="true"><span /><span /></div>
+  </>;
+}
+
+/** The page before the account is known, so the list arrives in a frame that is already in place. */
+function HistoryFrame() {
+  const filters = readFilters(useSearchParams());
+  return <section className="repository-card" aria-labelledby="history-title">
+    <div className="history-heading"><h2 id="history-title">Your runs</h2></div>
+    <div inert>
+      <HistoryFilters filters={filters} facets={null} loading query={filters.q} onQuery={() => undefined} onChange={() => undefined} />
+    </div>
+    <LoadingRuns />
+  </section>;
+}
+
+const listKey = (userId: number, filters: Filters) => `history:${userId}:${JSON.stringify(filters)}`;
+
+function HistoryList({ userId }: { userId: number }) {
+  const params = useSearchParams();
+  const [filters, setFilters] = useState<Filters>(() => readFilters(params));
+  // A list loaded earlier in this tab shows at once; a fresh copy replaces it quietly.
+  const [shown] = useState(() => cached<Page>(listKey(userId, filters)));
+  const [shownKey] = useState(() => (shown ? JSON.stringify(filters) : null));
+  const facetsKey = `history-facets:${userId}`;
+  const [runs, setRuns] = useState<RunSummary[]>(shown?.runs ?? []);
+  const [cursor, setCursor] = useState<string | null>(shown?.next_cursor ?? null);
+  const [loadedFilters, setLoadedFilters] = useState<Filters | null>(shown ? filters : null);
   const [query, setQuery] = useState(filters.q);
-  const [facets, setFacets] = useState<Facets | null>(null);
+  const [facets, setFacets] = useState<Facets | null>(() => cached<Facets>(facetsKey) ?? null);
   const [facetError, setFacetError] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!shown);
   const [error, setError] = useState<string | null>(null);
   const [pagination, setPagination] = useState<{ cursor: string } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     request<Facets>("history/facets", { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) })
-      .then((value) => { if (!controller.signal.aborted) setFacets(value); })
+      .then((value) => { if (!controller.signal.aborted) setFacets(remember(facetsKey, value)); })
       .catch(() => { if (!controller.signal.aborted) setFacetError(true); });
     return () => controller.abort();
-  }, []);
+  }, [facetsKey]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -222,6 +248,7 @@ function HistoryList() {
     request<Page>(`runs?${params}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) })
       .then((page) => {
         if (controller.signal.aborted) return;
+        if (!pagination) remember(listKey(userId, filters), page);
         setRuns((current) => (pagination ? [...current, ...page.runs] : page.runs));
         setCursor(page.next_cursor);
         setLoadedFilters(filters);
@@ -233,7 +260,7 @@ function HistoryList() {
         setLoading(false);
       });
     return () => controller.abort();
-  }, [filters, pagination]);
+  }, [userId, filters, pagination]);
 
   function updateFilters(next: Filters) {
     setLoading(true);
@@ -251,6 +278,8 @@ function HistoryList() {
 
   const refreshing = loading && loadedFilters !== null && pagination === null;
   const resultsKey = JSON.stringify(loadedFilters);
+  // A remembered list fades in with its page; only results that arrive later fade in on their own.
+  const resultsClass = `history-results${resultsKey === shownKey ? "" : " appear"}`;
   return (
     <section className="repository-card" aria-labelledby="history-title">
       <div className="history-heading">
@@ -261,18 +290,16 @@ function HistoryList() {
         onQuery={setQuery} onChange={updateFilters} />
       {facetError && <p className="repository-note" role="status">Repository and branch options could not be loaded.</p>}
       {error && <p className="account-error" role="alert">
-        {error}{loadedFilters && loadedFilters !== filters ? " Showing results from your previous filters." : ""}
+        {error}{loadedFilters && loadedFilters !== filters ? " Showing results from your previous filters."
+          : shown && loadedFilters && !pagination ? " Showing the runs loaded earlier." : ""}
       </p>}
-      {loading && !loadedFilters && <>
-        <p className="sr-only" role="status">Loading your runs…</p>
-        <div className="skeleton-list history-skeleton" aria-hidden="true"><span /><span /><span /></div>
-      </>}
-      {loadedFilters && runs.length === 0 && <p key={`empty-${resultsKey}`} className="history-results appear" role="status" aria-busy={refreshing}>
+      {loading && !loadedFilters && <LoadingRuns />}
+      {loadedFilters && runs.length === 0 && <p key={`empty-${resultsKey}`} className={resultsClass} role="status" aria-busy={refreshing}>
         {Object.values(loadedFilters).some(Boolean)
           ? "No runs match these filters."
           : "No runs yet."}
       </p>}
-      {runs.length > 0 && <div key={`runs-${resultsKey}`} className="history-timeline history-results appear" aria-busy={loading}>
+      {runs.length > 0 && <div key={`runs-${resultsKey}`} className={`history-timeline ${resultsClass}`} aria-busy={loading}>
         {groupByDay(runs).map((day) => <section key={day.key} className="history-day" aria-label={day.label}>
           <h3 className="history-day-title">
             <span className="day-node" aria-hidden="true" />{day.label}
@@ -295,7 +322,7 @@ export function RunHistory() {
   const notice = accessNotice(session);
   return <>
     {notice ? <p className="repository-state" role="status">{notice}</p>
-      : session?.authenticated ? <HistoryList key={session.user.user_id} />
-      : session ? <p className="repository-state" role="status">Sign in with GitHub to see your runs.</p> : null}
+      : session?.authenticated ? <HistoryList key={session.user.user_id} userId={session.user.user_id} />
+      : session ? <p className="repository-state" role="status">Sign in with GitHub to see your runs.</p> : <HistoryFrame />}
   </>;
 }

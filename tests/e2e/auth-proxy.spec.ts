@@ -219,9 +219,11 @@ test("injected markup cannot run script", async ({ authProxy: proxy, context }) 
 });
 
 test("the privacy page states how long run content is kept", async ({ authProxy: proxy, page }, testInfo) => {
-  await page.route("**/api/v1/capabilities", (route) => route.fulfill({ json: { run_retention_days: 90 } }));
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto(`${proxy.origin}/privacy`);
+  proxy.capabilities = { run_retention_days: 90 };
+  // The text is in the page as the server sends it, so nothing below it moves later.
+  const response = await page.goto(`${proxy.origin}/privacy`).finally(() => { proxy.capabilities = null; });
+  expect(await response!.text()).toContain("Refactra deletes this content 90 days after");
   const perRun = page.locator("dd", { hasText: "selected source excerpts" });
   await expect(perRun).toContainText("Refactra deletes this content 90 days after a run's last activity");
   // The avatar comes from GitHub; the page says so.
@@ -231,6 +233,25 @@ test("the privacy page states how long run content is kept", async ({ authProxy:
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.locator(".privacy-facts").screenshot({ path: testInfo.outputPath("privacy-retention-mobile.png") });
 });
+
+for (const [name, width, height] of [["desktop", 1280, 800], ["phone", 390, 844]] as const) {
+  test(`the privacy page stays still while the account is checked on ${name}`, async ({ authProxy: proxy, page, context }) => {
+    await context.addCookies([{ name: "refactra_session", value: "fixture-session", url: proxy.origin, httpOnly: true }]);
+    await page.setViewportSize({ width, height });
+    const answer = Promise.withResolvers<void>();
+    await page.route("**/api/v1/auth/session", async (route) => { await answer.promise; await route.continue(); });
+    await page.goto(`${proxy.origin}/privacy`);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const places = () => page.locator(".brand, .topnav, h1, .privacy-facts > div, h2, .danger-form, .danger-form > *").evaluateAll((items) =>
+      items.map((item) => { const box = item.getBoundingClientRect(); return [item.tagName, box.x, box.y, box.width, box.height].join(" "); }));
+    const login = page.getByLabel("Type your GitHub login");
+    await expect(login).toBeDisabled();
+    const before = await places();
+    answer.resolve();
+    await expect(login).toBeEnabled();
+    expect(await places()).toEqual(before);
+  });
+}
 
 test("without the retention period the privacy page claims none", async ({ authProxy: proxy, page }) => {
   // The fixture API has no capabilities route, like an API that cannot be reached.

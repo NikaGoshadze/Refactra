@@ -76,6 +76,10 @@ input:focus, select:focus, textarea:focus { border-color: var(--focus); outline:
 input::placeholder, textarea::placeholder { color: var(--subtle); }
 
 .workspace { max-width: 1280px; margin: auto; padding: 0 56px; }
+/* A short page still fills the window, so its footer stays at the bottom while the content loads. */
+.site { display: flex; flex-direction: column; min-height: 100svh; }
+.site > footer { margin-top: auto; }
+.site > main:has(+ footer) { padding-bottom: 38px; }
 .topbar { height: 98px; border-bottom: 1px solid var(--border-muted); display: flex; align-items: center; justify-content: space-between; }
 .brand { display: flex; align-items: center; gap: 11px; font-weight: 700; font-size: 23px; letter-spacing: -.6px; }
 .brand:hover { color: var(--fg); }
@@ -125,7 +129,9 @@ input::placeholder, textarea::placeholder { color: var(--subtle); }
 .history-refresh { font-size: 12px; color: var(--muted); }
 .history-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 16px; }
 .history-filters label { margin: 0; max-width: 100%; }
-.history-filters select { padding: 6px 9px; max-width: 100%; font-size: 13px; }
+/* A fixed width, so the row does not move when the repository and branch names arrive. */
+.history-filters select { width: 190px; padding: 6px 9px; max-width: 100%; font-size: 13px; }
+@media (max-width: 760px) { .history-filters label { flex: 1 1 130px; } .history-filters select { width: 100%; } }
 .history-status-filter { display: flex; flex-wrap: wrap; gap: 4px; }
 .history-status-filter button, .history-clear { padding: 5px 9px; border: 1px solid transparent; border-radius: var(--radius); color: var(--muted); font-size: 12px; }
 .history-status-filter button { transition: background-color .3s, border-color .3s, color .3s; }
@@ -522,7 +528,7 @@ button:has(.spinner), .signin-button:has(.spinner) { display: inline-flex; align
 .skeleton-meters span { height: 12px; border-radius: 999px; }
 .skeleton-meters span:first-child { width: 50%; height: 16px; margin-bottom: 6px; }
 .avatar-skeleton { display: block; width: 32px; height: 32px; border-radius: 50%; }
-.history-skeleton span { height: 132px; }
+.history-skeleton span { height: 84px; }
 .run-skeleton span:first-child { width: 40%; height: 16px; }
 .run-skeleton span:nth-child(2) { height: 48px; }
 .run-skeleton span:nth-child(3) { width: 70%; height: 16px; }
@@ -684,6 +690,7 @@ main > .repository-card:first-child, main > p:first-child { margin-top: 24px; }
 .danger-zone .card-description { margin: 10px 0 0; }
 .danger-form { display: grid; gap: 8px; max-width: 460px; margin-top: 18px; }
 .danger-form label { font-size: 13px; font-weight: 600; }
+@media (max-width: 760px) { .danger-form label { min-height: 2lh; } } /* It wraps once the login is known. */
 .danger-form input { padding: 7px 12px; }
 .danger-button { justify-self: start; display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; padding: 7px 16px; border: 1px solid var(--danger-border); border-radius: var(--radius); background: var(--surface-hover); color: var(--danger); font-size: 14px; font-weight: 600; }
 .danger-button:hover:enabled { background: #da3633; border-color: #f85149; color: #fff; }

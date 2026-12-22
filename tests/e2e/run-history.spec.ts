@@ -160,6 +160,83 @@ test("an empty history says so and stays usable on mobile", async ({ page, conte
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+for (const [name, width, height] of [["desktop", 1280, 800], ["phone", 390, 844]] as const) {
+  test(`History keeps its frame and footer still while it loads on ${name}`, async ({ page, context, authProxy }) => {
+    await signIn(context, authProxy.origin);
+    await page.setViewportSize({ width, height });
+    const session = Promise.withResolvers<void>();
+    const facets = Promise.withResolvers<void>();
+    const runs = Promise.withResolvers<void>();
+    await page.route("**/api/v1/auth/session", async (route) => { await session.promise; await route.continue(); });
+    await page.route("**/api/v1/history/facets", async (route) => { await facets.promise; await route.continue(); });
+    await page.route("**/api/v1/runs?*", async (route) => { await runs.promise; await route.fulfill({ json: { runs: [], next_cursor: null } }); });
+    await page.goto(`${authProxy.origin}/history`);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const places = () => page.locator(".brand, .topnav, h1, h2, .history-search, .history-filters, .history-filters > *, footer").evaluateAll((items) =>
+      items.map((item) => { const box = item.getBoundingClientRect(); return [item.className || item.tagName, box.x, box.y, box.width, box.height].join(" "); }));
+    await expect(page.locator(".history-skeleton")).toBeVisible();
+    const before = await places();
+    const footer = await page.locator("footer").boundingBox();
+    expect(footer!.y + footer!.height).toBeCloseTo(height, 0);
+    session.resolve();
+    await expect(page.locator(".account-menu")).toBeVisible();
+    expect(await places()).toEqual(before);
+    facets.resolve();
+    await expect(page.locator(".history-filters select").first()).toBeEnabled();
+    expect(await places()).toEqual(before);
+    runs.resolve();
+    await expect(page.locator(".history-results")).toHaveText("No runs yet.");
+    expect(await places()).toEqual(before);
+  });
+}
+
+test("History shows the remembered list at once and refreshes it quietly", async ({ page, context, authProxy }) => {
+  await signIn(context, authProxy.origin);
+  let answer = { hold: Promise.resolve(), runs: RUN_HISTORY.runs, status: 200 };
+  const requests: string[] = [];
+  await page.route("**/api/v1/runs?*", async (route) => {
+    const { search } = new URL(route.request().url());
+    if (!search.startsWith("?limit=20")) return route.continue();
+    requests.push(search);
+    const { hold, runs, status } = answer;
+    await hold;
+    return route.fulfill(status === 200 ? { json: { runs, next_cursor: null } }
+      : { status, json: { error: { code: "unavailable", message: "Could not load your runs." } } });
+  });
+  const nav = page.getByRole("navigation", { name: "Main" });
+  const rows = page.getByRole("article");
+  await page.goto(`${authProxy.origin}/history`);
+  await expect(rows).toHaveCount(2);
+
+  // The Workspace address can carry a similar task; its repository is not a History filter.
+  await page.goto(`${authProxy.origin}/?repository=1001132861&branch=main`);
+  await nav.getByRole("link", { name: "History" }).click();
+  await expect(rows).toHaveCount(2);
+  expect(requests.at(-1)).toBe("?limit=20");
+
+  const fresh = Promise.withResolvers<void>();
+  answer = { hold: fresh.promise, runs: RUN_HISTORY.runs.slice(0, 1), status: 200 };
+  await nav.getByRole("link", { name: "Workspace" }).click();
+  await expect(page.getByRole("heading", { name: "Workspace", level: 1 })).toBeVisible();
+  const seen = requests.length;
+  await nav.getByRole("link", { name: "History" }).click();
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator(".history-skeleton")).toHaveCount(0);
+  await expect(page.getByText("Updating results…")).toHaveCount(0);
+  await expect(page.locator(".history-results")).toHaveCSS("animation-name", "none");
+  await expect.poll(() => requests.length).toBe(seen + 1);
+  fresh.resolve();
+  await expect(rows).toHaveCount(1);
+
+  answer = { hold: Promise.resolve(), runs: [], status: 503 };
+  await nav.getByRole("link", { name: "Workspace" }).click();
+  await expect(page.getByRole("heading", { name: "Workspace", level: 1 })).toBeVisible();
+  await nav.getByRole("link", { name: "History" }).click();
+  await expect(page.getByRole("region", { name: "Your runs" }).getByRole("alert"))
+    .toHaveText("Could not load your runs. Showing the runs loaded earlier.");
+  await expect(rows).toHaveCount(1);
+});
+
 test("the proxy forwards history reads with only the session cookie", async ({ authProxy, request }) => {
   const response = await request.get(`${authProxy.origin}/api/v1/runs?limit=5&q=cart`, {
     headers: { Cookie: "refactra_session=fixture-session; analytics=private", Authorization: "Bearer must-not-pass" },
