@@ -2,11 +2,12 @@
 
 import { ArrowRightIcon, HistoryIcon } from "@primer/octicons-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { RichText } from "@/components/rich-text";
-import { STAGE_LABELS, STAGE_TONE, ago, type RunSummary } from "@/components/run-history";
+import { MOVING, STAGE_LABELS, STAGE_TONE, ago, type RunSummary } from "@/components/run-history";
 import { request } from "@/lib/api";
 import { cached, remember } from "@/lib/cache";
+import { useLiveRuns } from "@/lib/live-runs";
 
 type Usage = {
   runs_today: number; daily_run_limit: number; month_cost_usd: string; monthly_limit_usd: string;
@@ -48,23 +49,24 @@ export function WorkspaceAllowance({ usage }: { usage: Usage }) {
   </section>;
 }
 
-/** Recent runs and the remaining allowance, beside the workspace. Both are informational. */
+/** Recent runs and the remaining allowance, beside the workspace. Both are informational and stay current. */
 export function WorkspaceSidebar({ userId }: { userId: number }) {
   const [runs, setRuns] = useState<RunSummary[] | null>(() => cached<RunSummary[]>(`recent:${userId}`) ?? null);
   const [usage, setUsage] = useState<Usage | null>(() => cached<Usage>(`usage:${userId}`) ?? null);
   const [usageFailed, setUsageFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false); // A remembered list shows at once but is still due a fresh copy.
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
-    request<{ runs: RunSummary[] }>("runs?limit=3", { signal })
-      .then((page) => { if (!controller.signal.aborted) setRuns(remember(`recent:${userId}`, page.runs)); })
-      .catch(() => { if (!controller.signal.aborted) setRuns((shown) => shown ?? []); });
-    request<Usage>("usage", { signal })
-      .then((value) => { if (!controller.signal.aborted) setUsage(remember(`usage:${userId}`, value)); })
-      .catch(() => { if (!controller.signal.aborted) setUsageFailed(true); }); // Submissions still enforce the limits.
-    return () => controller.abort();
-  }, [userId]);
+  useLiveRuns(!loaded ? "due" : runs?.some((run) => MOVING.includes(run.stage)) ? "moving" : "still", async (signal) => {
+    const either = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
+    const spent = request<Usage>("usage", { signal: either })
+      .then((value) => { if (!signal.aborted) setUsage(remember(`usage:${userId}`, value)); })
+      .catch(() => { if (!signal.aborted) setUsageFailed(true); }); // Submissions still enforce the limits.
+    // Wait for both: new runs can restart the checks, which cancels a request still on its way.
+    const [page] = await Promise.all([request<{ runs: RunSummary[] }>("runs?limit=3", { signal: either }), spent]);
+    if (signal.aborted) return;
+    setRuns(remember(`recent:${userId}`, page.runs));
+    setLoaded(true);
+  });
 
   return (
     <aside className="workspace-sidebar">

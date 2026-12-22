@@ -1,4 +1,4 @@
-import { RUN_HISTORY, RUN_ID, test, expect } from "../fixtures/auth-proxy";
+import { RUN_HISTORY, RUN_ID, chooseRepository, repositoryCard, test, expect } from "../fixtures/auth-proxy";
 
 test.beforeEach(async ({ authProxy }) => { authProxy.calls.length = 0; });
 
@@ -272,6 +272,142 @@ test("the workspace sidebar shows recent runs and explains the daily allowance",
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(countNote).toBeVisible();
   await allowance.screenshot({ path: testInfo.outputPath("allowance-phone.png") });
+});
+
+test("a submitted run shows in Recent runs at once and stays current with the allowance", async ({ page, context, authProxy }) => {
+  await signIn(context, authProxy.origin);
+  await page.clock.install();
+  let runs: unknown[] = [];
+  let usage = { runs_today: 2, daily_run_limit: 5, month_cost_usd: "0.40", monthly_limit_usd: "3.00" };
+  let usageDelay = 0;
+  let reads = 0;
+  const submitted = { ...RUN_HISTORY.runs[1], run_id: RUN_ID, task_summary: "Split the invoice function", stop_reason: null, plan_revisions: 0 };
+  await page.route("**/api/v1/capabilities", (route) => route.fulfill({ json: { repository_analysis_enabled: true } }));
+  await page.route("**/api/v1/usage", async (route) => {
+    if (usageDelay) await new Promise((resolve) => setTimeout(resolve, usageDelay));
+    await route.fulfill({ json: usage });
+  });
+  await page.route("**/api/v1/runs?limit=3", (route) => { reads += 1; return route.fulfill({ json: { runs, next_cursor: null } }); });
+  const accepted = Promise.withResolvers<void>();
+  await page.route("**/api/v1/runs", async (route) => {
+    await accepted.promise;
+    runs = [{ ...submitted, stage: "analyzing" }];
+    usage = { ...usage, runs_today: 3 };
+    await route.fulfill({ status: 202, json: { run_id: RUN_ID, base_branch: "main", base_sha: "a".repeat(40) } });
+  });
+  const recent = page.getByRole("region", { name: "Recent runs" });
+  const allowance = page.getByRole("region", { name: "Your allowance" });
+  await page.goto(authProxy.origin);
+  await expect(recent.getByText("No runs yet.", { exact: false })).toBeVisible();
+  await expect(allowance.getByText("2 of 5")).toBeVisible();
+
+  // Leave through the logo before the API answers: the run still starts and still shows.
+  await chooseRepository(page);
+  await page.getByLabel("What would you like to refactor?").fill("Split the invoice function");
+  await page.getByRole("button", { name: "Generate plan" }).click();
+  await expect(page.getByRole("button", { name: "Starting…" })).toBeVisible();
+  await page.getByRole("link", { name: "Refactra home" }).click();
+  await expect(page.getByRole("heading", { name: "Choose a repository" })).toBeVisible();
+  accepted.resolve();
+  await expect(recent.getByText("Split the invoice function")).toBeVisible();
+  await expect(recent.getByText("Analyzing")).toBeVisible();
+  await expect(allowance.getByText("3 of 5")).toBeVisible();
+  // A late answer to the first visit does not bring the repository or the run panel back.
+  await expect(page.getByRole("heading", { name: "Choose a repository" })).toBeVisible();
+
+  // While it moves, the list follows it. The slower allowance still arrives when the run settles.
+  runs = [{ ...submitted, stage: "plan_ready", plan_revisions: 1 }];
+  usage = { ...usage, month_cost_usd: "0.45" };
+  usageDelay = 300;
+  await page.clock.runFor(5100);
+  await expect(recent.getByText("Plan ready for review")).toBeVisible();
+  await expect(allowance.getByText("$0.45 of $3.00")).toBeVisible();
+
+  // Nothing is moving any more, so nothing more is requested until the user returns to the tab.
+  const settled = reads;
+  await page.clock.runFor(60000);
+  expect(reads).toBe(settled);
+  runs = [{ ...submitted, stage: "failed" }];
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(recent.getByText("Failed")).toBeVisible();
+});
+
+test("recent runs that cannot be loaded are tried again instead of looking empty", async ({ page, context, authProxy }) => {
+  await signIn(context, authProxy.origin);
+  await page.clock.install();
+  let failing = true;
+  await page.route("**/api/v1/runs?limit=3", (route) => failing ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: RUN_HISTORY }));
+  await page.goto(authProxy.origin);
+  const recent = page.getByRole("region", { name: "Recent runs" });
+  await expect(page.getByRole("region", { name: "Your allowance" })).toBeVisible();
+  await expect(recent.locator(".skeleton-list")).toBeVisible();
+  await expect(recent.getByText("No runs yet.", { exact: false })).toHaveCount(0);
+  failing = false;
+  await page.clock.runFor(8000);
+  await expect(recent.getByText("Extract the cart calculation")).toBeVisible();
+});
+
+test("History follows a moving run, with every loaded page, and stops when it settles", async ({ page, context, authProxy }) => {
+  await signIn(context, authProxy.origin);
+  await page.clock.install();
+  let stage = "generating";
+  const requests: string[] = [];
+  const all = () => Array.from({ length: 25 }, (_, index) => ({
+    ...RUN_HISTORY.runs[0], run_id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    task_summary: `Task ${index + 1}`, ...(index ? {} : { stage, pull_request: null }),
+  }));
+  await page.route("**/api/v1/runs?*", (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url.search);
+    const start = url.searchParams.has("cursor") ? 20 : 0;
+    const end = start + Number(url.searchParams.get("limit"));
+    return route.fulfill({ json: { runs: all().slice(start, end), next_cursor: end < 25 ? "next-page" : null } });
+  });
+  await page.goto(`${authProxy.origin}/history`);
+  const rows = page.getByRole("article");
+  await expect(rows).toHaveCount(20);
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(rows).toHaveCount(25);
+  await expect(rows.first().getByText("Generating and validating")).toBeVisible();
+  stage = "ready_to_publish";
+  await page.clock.runFor(5100);
+  await expect(rows.first().getByText("Ready to publish")).toBeVisible();
+  await expect(rows).toHaveCount(25);
+  expect(requests.at(-1)).toBe("?limit=25");
+  await expect(page.getByText("Updating results…")).toHaveCount(0);
+  const settled = requests.length;
+  await page.clock.runFor(60000);
+  expect(requests.length).toBe(settled);
+});
+
+test("the logo and the Workspace link start the Workspace over", async ({ page, context, authProxy }) => {
+  await signIn(context, authProxy.origin);
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.route("**/api/v1/capabilities", (route) => route.fulfill({ json: { repository_analysis_enabled: true } }));
+  const choose = page.getByRole("heading", { name: "Choose a repository" });
+  const logo = page.getByRole("link", { name: "Refactra home" });
+  const workspace = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Workspace" });
+  await page.goto(authProxy.origin);
+  for (const link of [logo, workspace]) {
+    await chooseRepository(page);
+    await page.getByLabel("What would you like to refactor?").fill("Half a thought");
+    await page.evaluate(() => window.scrollTo(0, 200));
+    // Follow the link from where the user is, as a keyboard user would.
+    await link.evaluate((item: HTMLElement) => item.click());
+    await expect(choose).toBeVisible();
+    await expect(repositoryCard(page).getByRole("list", { name: "Your repositories" })).toBeVisible();
+    await expect(page.getByLabel("What would you like to refactor?")).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  }
+  // A "similar task" address chooses a repository; the logo clears that too, and it does not come back.
+  await page.goto(`${authProxy.origin}/?repository=1001132861&branch=main&task=Again`);
+  await expect(page.getByLabel("What would you like to refactor?")).toHaveValue("Again");
+  await logo.click();
+  await expect(page).toHaveURL(`${authProxy.origin}/`);
+  await expect(choose).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(choose).toBeVisible();
+  await expect(page.locator(".nav-loading")).toHaveCount(0);
 });
 
 test.describe("in Tbilisi", () => {

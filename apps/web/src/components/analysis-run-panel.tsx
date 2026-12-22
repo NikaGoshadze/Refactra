@@ -126,7 +126,8 @@ export function AnalysisRunPanel({
         method: "POST",
         body,
         headers: { "X-Refactra-CSRF": "1", "Idempotency-Key": submission.current.key },
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65000)]),
+        // Not cancelled when the user leaves: the run starts anyway and then shows in their recent runs.
+        signal: AbortSignal.timeout(65000),
       });
       if (controller.signal.aborted) return;
       submission.current = null;

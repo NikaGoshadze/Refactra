@@ -11,6 +11,8 @@ type SessionContextValue = {
   session: SessionStatus | null; setSession: (session: SessionStatus) => void;
   /** A session cookie exists but is not checked yet: keep the space a signed-in user's page needs. */
   pending: boolean;
+  /** Goes up each time the user asks for the Workspace while already on it, which starts it over. */
+  restarts: number;
 };
 const SessionContext = createContext<SessionContextValue | null>(null);
 
@@ -26,18 +28,25 @@ export function SiteShell({ hasCookie, children }: { hasCookie: boolean; childre
   const pathname = usePathname();
   const [session, setSession] = useState<SessionStatus | null>(null);
   const pending = session === null && hasCookie;
-  const value = useMemo(() => ({ session, setSession, pending }), [session, pending]);
+  const [restarts, setRestarts] = useState(0);
+  const value = useMemo(() => ({ session, setSession, pending, restarts }), [session, pending, restarts]);
   const signIn = pathname === "/sign-in";
   const review = pathname === "/waitlist/review"; // Checks the owner's session itself.
   const open = signIn || review || pathname === "/waitlist" || pathname === "/privacy";
   // The other pages are only for signed-in users with access, so they always show the navigation.
   const showNav = !open || (pathname === "/privacy" && (pending || (session?.authenticated === true && !accessNotice(session))));
+  function goHome() {
+    if (pathname !== "/") return;
+    window.scrollTo(0, 0);
+    // With a "similar task" address the link itself changes the page; see RepositoryConnection.
+    if (!window.location.search) setRestarts((count) => count + 1);
+  }
   const signedOut = signIn || session?.authenticated === false;
   return (
     <SessionContext value={value}>
       <div className="workspace site">
         <div className="site-header">
-          <TopBar showNav={showNav} home={signedOut ? "/sign-in" : "/"} />
+          <TopBar showNav={showNav} home={signedOut ? "/sign-in" : "/"} onHome={goHome} />
           {signIn ? <div className="account-bar"><Link className="signin-privacy" href="/privacy" prefetch>Privacy</Link></div>
             : !review && <AuthControls session={session} onSessionChange={setSession} gate={!open} />}
         </div>

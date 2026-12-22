@@ -3,6 +3,7 @@
 import {
   CheckCircleFillIcon, GitBranchIcon, LockIcon, MarkGithubIcon, PlusIcon, RepoIcon, SearchIcon, SyncIcon,
 } from "@primer/octicons-react";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { AnalysisRunPanel } from "@/components/analysis-run-panel";
 import { useSession } from "@/components/site-shell";
@@ -33,7 +34,7 @@ function failure(error: unknown, timeout: string, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
 
-function RepositoryPanel({ userId }: { userId: number }) {
+function RepositoryPanel({ userId, restarted }: { userId: number; restarted: boolean }) {
   const cacheKey = `repositories:${userId}`;
   // A list loaded earlier in this tab shows at once; a fresh copy replaces it quietly.
   const [listing, setListing] = useState<Load<Listing>>(() => {
@@ -157,7 +158,7 @@ function RepositoryPanel({ userId }: { userId: number }) {
   const installUrl = listing.status === "ready" ? listing.value.install_url : null;
 
   return (
-    <div className="workspace-main">
+    <div className={`workspace-main${restarted ? " appear" : ""}`}>
       <WorkspaceSteps current={step} />
       <section className={`repository-card${repository.status === "loading" ? " glimmer" : ""}`} aria-labelledby="repository-title">
         {selected && (chosen || repository.status === "ready") ? <div className="chosen-repository">
@@ -245,7 +246,10 @@ function RepositoryPanel({ userId }: { userId: number }) {
 }
 
 export function RepositoryConnection({ children }: { children: ReactNode }) {
-  const { session } = useSession();
+  const { session, restarts } = useSession();
+  // The logo or the Workspace link, followed while already here, starts over with no repository chosen.
+  const visit = `${restarts}:${useSearchParams()}`;
+  const [firstVisit] = useState(visit);
   // On first load the panels fade in once the account is known. After that the page's own fade is enough.
   const [arrived] = useState(session !== null);
   // Users without access are sent to the waitlist page by the account controls.
@@ -254,8 +258,8 @@ export function RepositoryConnection({ children }: { children: ReactNode }) {
   return <>
     {children}
     {allowed && <div className={`workspace-grid${arrived ? "" : " appear"}`}>
-      <RepositoryPanel key={session.user.user_id} userId={session.user.user_id} />
-      <WorkspaceSidebar userId={session.user.user_id} />
+      <RepositoryPanel key={`${session.user.user_id}:${visit}`} userId={session.user.user_id} restarted={visit !== firstVisit} />
+      <WorkspaceSidebar key={session.user.user_id} userId={session.user.user_id} />
     </div>}
   </>;
 }
