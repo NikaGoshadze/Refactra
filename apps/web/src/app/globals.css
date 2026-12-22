@@ -77,7 +77,6 @@ input::placeholder, textarea::placeholder { color: var(--subtle); }
 .topbar { height: 98px; border-bottom: 1px solid var(--border-muted); display: flex; align-items: center; justify-content: space-between; }
 .brand { display: flex; align-items: center; gap: 11px; font-weight: 700; font-size: 23px; letter-spacing: -.6px; }
 .brand:hover { color: var(--fg); }
-.brand-mark { background: var(--fg); color: var(--canvas); border-radius: 8px; width: 34px; height: 34px; display: grid; place-items: center; font-size: 19px; font-family: var(--font-mono); }
 .environment { display: flex; align-items: center; gap: 9px; font-size: 12px; color: var(--muted); }
 .environment > span:last-child { margin-left: 5px; border: 1px solid var(--border); padding: 3px 6px; border-radius: var(--radius); font-family: var(--font-mono); }
 .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); }
@@ -302,7 +301,7 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 .workspace { position: relative; }
 .topbar { height: 64px; justify-content: flex-start; gap: 32px; padding-right: 64px; }
 .brand { font-size: 20px; }
-.brand-mark { width: 30px; height: 30px; font-size: 16px; border-radius: 7px; }
+.brand-mark { width: 30px; height: 30px; flex-shrink: 0; }
 .topnav { gap: 4px; }
 .topnav a { padding: 6px 10px; border-radius: var(--radius); }
 .topnav a:hover { background: var(--surface-hover); color: var(--fg); }
