@@ -4,7 +4,8 @@
 .patch-viewer { display: grid; gap: 12px; min-width: 0; }
 .patch-layout { display: flex; justify-self: end; border: 1px solid var(--border); border-radius: 6px; }
 .patch-layout button { padding: 5px 12px; font-size: 12px; }
-.patch-layout button + button { border-left: 1px solid var(--border); }
+.patch-layout button:first-child { border-radius: 5px 0 0 5px; }
+.patch-layout button:last-child { border-left: 1px solid var(--border); border-radius: 0 5px 5px 0; }
 .patch-layout button[aria-pressed="true"] { background: var(--border); }
 .patch-file { min-width: 0; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .patch-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 8px 12px; background: var(--surface); }
@@ -145,8 +146,7 @@ input::placeholder, textarea::placeholder { color: var(--subtle); }
 .run-timeline time { color: var(--muted); font-size: 12px; font-family: var(--font-mono); }
 .analysis-result { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; padding: 14px; background: var(--canvas); border: 1px solid var(--border); border-radius: var(--radius); font-family: var(--font-mono); font-size: 12px; }
 .saved-run, .saved-plan { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border-muted); }
-.saved-run summary { cursor: pointer; font-size: 14px; font-weight: 600; }
-.saved-run button { margin-top: 10px; }
+.saved-run > button, .saved-run form button { margin-top: 10px; }
 .publication-link { text-decoration: underline; }
 .saved-plan { overflow-wrap: anywhere; }
 .saved-plan p, .saved-plan h4 { margin-top: 12px; }
@@ -393,14 +393,11 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 .task-footer { display: flex; justify-content: space-between; gap: 12px; padding: 6px 12px; border-top: 1px dashed var(--border-muted); color: var(--muted); font-size: 12px; }
 .task-footer span:first-child { display: inline-flex; align-items: center; gap: 6px; }
 .task-count { font-family: var(--font-mono); }
-.examples { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }
-.limits { margin: 0 0 16px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.limits { margin: 12px 0 16px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .limits summary { cursor: pointer; width: fit-content; }
 .limits summary:hover { color: var(--fg); }
 .limits ul { margin: 8px 0 0; padding-left: 18px; }
 .limits li + li { margin-top: 6px; }
-.example-chip { padding: 3px 12px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; }
-.example-chip:hover:enabled { border-color: #8b949e; color: var(--fg); }
 .generate-button { justify-content: center; gap: 8px; width: auto; padding: 8px 20px; }
 
 /* Sidebar */
@@ -442,8 +439,6 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 /* Workspace polish */
 .access-ok { display: inline-block; }
 .meter-value { font-family: var(--font-sans); font-weight: 600; font-variant-numeric: tabular-nums; }
-.analysis-card .saved-run summary { color: var(--muted); font-size: 13px; font-weight: 400; }
-.analysis-card .saved-run summary:hover { color: var(--fg); }
 @media (min-width: 961px) { .workspace-sidebar { margin-top: 38px; } }
 @media (max-width: 760px) { .workspace-main .repository-heading { flex-direction: row; align-items: flex-start; } }
 
@@ -633,11 +628,10 @@ main > .account-bar + .repository-card, main > .account-bar + p { margin-top: 24
 @media (max-width: 760px) { .history-head { flex-direction: column; gap: 6px; } }
 
 /* ---- Candidate result: same calm hierarchy as the plan ---- */
-.candidate-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.saved-plan .candidate-head h4 { margin: 0; color: var(--fg); font-size: 15px; }
+.saved-plan .candidate-title { margin: 0; color: var(--fg); font-size: 15px; }
 .candidate .plan-meta { margin-top: 10px; }
 .check-output { margin-top: 8px; }
-.check-output summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.check-output summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .check-output summary:hover { color: var(--fg); }
 .check-output pre { margin: 8px 0 0; padding: 10px 12px; max-height: 280px; overflow: auto; border: 1px solid var(--border-muted); border-radius: var(--radius); background: var(--canvas-inset); color: #adbac7; font: 12px/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .waiver-form { display: grid; gap: 8px; margin-top: 10px; }
@@ -666,7 +660,7 @@ main > .account-bar + .repository-card, main > .account-bar + p { margin-top: 24
 .approve-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-top: 18px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-hover); }
 .approve-bar p { margin: 0; }
 .approve-bar p + p { margin-top: 4px; }
-.approve-bar .generate-button { flex-shrink: 0; }
+.approve-bar .generate-button { flex-shrink: 0; margin: 0; }
 
 /* ---- Privacy page ---- */
 .privacy { max-width: 880px; margin-bottom: 48px; }

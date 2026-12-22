@@ -22,8 +22,7 @@ const task = process.env.REFACTRA_E2E_TASK || [
 type Outcome = Record<string, unknown>;
 
 /** Wait until `ready` is visible, failing at once with the text of any visible failure. */
-async function waitFor(page: Page, ready: Locator, failures: Locator[], timeout: number,
-  refresh?: { when: Locator; button: Locator }) {
+async function waitFor(page: Page, ready: Locator, failures: Locator[], timeout: number) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if (await ready.isVisible()) return;
@@ -31,10 +30,6 @@ async function waitFor(page: Page, ready: Locator, failures: Locator[], timeout:
       if (await failure.first().isVisible()) {
         throw new Error(`The workflow stopped: ${(await failure.first().innerText()).trim()}`);
       }
-    }
-    // The candidate panel stops polling after three minutes; long stages need a refresh.
-    if (refresh && await refresh.when.isVisible() && await refresh.button.isEnabled()) {
-      await refresh.button.click();
     }
     await page.waitForTimeout(5000);
   }
@@ -91,14 +86,10 @@ async function analyseAndApprovePlan(page: Page, outcome: Outcome) {
 
 async function validateAndPublish(page: Page, outcome: Outcome) {
   const result = page.getByRole("region", { name: "Candidate result" });
-  const refresh = {
-    when: result.getByText("Still waiting for the worker. Refresh to check again."),
-    button: result.getByRole("button", { name: "Refresh saved result" }),
-  };
-  const failure = result.locator(".error-box").filter({ hasNotText: "Still waiting" });
+  const failure = result.locator(".error-box");
 
   await test.step("candidate generation and validation", async () => {
-    await waitFor(page, result.getByText("Candidate ready for review."), [failure], 20 * 60_000, refresh);
+    await waitFor(page, result.getByText("Candidate ready for review."), [failure], 20 * 60_000);
     const waive = result.getByRole("button", { name: /^Waive check \d+$/ });
     outcome.waivedChecks = await waive.count();
     if (outcome.waivedChecks && !allowWaivers) {
@@ -116,7 +107,7 @@ async function validateAndPublish(page: Page, outcome: Outcome) {
   await test.step("publication", async () => {
     await result.getByRole("button", { name: "Approve publication" }).click();
     const link = result.getByRole("link", { name: /^View draft PR #\d+ on GitHub$/ });
-    await waitFor(page, link, [failure], 10 * 60_000, refresh);
+    await waitFor(page, link, [failure], 10 * 60_000);
     outcome.pullRequestUrl = await link.getAttribute("href");
   });
 }

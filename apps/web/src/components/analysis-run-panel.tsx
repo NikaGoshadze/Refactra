@@ -8,10 +8,8 @@ import { request } from "@/lib/api";
 import { nextUnchanged, pollDelay } from "@/lib/polling";
 
 type Receipt = { run_id: string; base_branch: string; base_sha: string };
-const RUN_ID_PATTERN = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
 type RunStatus = "CREATED" | "ANALYZING" | "NEEDS_HUMAN_REVIEW" | "FAILED";
 type AnalysisRun = Receipt & {
-  repository_id: number;
   status: RunStatus;
   stop_reason: { message: string } | null;
   // Runs the worker takes before this one while it waits in the queue.
@@ -24,14 +22,6 @@ const statusLabel: Record<RunStatus, string> = {
   NEEDS_HUMAN_REVIEW: "Preparing plan…",
   FAILED: "Analysis failed",
 };
-// One click fills the task box; each is a small, behaviour-preserving refactor.
-const EXAMPLES = [
-  { label: "Extract duplicated logic", task: "Extract the duplicated logic into a shared helper while preserving behavior, and add tests for the helper." },
-  { label: "Split a long function", task: "Split the longest function into smaller, well-named functions without changing its behavior." },
-  { label: "Add type hints", task: "Add type hints to the public functions in the main module without changing behavior." },
-  // Stays inside one file: "unused" across files needs references the model may not see.
-  { label: "Remove unused imports", task: "Remove unused imports from the main module without changing behavior, keeping all existing tests passing." },
-];
 const isActive = (status: RunStatus) => status === "CREATED" || status === "ANALYZING";
 
 function errorMessage(error: unknown, timeoutMessage: string, fallback: string) {
@@ -59,7 +49,7 @@ export function AnalysisRunPanel({
   const [task, setTask] = useState(initialTask.slice(0, 4000));
   const [busy, setBusy] = useState(false);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
-  const [target, setTarget] = useState<(Pick<Receipt, "run_id"> & Partial<Receipt>) | null>(null);
+  const [target, setTarget] = useState<Receipt | null>(null);
   const [run, setRun] = useState<AnalysisRun | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
@@ -98,10 +88,6 @@ export function AnalysisRunPanel({
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65000)]),
         });
         if (controller.signal.aborted) return;
-        if (current.repository_id !== repositoryId) {
-          setStatusError("This run belongs to a different repository.");
-          return;
-        }
         setRun(current);
         // Poll every 5 s while the status changes, backing off to 15 s while it stays the same.
         const signature = JSON.stringify(current);
@@ -116,23 +102,14 @@ export function AnalysisRunPanel({
     }
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [repositoryId, runId, retry]);
+  }, [runId, retry]);
 
-  function track(next: Pick<Receipt, "run_id"> & Partial<Receipt>) {
+  function track(next: Receipt) {
     setRun(null);
     setStatusError(null);
     setTarget(next);
     setRetry((value) => value + 1);
     onRunStarted?.();
-  }
-
-  function openSavedRun(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy) return;
-    const id = new FormData(event.currentTarget).get("run-id");
-    if (typeof id === "string" && new RegExp(`^${RUN_ID_PATTERN}$`).test(id)) {
-      track({ run_id: id.toLowerCase() });
-    }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -199,10 +176,6 @@ export function AnalysisRunPanel({
               <span className="task-count">{task.length}/4000</span>
             </div>
           </div>
-          <div className="examples" aria-label="Example tasks" role="group">
-            {EXAMPLES.map((example) => <button key={example.label} type="button" className="example-chip"
-              disabled={busy || tracking} onClick={() => setTask(example.task)}>{example.label}</button>)}
-          </div>
           <details className="limits">
             <summary>What Refactra can work with</summary>
             <ul>
@@ -222,8 +195,10 @@ export function AnalysisRunPanel({
       {runId && <>
         <div className="run-chips">
           <IdChip label="Run" value={runId} length={8} />
-          {revision?.base_branch && <span className="id-chip"><GitBranchIcon size={12} aria-hidden="true" /><code>{revision.base_branch}</code></span>}
-          {revision?.base_sha && <IdChip label="Commit" value={revision.base_sha} />}
+          {revision && <>
+            <span className="id-chip"><GitBranchIcon size={12} aria-hidden="true" /><code>{revision.base_branch}</code></span>
+            <IdChip label="Commit" value={revision.base_sha} />
+          </>}
         </div>
         {!statusError && run?.status !== "NEEDS_HUMAN_REVIEW" && (run?.status === "FAILED"
           ? <p role="status">{statusLabel.FAILED}</p>
@@ -239,15 +214,6 @@ export function AnalysisRunPanel({
         {run?.stop_reason && <p className="error-box" role="alert">{run.stop_reason.message}</p>}
         {run?.status === "NEEDS_HUMAN_REVIEW" && <SavedPlanPanel key={runId} runId={runId} />}
       </>}
-      <details className="saved-run">
-        <summary>Open a saved run</summary>
-        <form onSubmit={openSavedRun}>
-          <label htmlFor="saved-run-id">Run ID</label>
-          <input id="saved-run-id" name="run-id" pattern={RUN_ID_PATTERN} required disabled={busy}
-            title="Enter the run UUID" />
-          <button className="repository-check" type="submit" disabled={busy}>Open run</button>
-        </form>
-      </details>
     </section>
   );
 }

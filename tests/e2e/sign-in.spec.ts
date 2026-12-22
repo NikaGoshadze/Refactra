@@ -16,7 +16,7 @@ test("the sign-in page shows an example before and after and a GitHub-only card"
   await page.goto(`${authProxy.origin}/sign-in`);
   await expect(page).toHaveTitle("Sign in · Refactra");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review every refactor before it reaches GitHub.");
-  await expect(page.locator(".signin-cannot")).toContainText("Bake you a cake");
+  await expect(page.locator(".signin-cannot")).toContainText("Bake you a cake…");
   const example = page.getByRole("figure", { name: "Example refactor, before and after" });
   await expect(example.getByText("total += item.price * 0.8")).toBeAttached();
   await expect(example.getByText("rate = 0.8 if item.price > 100 else 0.9")).toBeVisible();

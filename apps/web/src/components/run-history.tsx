@@ -271,7 +271,7 @@ function HistoryList() {
       {loadedFilters && runs.length === 0 && <p key={`empty-${resultsKey}`} className="history-results appear" role="status" aria-busy={refreshing}>
         {Object.values(loadedFilters).some(Boolean)
           ? "No runs match these filters."
-          : <>No runs yet. <Link href="/">Start one in the workspace.</Link></>}
+          : "No runs yet."}
       </p>}
       {runs.length > 0 && <div key={`runs-${resultsKey}`} className="history-timeline history-results appear" aria-busy={loading}>
         {groupByDay(runs).map((day) => <section key={day.key} className="history-day" aria-label={day.label}>

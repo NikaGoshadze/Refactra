@@ -53,7 +53,7 @@ export function SignInCard({ next }: { next: string }) {
       <ul className="signin-scope signin-cannot">
         <li><XIcon size={16} aria-hidden="true" />See repositories without the app installed</li>
         <li><XIcon size={16} aria-hidden="true" />Change existing branches or merge PRs</li>
-        <li><XIcon size={16} aria-hidden="true" />Bake you a cake</li>
+        <li><XIcon size={16} aria-hidden="true" />Bake you a cake…</li>
       </ul>
       <p className="signin-note">
         New accounts wait for an invite. Delete your account and data on the <a href="/privacy">privacy page</a>.
