@@ -2,14 +2,13 @@
 
 import { AlertIcon, CheckCircleFillIcon } from "@primer/octicons-react";
 import { useEffect, useState, type FormEvent } from "react";
-import { AuthControls } from "@/components/auth-controls";
-import { TopBar } from "@/components/top-bar";
+import { useSession } from "@/components/site-shell";
 import { Spinner } from "@/components/working";
-import { accessNotice, request, type SessionStatus } from "@/lib/api";
+import { request } from "@/lib/api";
 import { forgetAll } from "@/lib/cache";
 
 export function PrivacyPanel() {
-  const [session, setSession] = useState<SessionStatus | null>(null);
+  const { session, setSession } = useSession();
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
   const [deleted, setDeleted] = useState(false);
@@ -48,9 +47,7 @@ export function PrivacyPanel() {
     } finally { setBusy(false); }
   }
 
-  return <>
-    <TopBar showNav={session?.authenticated === true && !accessNotice(session)} />
-    <AuthControls session={session} onSessionChange={setSession} />
+  return (
     <main className="privacy">
       <h1 className="page-title">Privacy and account data</h1>
       <section className="repository-card" aria-labelledby="stored-title">
@@ -98,5 +95,5 @@ export function PrivacyPanel() {
           ) : session && <p className="repository-state">Sign in with GitHub above to delete your account.</p>}
       </section>
     </main>
-  </>;
+  );
 }

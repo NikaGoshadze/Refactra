@@ -5,10 +5,10 @@ import {
 } from "@primer/octicons-react";
 import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { AnalysisRunPanel } from "@/components/analysis-run-panel";
-import { AuthControls } from "@/components/auth-controls";
+import { useSession } from "@/components/site-shell";
 import { WorkspaceSidebar } from "@/components/workspace-sidebar";
 import { WorkspaceSteps } from "@/components/workspace-steps";
-import { accessNotice, ApiError, request, type SessionStatus } from "@/lib/api";
+import { accessNotice, ApiError, request } from "@/lib/api";
 import { cached, forget, remember } from "@/lib/cache";
 
 type UserRepository = {
@@ -159,7 +159,7 @@ function RepositoryPanel({ userId }: { userId: number }) {
   return (
     <div className="workspace-main">
       <WorkspaceSteps current={step} />
-      <section className={`repository-card appear${repository.status === "loading" ? " glimmer" : ""}`} aria-labelledby="repository-title">
+      <section className={`repository-card${repository.status === "loading" ? " glimmer" : ""}`} aria-labelledby="repository-title">
         {selected && (chosen || repository.status === "ready") ? <div className="chosen-repository">
           <span className="repo-icon">{chosen?.private === false ? <RepoIcon size={16} aria-hidden="true" />
             : <LockIcon size={16} aria-hidden="true" />}</span>
@@ -245,14 +245,15 @@ function RepositoryPanel({ userId }: { userId: number }) {
 }
 
 export function RepositoryConnection({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<SessionStatus | null>(() => cached<SessionStatus>("session") ?? null);
+  const { session } = useSession();
+  // On first load the panels fade in once the account is known. After that the page's own fade is enough.
+  const [arrived] = useState(session !== null);
   // Users without access are sent to the waitlist page by the account controls.
   const notice = accessNotice(session);
   const allowed = session?.authenticated === true && !notice;
   return <>
-    <AuthControls session={session} onSessionChange={setSession} gate />
     {children}
-    {allowed && <div className="workspace-grid">
+    {allowed && <div className={`workspace-grid${arrived ? "" : " appear"}`}>
       <RepositoryPanel key={session.user.user_id} userId={session.user.user_id} />
       <WorkspaceSidebar userId={session.user.user_id} />
     </div>}

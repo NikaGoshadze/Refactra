@@ -1,4 +1,5 @@
-import { test, expect, OAUTH_COOKIE, SESSION_COOKIE, CLEAR_OAUTH, CLEAR_SESSION } from "../fixtures/auth-proxy";
+import type { Page } from "@playwright/test";
+import { test, expect, OAUTH_COOKIE, SESSION_COOKIE, CLEAR_OAUTH, CLEAR_SESSION, RUN_PATH } from "../fixtures/auth-proxy";
 
 test.beforeEach(async ({ authProxy: proxy }) => { proxy.calls.length = 0; });
 
@@ -237,4 +238,74 @@ test("without the retention period the privacy page claims none", async ({ authP
   const perRun = page.locator("dd", { hasText: "selected source excerpts" });
   await expect(perRun).toBeVisible();
   await expect(perRun).not.toContainText("deletes this content");
+});
+
+/** Records the page fades each view transition runs, as [pseudo-element, duration in ms]. */
+function recordFades() {
+  const fades: [string, number][][] = [];
+  Object.assign(window, { fades });
+  const start = document.startViewTransition.bind(document);
+  document.startViewTransition = (...options) => {
+    const transition = start(...options);
+    void transition.ready.then(() => fades.push(document.getAnimations()
+      .filter((animation) => (animation as CSSAnimation).animationName === "page-fade")
+      .map((animation) => animation.effect as KeyframeEffect)
+      .map((effect) => [effect.pseudoElement!.split("(")[0], Number(effect.getTiming().duration)])), () => undefined);
+    return transition;
+  };
+}
+const fades = (page: Page) => page.evaluate(() => (window as unknown as { fades: [string, number][][] }).fades);
+
+for (const [motion, out, into] of [["no-preference", 100, 200], ["reduce", 0, 0]] as const) {
+  test(`the header stays put and every page fades the same way (motion: ${motion})`, async ({ authProxy: proxy, page, context }) => {
+    await context.addCookies([{ name: "refactra_session", value: "fixture-session", url: proxy.origin, httpOnly: true }]);
+    await page.emulateMedia({ reducedMotion: motion });
+    await page.addInitScript(recordFades);
+    await page.goto(proxy.origin);
+    const header = page.locator(".site-header");
+    const account = page.getByRole("region", { name: "GitHub account" });
+    await expect(account.locator("summary")).toBeVisible();
+    const place = await header.boundingBox();
+    await header.evaluate((element) => element.setAttribute("data-kept", ""));
+    const nav = page.getByRole("navigation", { name: "Main" });
+    const changes: [string, () => Promise<void>][] = [
+      ["/history", () => nav.getByRole("link", { name: "History" }).click()],
+      [RUN_PATH.replace("/api/v1", ""), () => page.getByRole("link", { name: "Extract the cart calculation" }).click()],
+      ["/", () => nav.getByRole("link", { name: "Workspace" }).click()],
+      ["/privacy", async () => {
+        await account.locator("summary").click();
+        await account.getByRole("link", { name: "Privacy and your data" }).click();
+      }],
+      ["/", () => page.getByRole("link", { name: "Refactra home" }).click()],
+    ];
+    for (const [index, [path, follow]] of changes.entries()) {
+      await follow();
+      await expect(page).toHaveURL(proxy.origin + path);
+      await expect.poll(async () => (await fades(page)).length).toBe(index + 1);
+      // The same element in the same place, with the account known throughout and its menu closed.
+      await expect(page.locator(".site-header[data-kept]")).toHaveCount(1);
+      expect(await header.boundingBox()).toEqual(place);
+      await expect(account.locator("details:not([open]) summary")).toBeVisible();
+    }
+    for (const change of await fades(page)) {
+      expect(new Map(change)).toEqual(new Map([["::view-transition-old", out], ["::view-transition-new", into]]));
+    }
+  });
+}
+
+test("the sign-in and privacy pages share the header for signed-out visitors", async ({ authProxy: proxy, page }) => {
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${proxy.origin}/sign-in`);
+    const logo = page.locator(".site-header .brand");
+    const place = await logo.boundingBox();
+    await page.getByRole("link", { name: "Privacy", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Privacy and account data" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "GitHub account" }).getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
+    expect(await logo.boundingBox()).toEqual(place);
+    await logo.click();
+    await expect(page).toHaveURL(`${proxy.origin}/sign-in`);
+    expect(await logo.boundingBox()).toEqual(place);
+  }
 });

@@ -60,6 +60,7 @@
 }
 
 * { box-sizing: border-box; }
+html { scrollbar-gutter: stable; } /* The header stays in place when a longer page brings a scrollbar. */
 body { margin: 0; background: var(--canvas); color: var(--fg); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
 button, textarea, input, select { font: inherit; }
 button, a, textarea { -webkit-tap-highlight-color: transparent; }
@@ -198,7 +199,6 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 .page-heading h1 { font-size: 24px; letter-spacing: -.4px; margin-bottom: 10px; }
 
 /* Sign-in page (Concept A): an example before/after on the left, GitHub-only sign-in on the right. */
-.signin-top { display: flex; align-items: center; justify-content: space-between; height: 72px; border-bottom: 1px solid var(--border-muted); }
 .signin-privacy { color: var(--muted); font-size: 13px; font-weight: 600; }
 .signin-grid {
   display: grid;
@@ -277,9 +277,7 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
   .signin-card { max-width: 480px; }
 }
 @media (max-width: 760px) {
-  .signin-page { padding-inline: 16px; }
-  .signin-top { height: 56px; }
-  .signin-grid { row-gap: 16px; padding: 24px 0 32px; }
+  .signin-grid { row-gap: 16px; margin-inline: -6px; padding: 24px 0 32px; }
   .signin-title { font-size: clamp(24px, 6.4vw, 30px); line-height: 1.12; letter-spacing: -.75px; }
   .signin-card { padding: 16px; }
   .signin-card h2 { margin-bottom: 4px; }
@@ -298,7 +296,7 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 }
 
 /* ---- Workspace (D4) ---- */
-.workspace { position: relative; }
+.site-header { position: relative; z-index: 20; }
 .topbar { height: 64px; justify-content: flex-start; gap: 32px; padding-right: 64px; }
 .brand { font-size: 20px; }
 .brand-mark { width: 30px; height: 30px; flex-shrink: 0; }
@@ -307,7 +305,7 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 .topnav a:hover { background: var(--surface-hover); color: var(--fg); }
 
 /* The account sits in the top bar's right corner on every page. */
-.account-bar { position: absolute; top: 0; right: 56px; height: 64px; margin: 0; z-index: 20; flex-wrap: nowrap; }
+.account-bar { position: absolute; top: 0; right: 0; height: 64px; margin: 0; flex-wrap: nowrap; }
 .account-bar .account-error { position: absolute; top: 58px; right: 0; width: max-content; max-width: 320px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--danger-border); border-radius: var(--radius); }
 .account-loading { font-size: 12px; }
 .account-menu { position: relative; }
@@ -425,7 +423,6 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 @media (max-width: 760px) {
   .topbar { height: auto; min-height: 64px; padding: 12px 52px 12px 0; gap: 8px 16px; }
   .topnav { order: 0; width: auto; }
-  .account-bar { right: 22px; }
   .workspace-main .repository-card { padding: 16px; }
   .workspace-steps { font-size: 12px; }
   .workspace-steps li:not(:last-child)::after { width: 12px; margin: 0 6px; }
@@ -556,8 +553,20 @@ button:has(.spinner), .signin-button:has(.spinner) { display: inline-flex; align
   .history-status-filter button { transition: none; }
 }
 
-/* Pages whose first card follows the account menu keep a gap below the header. */
-main > .account-bar + .repository-card, main > .account-bar + p { margin-top: 24px; }
+/* Pages that start with a card or a note keep a gap below the header. */
+main > .repository-card:first-child, main > p:first-child { margin-top: 24px; }
+
+/* Every page change: the old page fades out as the new one fades in. The header is not part of the page, so it
+   stays still and clickable. */
+::view-transition { pointer-events: none; }
+::view-transition-old(root) { display: none; }
+::view-transition-new(root) { animation: none; }
+::view-transition-old(.page) { animation: page-fade .1s ease-in reverse both; }
+::view-transition-new(.page) { animation: page-fade .2s ease-out .06s both; }
+@keyframes page-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(.page), ::view-transition-new(.page) { animation-duration: 0s; animation-delay: 0s; }
+}
 
 /* ---- Plan text: calm hierarchy. File names first, then descriptions, then IDs. ---- */
 .working-icon svg { animation: none; }

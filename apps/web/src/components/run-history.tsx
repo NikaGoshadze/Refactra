@@ -2,14 +2,13 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { AuthControls } from "@/components/auth-controls";
 import {
   CheckCircleFillIcon, ClockIcon, DotFillIcon, GitBranchIcon, GitPullRequestDraftIcon, RepoIcon, XCircleFillIcon,
 } from "@primer/octicons-react";
 import { RichText } from "@/components/rich-text";
+import { useSession } from "@/components/site-shell";
 import { IdChip, Spinner } from "@/components/working";
-import { accessNotice, request, type SessionStatus } from "@/lib/api";
-import { cached } from "@/lib/cache";
+import { accessNotice, request } from "@/lib/api";
 
 export type Stage = "analyzing" | "plan_ready" | "generating" | "ready_to_publish" | "publishing" | "published" | "failed";
 export type RunSummary = {
@@ -292,10 +291,9 @@ function HistoryList() {
 }
 
 export function RunHistory() {
-  const [session, setSession] = useState<SessionStatus | null>(() => cached<SessionStatus>("session") ?? null);
+  const { session } = useSession();
   const notice = accessNotice(session);
   return <>
-    <AuthControls session={session} onSessionChange={setSession} gate />
     {notice ? <p className="repository-state" role="status">{notice}</p>
       : session?.authenticated ? <HistoryList key={session.user.user_id} />
       : session ? <p className="repository-state" role="status">Sign in with GitHub to see your runs.</p> : null}
