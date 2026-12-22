@@ -40,6 +40,17 @@ test("the sign-in page shows an example before and after and a GitHub-only card"
   await expect(after).toHaveCSS("clip-path", "inset(0px 0% 0px 0px)");
 });
 
+test("the logo shows beside the name, in the browser tab and on phone home screens", async ({ page, authProxy }) => {
+  await page.goto(`${authProxy.origin}/sign-in`);
+  await expect(page.getByRole("link", { name: "Refactra", exact: true }).locator("svg.brand-mark")).toBeVisible();
+  for (const [rel, type] of [["icon", "image/svg+xml"], ["apple-touch-icon", "image/png"]]) {
+    const href = await page.locator(`link[rel="${rel}"]`).getAttribute("href");
+    const icon = await page.request.get(new URL(href!, page.url()).href);
+    expect(icon.status()).toBe(200);
+    expect(icon.headers()["content-type"]).toContain(type);
+  }
+});
+
 test("the GitHub button is in view and both code layers fit on narrow phones", async ({ page, authProxy }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   for (const width of [320, 360, 390]) {

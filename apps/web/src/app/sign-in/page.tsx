@@ -4,6 +4,7 @@ import {
   BeakerIcon, ChecklistIcon, CommentIcon, GitPullRequestDraftIcon, PersonIcon,
 } from "@primer/octicons-react";
 import { BeforeAfter } from "@/components/before-after";
+import { BrandMark } from "@/components/brand-mark";
 import { SignInCard } from "@/components/sign-in-card";
 import { safeNext } from "@/lib/navigation";
 
@@ -39,7 +40,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
     <div className="workspace signin-page">
       <header className="signin-top">
         <Link className="brand" href="/sign-in" aria-label="Refactra">
-          <span className="brand-mark" aria-hidden="true">r/</span>Refactra
+          <BrandMark />Refactra
         </Link>
         <Link className="signin-privacy" href="/privacy">Privacy</Link>
       </header>
