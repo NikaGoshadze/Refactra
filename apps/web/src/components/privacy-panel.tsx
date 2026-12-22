@@ -1,30 +1,19 @@
 "use client";
 
 import { AlertIcon, CheckCircleFillIcon } from "@primer/octicons-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useSession } from "@/components/site-shell";
 import { Spinner } from "@/components/working";
 import { request } from "@/lib/api";
 import { forgetAll } from "@/lib/cache";
 
-export function PrivacyPanel() {
-  const { session, setSession } = useSession();
+/** `retentionDays` is how long run content is kept, as this deployment is configured; null when unknown. */
+export function PrivacyPanel({ retentionDays }: { retentionDays: number | null }) {
+  const { session, setSession, pending } = useSession();
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
   const [deleted, setDeleted] = useState(false);
   const [error, setError] = useState("");
-  // How long run content is kept, as this deployment is configured (GET /api/v1/capabilities).
-  const [retentionDays, setRetentionDays] = useState<number | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    request<{ run_retention_days?: number }>("capabilities", { signal: controller.signal })
-      .then((capabilities) => {
-        if (typeof capabilities.run_retention_days === "number") setRetentionDays(capabilities.run_retention_days);
-      })
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, []);
   const confirmed = session?.authenticated && confirmation.trim().toLowerCase() === session.user.login.toLowerCase();
 
   async function deleteAccount(event: FormEvent<HTMLFormElement>) {
@@ -82,17 +71,17 @@ export function PrivacyPanel() {
         <p className="card-description">So the free allowance cannot be reset by deleting and signing in again, Refactra keeps this month’s run count and spending under a one-way fingerprint of your GitHub user ID, never your name or login, until the month ends.</p>
         <p className="card-description">GitHub keeps published branches, pull requests and your App installation. Signing in again later creates a fresh account. To remove Refactra from GitHub as well, <a className="text-link" href="https://github.com/settings/installations" target="_blank" rel="noopener noreferrer">uninstall the App</a> and <a className="text-link" href="https://github.com/settings/apps/authorizations" target="_blank" rel="noopener noreferrer">revoke its authorization</a>. Account deletion covers Refactra’s active storage. External provider records, operational logs and backups have separate retention.</p>
         {deleted ? <p className="saved-note" role="status"><CheckCircleFillIcon size={16} aria-hidden="true" className="pop" />Your Refactra account has been deleted.</p>
-          : session?.authenticated ? (
+          : pending || session?.authenticated ? (
             <form className="danger-form" onSubmit={deleteAccount}>
-              <label htmlFor="confirm-login">Type your GitHub login ({session.user.login}) to confirm deletion</label>
+              <label htmlFor="confirm-login">Type your GitHub login {session?.authenticated && `(${session.user.login}) `}to confirm deletion</label>
               <input id="confirm-login" autoComplete="off" spellCheck={false} value={confirmation}
-                disabled={busy} onChange={(event) => setConfirmation(event.target.value)} />
+                disabled={pending || busy} onChange={(event) => setConfirmation(event.target.value)} />
               <button type="submit" className="danger-button" disabled={!confirmed || busy}>
                 {busy ? <><Spinner />Deleting account…</> : "Permanently delete my account"}
               </button>
               {error && <p className="error-box" role="alert">{error}</p>}
             </form>
-          ) : session && <p className="repository-state">Sign in with GitHub above to delete your account.</p>}
+          ) : <p className="repository-state">Sign in with GitHub above to delete your account.</p>}
       </section>
     </main>
   );

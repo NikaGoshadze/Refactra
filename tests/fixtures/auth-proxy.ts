@@ -5,7 +5,8 @@ import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import path from "node:path";
 
 type Call = { url: string; method: string; headers: IncomingHttpHeaders; body?: string };
-type Proxy = { origin: string; calls: Call[] };
+/** `capabilities` is what the fixture API reports; null answers 404, like an API that cannot be reached. */
+type Proxy = { origin: string; calls: Call[]; capabilities: Record<string, unknown> | null };
 export const OAUTH_COOKIE = "refactra_oauth=fixture-attempt; Path=/; HttpOnly; SameSite=Lax";
 export const SESSION_COOKIE = "refactra_session=fixture-session; Path=/; HttpOnly; SameSite=Lax";
 export const CLEAR_OAUTH = "refactra_oauth=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax";
@@ -140,6 +141,7 @@ export const test = base.extend<{}, { authProxy: Proxy }>({
   },
   authProxy: [async ({}, use) => {
     const calls: Call[] = [];
+    const proxy: Proxy = { origin: "", calls, capabilities: null };
     let origin = "";
     let publicationApproved = false;
     const api = createServer((request, response) => {
@@ -158,6 +160,9 @@ export const test = base.extend<{}, { authProxy: Proxy }>({
       } else if (route === "/api/v1/auth/session") {
         const authenticated = request.headers.cookie?.includes("refactra_session=fixture-session") ?? false;
         response.end(JSON.stringify({ authenticated, user: authenticated ? { user_id: 12345, login: "fixture-user" } : null }));
+        return;
+      } else if (route === "/api/v1/capabilities" && proxy.capabilities) {
+        response.end(JSON.stringify(proxy.capabilities));
         return;
       } else if (route === "/api/v1/auth/logout") {
         if (request.headers.origin !== origin || request.headers["x-refactra-csrf"] !== "1") {
@@ -314,7 +319,7 @@ export const test = base.extend<{}, { authProxy: Proxy }>({
     const probe = createServer();
     const webPort = await listen(probe);
     await close(probe);
-    origin = `http://127.0.0.1:${webPort}`;
+    origin = proxy.origin = `http://127.0.0.1:${webPort}`;
     const web = spawn(process.execPath, [require.resolve("next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", String(webPort)], {
       cwd: path.resolve(__dirname, "../../apps/web"), windowsHide: true,
       env: { ...process.env, REFACTRA_API_URL: `http://127.0.0.1:${apiPort}`, NEXT_TELEMETRY_DISABLED: "1",
@@ -329,7 +334,7 @@ export const test = base.extend<{}, { authProxy: Proxy }>({
         try { return (await fetch(origin, { signal: AbortSignal.timeout(1000) })).status; }
         catch { return 0; }
       }, { timeout: 15000, message: "Isolated Next.js server must start after npm run build" }).toBe(200);
-      await use({ origin, calls });
+      await use(proxy);
     } catch (error) {
       throw new Error(`Auth proxy integration failed. Next.js output:\n${logs}`, { cause: error });
     } finally {

@@ -1,3 +1,6 @@
+/** The API's session cookie; the `__Host-` name is used over HTTPS. */
+export const SESSION_COOKIES = ["refactra_session", "__Host-refactra_session"];
+
 // Mirrors safe_next in the API: only a plain path inside Refactra is a valid return address,
 // so a crafted sign-in link cannot send someone to another site afterwards.
 const NEXT = /^\/(?![/\\])[A-Za-z0-9\-._~!$&'()*+,;=:@%/?]{0,511}(?![\s\S])/;

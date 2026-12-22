@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { signInPath } from "@/lib/navigation";
+import { SESSION_COOKIES, signInPath } from "@/lib/navigation";
 
-const SESSION_COOKIES = ["refactra_session", "__Host-refactra_session"];
 // App pages that need a session; other pages are public.
 const PROTECTED = /^\/(?:history|waitlist(?:\/review)?|runs(?:\/.*)?)?$/;
 
