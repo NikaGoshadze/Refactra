@@ -11,6 +11,7 @@ import { useSession } from "@/components/site-shell";
 import { IdChip, Spinner } from "@/components/working";
 import { accessNotice, request } from "@/lib/api";
 import { cached, remember } from "@/lib/cache";
+import { useLiveRuns } from "@/lib/live-runs";
 
 export type Stage = "analyzing" | "plan_ready" | "generating" | "ready_to_publish" | "publishing" | "published" | "failed";
 export type RunSummary = {
@@ -29,6 +30,8 @@ export const STAGE_LABELS: Record<Stage, string> = {
   published: "Published",
   failed: "Failed",
 };
+/** Stages where the worker is still busy; pages keep checking for progress. */
+export const MOVING: Stage[] = ["analyzing", "generating", "publishing"];
 export const formatDate = (value: string) => new Date(value).toLocaleString();
 
 /** Calm colour per stage: green when done, amber when it needs you, red when it failed. */
@@ -206,6 +209,10 @@ function HistoryFrame() {
   </section>;
 }
 
+const PAGE_SIZE = 20;
+const MAX_PAGE_SIZE = 50; // The API's limit for one request.
+const pageParams = (filters: Filters, limit: number) =>
+  new URLSearchParams([["limit", String(limit)], ...Object.entries(filters).filter(([, value]) => value)]);
 const listKey = (userId: number, filters: Filters) => `history:${userId}:${JSON.stringify(filters)}`;
 
 function HistoryList({ userId }: { userId: number }) {
@@ -235,13 +242,11 @@ function HistoryList({ userId }: { userId: number }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    const params = new URLSearchParams({ limit: "20" });
+    const params = pageParams(filters, PAGE_SIZE);
     const address = new URL(window.location.href);
     for (const [key, value] of Object.entries(filters)) {
-      if (value) {
-        params.set(key, value);
-        address.searchParams.set(key, value);
-      } else address.searchParams.delete(key);
+      if (value) address.searchParams.set(key, value);
+      else address.searchParams.delete(key);
     }
     if (address.href !== window.location.href) window.history.replaceState(null, "", address);
     if (pagination) params.set("cursor", pagination.cursor);
@@ -261,6 +266,22 @@ function HistoryList({ userId }: { userId: number }) {
       });
     return () => controller.abort();
   }, [userId, filters, pagination]);
+
+  // Replaces everything on screen in one request, so a list too long for that stays as it is.
+  const live = loading || runs.length > MAX_PAGE_SIZE ? "off"
+    : runs.some((run) => MOVING.includes(run.stage)) ? "moving" : "still";
+  useLiveRuns(live, async (signal) => {
+    const limit = Math.max(PAGE_SIZE, runs.length);
+    const page = await request<Page>(`runs?${pageParams(filters, limit)}`, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+    });
+    if (signal.aborted) return;
+    if (limit === PAGE_SIZE) remember(listKey(userId, filters), page);
+    setRuns(page.runs);
+    setCursor(page.next_cursor);
+    setLoadedFilters(filters);
+    setError(null);
+  });
 
   function updateFilters(next: Filters) {
     setLoading(true);

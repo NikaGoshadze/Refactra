@@ -5,7 +5,7 @@ import Link from "next/link";
 import { RichText } from "@/components/rich-text";
 import { RunTitle } from "@/components/run-title";
 import { IdChip } from "@/components/working";
-import { STAGE_LABELS, STAGE_TONE, formatDate, type RunSummary, type Stage } from "@/components/run-history";
+import { MOVING, STAGE_LABELS, STAGE_TONE, formatDate, type RunSummary } from "@/components/run-history";
 import { SavedPlanPanel } from "@/components/saved-plan-panel";
 import { useSession } from "@/components/site-shell";
 import { accessNotice, request } from "@/lib/api";
@@ -17,9 +17,6 @@ type Detail = {
   task_text: string;
   timeline: { at: string; label: string; link: string | null }[];
 };
-
-// Stages where the worker is still busy; the page keeps checking for progress.
-const MOVING: Stage[] = ["analyzing", "generating", "publishing"];
 
 function RunDetailBody({ runId }: { runId: string }) {
   const [detail, setDetail] = useState<Detail | null>(null);

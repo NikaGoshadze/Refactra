@@ -39,6 +39,9 @@ export class ApiError extends Error {
   }
 }
 
+/** Tells lists of runs that this tab started, approved or changed one, so they can refresh at once. */
+export const runChanges = new EventTarget();
+
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api/v1/${path}`, {
     ...init,
@@ -51,5 +54,6 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     throw new ApiError(body.error?.message ?? "Refactra could not complete the request. Try again.", body.error?.code);
   }
+  if (init?.method && path.startsWith("runs")) runChanges.dispatchEvent(new Event("change"));
   return body as T;
 }
