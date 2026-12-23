@@ -1,9 +1,12 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import {
   BeakerIcon, ChecklistIcon, CommentIcon, GitPullRequestDraftIcon, PersonIcon,
 } from "@primer/octicons-react";
 import { BeforeAfter } from "@/components/before-after";
+import { AGREED_COOKIE, PRIVACY_VERSION } from "@/components/privacy-text";
 import { SignInCard } from "@/components/sign-in-card";
+import { readCapabilities } from "@/lib/capabilities";
 import { safeNext } from "@/lib/navigation";
 
 export const metadata: Metadata = { title: "Sign in · Refactra" };
@@ -34,10 +37,12 @@ function Flow() {
 export default async function SignInPage({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
   const { next } = await searchParams;
   const target = safeNext(typeof next === "string" ? next : null);
+  const remembered = (await cookies()).get(AGREED_COOKIE)?.value === PRIVACY_VERSION;
+  const days = (await readCapabilities())?.run_retention_days;
   return (
     <main className="signin-grid">
       <h1 className="signin-title">Review every refactor before it reaches GitHub.</h1>
-      <SignInCard next={target} />
+      <SignInCard next={target} remembered={remembered} retentionDays={days ?? null} />
       <div className="signin-example">
         <Flow />
         <BeforeAfter />

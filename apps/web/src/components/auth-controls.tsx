@@ -1,13 +1,13 @@
 "use client";
 
-import { MarkGithubIcon, ShieldLockIcon, SignOutIcon, TriangleDownIcon } from "@primer/octicons-react";
+import { ShieldLockIcon, SignOutIcon, TriangleDownIcon } from "@primer/octicons-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Spinner } from "@/components/working";
 import { accessNotice, request, type SessionStatus } from "@/lib/api";
 import { forgetAll } from "@/lib/cache";
-import { loginHref, signInPath } from "@/lib/navigation";
+import { signInPath } from "@/lib/navigation";
 
 /** The account menu, shown in the top bar. On app pages (`gate`), signed-out visitors go to the sign-in page and
  * users without access go to the waitlist page. */
@@ -99,10 +99,8 @@ export function AuthControls({ session, onSessionChange, gate = false }: {
         </details>
       ) : session ? <>
         <span className="sr-only" role="status">Not signed in</span>
-        {/* A plain link: OAuth needs full navigation without prefetching. */}
-        <a className="account-signin" href={loginHref(pathname)}>
-          <MarkGithubIcon size={16} aria-hidden="true" />Sign in with GitHub
-        </a>
+        {/* Through the sign-in page, where the privacy text is agreed to. */}
+        <Link className="account-signin" href={signInPath(pathname)}>Sign in</Link>
       </> : <button type="button" onClick={retryAccount}>Retry account</button>}
       {error && <p className="account-error" role="alert">{error}</p>}
     </section>

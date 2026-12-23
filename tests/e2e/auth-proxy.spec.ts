@@ -1,16 +1,35 @@
 import type { Page } from "@playwright/test";
-import { test, expect, OAUTH_COOKIE, SESSION_COOKIE, CLEAR_OAUTH, CLEAR_SESSION, RUN_PATH } from "../fixtures/auth-proxy";
+import { test, expect, AGREED, OAUTH_COOKIE, SESSION_COOKIE, CLEAR_OAUTH, CLEAR_SESSION, RUN_PATH } from "../fixtures/auth-proxy";
 
 test.beforeEach(async ({ authProxy: proxy }) => { proxy.calls.length = 0; });
 
 test("login redirects reach the browser with the OAuth cookie", async ({ authProxy: proxy, request }) => {
-  const response = await request.get(`${proxy.origin}/api/v1/auth/github/login`, { maxRedirects: 0 });
+  const response = await request.get(`${proxy.origin}/api/v1/auth/github/login`, {
+    maxRedirects: 0, headers: { Cookie: `${AGREED.name}=${AGREED.value}` },
+  });
   expect(response.status()).toBe(302);
   expect(response.headers().location).toBe("https://github.com/login/oauth/authorize?client_id=fixture");
   expect(response.headersArray().filter((item) => item.name.toLowerCase() === "set-cookie").map((item) => item.value)).toEqual([OAUTH_COOKIE]);
   expect(response.headers()["referrer-policy"]).toBe("no-referrer");
   expect(proxy.calls).toHaveLength(1);
+  // The agreement is the website's own; the API never sees it.
+  expect(proxy.calls[0].headers.cookie).toBeUndefined();
 });
+
+for (const [name, cookie] of [["no agreement", ""], ["an older agreement", `${AGREED.name}=2020-01-01`]]) {
+  test(`opening the GitHub sign-in address with ${name} leads to the sign-in page`, async ({ authProxy: proxy, request }) => {
+    for (const [query, page] of [
+      ["", "/sign-in"], ["?next=%2Fhistory", "/sign-in?next=%2Fhistory"], ["?next=%2F%2Foutside.example", "/sign-in"],
+    ]) {
+      const response = await request.get(`${proxy.origin}/api/v1/auth/github/login${query}`, { maxRedirects: 0, headers: { Cookie: cookie } });
+      expect(response.status()).toBe(302);
+      expect(response.headers().location).toBe(page);
+      expect(response.headers()["cache-control"]).toBe("no-store");
+      expect(response.headers()["set-cookie"]).toBeUndefined();
+    }
+    expect(proxy.calls).toHaveLength(0);
+  });
+}
 
 test("callback preserves multiple cookie headers and session status", async ({ authProxy: proxy, request }) => {
   const response = await request.get(`${proxy.origin}/api/v1/auth/github/callback?code=fixture-code&state=fixture-state`, {
@@ -84,7 +103,7 @@ test.describe("account controls", () => {
     await page.goto(authProxy.origin);
     await page.getByRole("link", { name: "Privacy", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Privacy and account data" })).toBeVisible();
-    await expect(page.getByText("Sign in with GitHub above to delete your account.")).toBeVisible();
+    await expect(page.getByText("Sign in above to delete your account.")).toBeVisible();
     await context.addCookies([{ name: "refactra_session", value: "fixture-session", url: authProxy.origin, httpOnly: true }]);
     await page.reload();
     // The GitHub avatar is fetched without telling GitHub which page shows it.
@@ -116,6 +135,7 @@ test.describe("account controls", () => {
     await page.goto(`${authProxy.origin}/history`);
     await expect(page).toHaveURL(`${authProxy.origin}/sign-in?next=%2Fhistory`);
     const account = page.getByRole("region", { name: "Sign in to Refactra" });
+    await account.getByRole("checkbox").check();
     await expect(account.getByRole("link", { name: "Sign in with GitHub" }))
       .toHaveAttribute("href", "/api/v1/auth/github/login?next=%2Fhistory");
     await page.screenshot({ path: testInfo.outputPath("account-anonymous.png"), fullPage: true });
@@ -140,7 +160,7 @@ test.describe("account controls", () => {
     await page.screenshot({ path: testInfo.outputPath("account-signed-in-mobile.png"), fullPage: true });
     await account.getByRole("button", { name: "Sign out", exact: true }).click();
     await expect(page).toHaveURL(`${authProxy.origin}/sign-in`);
-    await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign in with GitHub" })).toBeVisible();
     const logout = authProxy.calls.find((call) => call.url === "/api/v1/auth/logout");
     expect(logout?.headers.origin).toBe(authProxy.origin);
     expect(logout?.headers["x-refactra-csrf"]).toBe("1");
@@ -157,7 +177,7 @@ test.describe("account controls", () => {
     await expect(account.getByRole("alert")).toHaveText("Logout was rejected.");
     await expect(account.getByText("Signed in as fixture-user")).toBeVisible();
     await expect(account.getByRole("button", { name: "Sign out", exact: true })).toBeEnabled();
-    await expect(account.getByRole("link", { name: "Sign in with GitHub" })).toHaveCount(0);
+    await expect(account.getByRole("link", { name: "Sign in" })).toHaveCount(0);
   });
 
   test("an unavailable session is unknown until a successful retry", async ({ authProxy, page }) => {
@@ -169,9 +189,10 @@ test.describe("account controls", () => {
     await page.goto(`${authProxy.origin}/privacy`);
     const account = page.getByRole("region", { name: "GitHub account" });
     await expect(account.getByRole("alert")).toHaveText("Account service unavailable.");
-    await expect(account.getByRole("link", { name: "Sign in with GitHub" })).toHaveCount(0);
+    await expect(account.getByRole("link", { name: "Sign in" })).toHaveCount(0);
     await account.getByRole("button", { name: "Retry account" }).click();
-    await expect(account.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
+    // Signing in from here goes through the page that asks for the agreement, and comes back.
+    await expect(account.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in?next=%2Fprivacy");
     await expect(account.getByRole("alert")).toHaveCount(0);
   });
 });
@@ -322,7 +343,7 @@ test("the sign-in and privacy pages share the header for signed-out visitors", a
     const place = await logo.boundingBox();
     await page.getByRole("link", { name: "Privacy", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Privacy and account data" })).toBeVisible();
-    await expect(page.getByRole("region", { name: "GitHub account" }).getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "GitHub account" }).getByRole("link", { name: "Sign in" })).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
     expect(await logo.boundingBox()).toEqual(place);
     await logo.click();

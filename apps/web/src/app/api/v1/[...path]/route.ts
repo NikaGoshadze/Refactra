@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { AGREED_COOKIE, PRIVACY_VERSION } from "@/components/privacy-text";
+import { signInPath } from "@/lib/navigation";
 
 export const dynamic = "force-dynamic";
 
@@ -97,6 +99,11 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     : isRunRename;
   if (!allowed) {
     return NextResponse.json({ error: { code: "unavailable_route", message: "This address is not part of Refactra's API." } }, { status: 404, headers: { "Cache-Control": "no-store" } });
+  }
+  // Signing in needs the privacy text agreed to, also when this address is opened directly.
+  if (relative === "auth/github/login" && request.cookies.get(AGREED_COOKIE)?.value !== PRIVACY_VERSION) {
+    const next = request.nextUrl.searchParams.get("next");
+    return new NextResponse(null, { status: 302, headers: { Location: signInPath(next ?? "/"), ...NO_STORE, ...NO_REFERRER } });
   }
   let body: string | undefined;
   if (request.method !== "GET") {

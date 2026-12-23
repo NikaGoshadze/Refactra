@@ -219,6 +219,13 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 .signin-card-copy { margin: 0 0 20px; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .signin-button { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding: 11px 16px; border: 1px solid rgba(240, 246, 252, 0.1); border-radius: var(--radius); background: var(--green); color: #fff; font-size: 15px; font-weight: 600; }
 .signin-button:hover { background: var(--green-hover); color: #fff; }
+.signin-button[aria-disabled="true"]:not(.is-redirecting) { background: var(--surface-hover); border-color: var(--border); color: var(--muted); }
+.agreement { margin-bottom: 14px; font-size: 13px; line-height: 1.5; }
+.agreement label, .privacy-dialog-end label { display: grid; grid-template-columns: 16px 1fr; align-items: start; gap: 10px; cursor: pointer; }
+.agreement input, .privacy-dialog-end input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--focus); cursor: pointer; }
+.agreement a { color: var(--link); text-decoration: underline; }
+.agreement p { margin: 4px 0 0 26px; color: var(--danger); font-size: 12px; }
+.agreement.is-missing input { outline: 2px solid var(--danger); outline-offset: 2px; }
 .signin-card h3 { margin: 24px 0 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .signin-scope { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; font-size: 13px; line-height: 1.5; }
 .signin-scope li { display: grid; grid-template-columns: 16px 1fr; gap: 10px; }
@@ -726,6 +733,21 @@ main > .repository-card:first-child, main > p:first-child { margin-top: 24px; }
 .danger-button { justify-self: start; display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; padding: 7px 16px; border: 1px solid var(--danger-border); border-radius: var(--radius); background: var(--surface-hover); color: var(--danger); font-size: 14px; font-weight: 600; }
 .danger-button:hover:enabled { background: #da3633; border-color: #f85149; color: #fff; }
 @media (max-width: 760px) { .privacy-facts > div { grid-template-columns: 1fr; gap: 4px; } }
+
+/* The same text in a box over the sign-in page. */
+html:has(.privacy-dialog[open]) { overflow: hidden; }
+.privacy-dialog { width: min(720px, calc(100vw - 32px)); max-height: min(760px, calc(100dvh - 32px)); margin: auto; padding: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-large); color: var(--fg); }
+.privacy-dialog::backdrop { background: rgba(1, 4, 9, 0.8); }
+.privacy-dialog-content { padding: 0 24px 20px; }
+.privacy-dialog header { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 -24px; padding: 14px 16px 14px 24px; background: var(--surface); border-bottom: 1px solid var(--border-muted); }
+.privacy-dialog h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.privacy-dialog h3 { margin: 20px 0 10px; font-size: 14px; font-weight: 600; }
+.privacy-dialog .privacy-facts { margin: 0; }
+.privacy-dialog .card-description { margin: 0 0 10px; }
+.privacy-dialog button { padding: 7px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-hover); font-size: 13px; font-weight: 500; }
+.privacy-dialog button:hover { border-color: #8b949e; }
+.privacy-dialog header button { display: grid; padding: 7px; border-color: transparent; background: none; color: var(--muted); }
+.privacy-dialog-end { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border-muted); font-size: 13px; line-height: 1.5; }
 
 /* State gallery */
 .gallery-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 14px 0 0; }
