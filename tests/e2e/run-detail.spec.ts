@@ -182,8 +182,9 @@ test("the proxy forwards timeline reads with only the session cookie", async ({ 
 });
 
 test("a run shows its title and can be renamed in place", async ({ page, authProxy }) => {
+  let title = "Extract the cart helper";
   await page.route(`**${RUN_PATH}/timeline`, (route) => route.fulfill({
-    json: { ...RUN_DETAIL, summary: { ...RUN_DETAIL.summary, title: "Extract the cart helper" } },
+    json: { ...RUN_DETAIL, summary: { ...RUN_DETAIL.summary, title } },
   }));
   // The rename goes through the real website proxy to the fixture API, not a browser stub.
   await page.goto(`${authProxy.origin}/runs/${RUN_ID}`);
@@ -192,8 +193,13 @@ test("a run shows its title and can be renamed in place", async ({ page, authPro
   await expect(page.locator(".run-task")).toContainText("Extract the cart calculation");
   await page.getByRole("button", { name: "Rename run" }).click();
   await page.getByLabel("Run title").fill("  Split the cart total ");
+  title = "Split the cart total";
+  // A change to the run reloads it, so the new title has to hold after that too.
+  const reloaded = page.waitForResponse(`**${RUN_PATH}/timeline`);
   await page.getByRole("button", { name: "Save title" }).click();
+  await reloaded;
   await expect(page.getByRole("heading", { name: "Split the cart total" })).toBeVisible();
+  await expect(page.getByLabel("Run title")).toHaveCount(0);
   const rename = authProxy.calls.find((call) => call.method === "PATCH");
   expect(rename?.url).toBe(RUN_PATH);
   expect(JSON.parse(rename!.body!)).toEqual({ title: "  Split the cart total " });
