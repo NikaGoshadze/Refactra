@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { request } from "@/lib/api";
 import { similarTaskHref } from "@/lib/similar-task";
@@ -10,6 +10,8 @@ import {
 } from "@primer/octicons-react";
 import { DiffView } from "@/components/diff-view";
 import { RiskyLines } from "@/components/risky-lines";
+import type { Detail } from "@/components/run-detail";
+import { RunSection, revealSection, useRunMoved, useSection, type SectionTone } from "@/components/run-section";
 import { ActionLabel, FilePath, RichText, SimpleMarkdown } from "@/components/rich-text";
 import { IdChip, queueNote, Spinner, StageList } from "@/components/working";
 
@@ -70,16 +72,17 @@ const PUBLICATION_STEPS = [
   { key: "open", label: "Open the draft pull request" },
 ];
 
-const activeMessages = {
-  queued: "Waiting for the worker to verify the plan approval.",
-  generating: "Generating the candidate patch.",
-  validating: "Running validation checks.",
-  preparing: "Preparing the commit for review.",
-  publishing: "Publishing the draft PR.",
+// The same steps for a closed section, in a few words.
+const LIVE = {
+  queued: "Verifying the plan approval…",
+  generating: "Generating the change…",
+  validating: "Running the checks…",
+  preparing: "Preparing the commit for review…",
 };
+const LIVE_REPAIR = { ...LIVE, generating: "Fixing the failing checks…", validating: "Running the checks again…" };
 
 type CandidateProgress = {
-  status: keyof typeof activeMessages | "idle" | "failed";
+  status: keyof typeof LIVE | "publishing" | "idle" | "failed";
   message: string | null;
   // True while the worker repairs a change whose checks failed, with the safe reason.
   repair?: boolean;
@@ -94,35 +97,47 @@ type CandidateProgress = {
 // Polling retries this many failed updates in a row before it waits for "Try again".
 const MAX_FAILED_POLLS = 5;
 
-type RunTimeline = { summary: { repository_id: number; base_branch: string }; task_text: string };
-
-/** After the base branch moved, the same task has to start again on the current branch. */
-function SimilarTaskLink({ runId }: { runId: string }) {
-  const [href, setHref] = useState<string | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    request<RunTimeline>(`runs/${runId}/timeline`, {
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(7000)]),
-    }).then((detail) => {
-      if (!controller.signal.aborted) setHref(similarTaskHref(detail.summary, detail.task_text));
-    }).catch(() => {
-      if (!controller.signal.aborted) setHref(`/runs/${runId}`); // The run page offers the same link.
-    });
-    return () => controller.abort();
-  }, [runId]);
-  return href && <p className="similar-task"><Link className="repository-check" href={href}>Start a similar task</Link></p>;
-}
-
 export function FailedChecksNotice() {
   return <p className="repair-reason" role="status">Some checks failed. Review the output and diff before approving publication.</p>;
 }
 
-export function CandidateResultPanel({ runId }: { runId: string }) {
+const count = (total: number, word: string) => `${total} ${word}${total === 1 ? "" : "s"}`;
+
+/** What did not pass, worded for a closed section: it must never look better than it is. */
+function checkConcerns({ validation, publication_waivers: waivers = [] }: CandidateResult) {
+  const failed = validation.filter((check) => check.status === "FAILED").length;
+  const missing = validation.filter((check) => !["PASSED", "FAILED"].includes(check.status)).length;
+  return [
+    ...(failed ? [`${failed} of ${count(validation.length, "check")} failed`] : []),
+    ...(missing ? [`${missing} of ${count(validation.length, "check")} could not run${waivers.length ? `, ${waivers.length} waived` : ""}`] : []),
+    ...(validation.length ? [] : ["no checks ran"]),
+  ];
+}
+
+function resultSummary(result: CandidateResult): ReactNode {
+  const { review, validation } = result;
+  const concerns = checkConcerns(result);
+  const criteria = review?.criteria ?? [];
+  const open = criteria.filter((criterion) => !criterion.passing_checks.length).length;
+  const passed = validation.length === 1 ? "the check passed" : validation.length === 2 ? "both checks passed"
+    : `all ${validation.length} checks passed`;
+  return <>
+    {review && <>{count(review.files.length, "file")} changed · </>}
+    {concerns.length ? <span className="tone-attention">{concerns.join(" · ")}</span> : passed}
+    {open > 0 && <> · {open} of {criteria.length} {criteria.length === 1 ? "criterion" : "criteria"} not verified</>}
+  </>;
+}
+
+/** The candidate change and its draft pull request, each in a section of the run. */
+export function CandidateSections({ runId, detail, approved, approvedHere }: {
+  // `approved` is null until the plan has loaded; `approvedHere` means the owner just approved it on this page.
+  runId: string; detail: Detail | null; approved: boolean | null; approvedHere: boolean;
+}) {
   const [progress, setProgress] = useState<CandidateProgress | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [approving, setApproving] = useState(false);
-  const [approvalError, setApprovalError] = useState<string | null>(null);
+  const [writeError, setWriteError] = useState<{ kind: "approval" | "waiver"; message: string } | null>(null);
   const [waiverReasons, setWaiverReasons] = useState<Record<number, string>>({});
   const [waiving, setWaiving] = useState<number | null>(null);
   const [publisherAvailable, setPublisherAvailable] = useState(true);
@@ -160,7 +175,7 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
 
   async function tryAgain() {
     setRetrying(true);
-    setApprovalError(null);
+    setWriteError(null);
     failures.current = 0;
     await loadResult();
     setRetrying(false);
@@ -184,7 +199,10 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
     return () => controller.abort();
   }, []);
 
-  const status = progress?.status;
+  useRunMoved(detail, () => void loadResult());
+
+  // Right after an approval here, the last answer can still be from before it: the work has started.
+  const status = approvedHere && progress?.status === "idle" && !progress.result ? "queued" : progress?.status;
   useEffect(() => {
     if (!status || status === "idle" || status === "failed" || approving) return;
     let timer: number;
@@ -220,7 +238,7 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
     const controller = new AbortController();
     pending.current = controller;
     setApproving(true);
-    setApprovalError(null);
+    setWriteError(null);
     try {
       const approval = await request<PublicationApproval>(`runs/${runId}/result/approve`, {
         method: "POST",
@@ -234,7 +252,8 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
       }
     } catch (error) {
       if (!controller.signal.aborted) {
-        setApprovalError(error instanceof Error ? error.message : "Could not record publication approval.");
+        setWriteError({ kind: "approval",
+          message: error instanceof Error ? error.message : "Could not record publication approval." });
       }
     } finally {
       pending.current = null;
@@ -248,7 +267,7 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
     const controller = new AbortController();
     pending.current = controller;
     setWaiving(index);
-    setApprovalError(null);
+    setWriteError(null);
     try {
       const waiver = await request<PublicationWaiver>(`runs/${runId}/result/waivers`, {
         method: "POST",
@@ -264,7 +283,7 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
       }
     } catch (error) {
       if (!controller.signal.aborted) {
-        setApprovalError(error instanceof Error ? error.message : "Could not record the waiver.");
+        setWriteError({ kind: "waiver", message: error instanceof Error ? error.message : "Could not record the waiver." });
       }
     } finally {
       pending.current = null;
@@ -283,27 +302,59 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
     check.required && check.status === "UNAVAILABLE" && !waiverFor(index, check.check_id)).length ?? 0;
   const retryLabel = (label: string) => retrying ? <><Spinner />Loading…</> : label;
   const hasFailedChecks = result?.validation.some((check) => check.status === "FAILED");
-  const canWaive = status === "idle" && Boolean(target) && !result?.publication_approval && !publication;
-  const activity = status && status !== "failed" && status !== "idle" ? activeMessages[status] : null;
-  return (
-    <section className="saved-run candidate" aria-labelledby="candidate-result-title">
-      <h4 id="candidate-result-title" className="candidate-title">Candidate result</h4>
+  const yourTurn = status === "idle" && Boolean(target) && !result?.publication_approval && !publication;
+  const working = status && status !== "failed" && status !== "idle" && status !== "publishing" ? status : null;
+  // Only the publishing step reports its own stop code, and only an approved result gets that far.
+  const publishFailed = status === "failed" && Boolean(result?.publication_approval || progress?.stop_code);
+  const started = approved || Boolean(result) || Boolean(status && status !== "idle");
+  const concerns = result ? checkConcerns(result) : [];
+
+  const [resultTone, resultStatus] = ((): [SectionTone, ReactNode] => {
+    if (!started) return ["off", approved === null ? "Loading…" : "Starts after you approve the plan"];
+    if (loadError && status !== "publishing") return ["warn", progress ? "Could not check for progress" : "Could not load the result"];
+    if (!progress) return ["busy", "Loading…"];
+    if (working) return ["busy", queueNote(progress.runs_ahead) ?? (progress.repair ? LIVE_REPAIR : LIVE)[working]];
+    if (status === "failed" && !publishFailed) return ["warn", "Stopped before it was ready"];
+    if (!result) return ["warn", "No result was saved"];
+    return [concerns.length ? "warn" : yourTurn ? "turn" : "ok", resultSummary(result)];
+  })();
+  const [publishTone, publishStatus] = ((): [SectionTone, ReactNode] => {
+    if (publication?.status === "draft_opened") return ["ok", `Draft PR #${publication.number} is open`];
+    if (publishFailed) return ["warn", "Could not open the pull request"];
+    if (status === "publishing") return loadError ? ["warn", "Could not check for progress"]
+      : ["busy", publication?.status === "branch_pushed" ? "Opening the draft pull request…" : "Pushing the new branch…"];
+    if (status !== "idle" || !result) return ["off", approved === null && !started ? "Loading…" : "Ready after the result"];
+    if (publication) return ["ok", "Branch pushed"];
+    if (result.publication_approval) return ["ok", "Publication approved"];
+    if (!target) return ["off", "Publication target has not been prepared"];
+    return ["turn", <>Waiting for your approval{concerns.length > 0 && <> · <span className="tone-attention">{concerns.join(" · ")}</span></>}</>];
+  })();
+  const [resultOpen, setResultOpen] = useSection(yourTurn ? `result ${result?.revision}`
+    : started && (status === "failed" && !publishFailed || loadError && !progress) ? "problem"
+    : approvedHere && working ? "started" : null);
+  const [publishOpen, setPublishOpen] = useSection(publishFailed ? "problem" : null);
+
+  const updateError = loadError && <div className="error-box">
+    <p role="alert">{loadError}</p>
+    <button type="button" onClick={tryAgain} disabled={retrying}>{retryLabel("Try again")}</button>
+  </div>;
+  const writeProblem = writeError && <div className="error-box">
+    <p role="alert">{writeError.message}</p>
+    <button type="button" onClick={tryAgain} disabled={retrying}>{retryLabel("Load the latest result")}</button>
+  </div>;
+  return <>
+    <RunSection id="result" title="Result" tone={resultTone} status={resultStatus} yourTurn={yourTurn}
+      open={resultOpen} onToggle={() => setResultOpen(!resultOpen)}>
       {!progress && !loadError && <><p className="sr-only" role="status">Loading saved result…</p>
         <div className="skeleton-list" aria-hidden="true"><span /><span /></div></>}
       {status === "idle" && !result && <p className="plan-muted" role="status">No validated candidate has been saved for this run yet.</p>}
-      {activity && (status === "publishing"
-        ? <StageList steps={PUBLICATION_STEPS} current={publication?.status === "branch_pushed" ? "open" : "push"} />
-        : progress?.repair ? <>
-          <StageList key="repair" steps={REPAIR_STEPS} current={status ?? "generating"} />
-          {progress.repair_reason && <p className="repair-reason"><RichText text={progress.repair_reason} /></p>}
-        </> : <StageList steps={GENERATION_STEPS} current={status ?? "queued"} />)}
-      {activity && queueNote(progress?.runs_ahead) && <p className="queue-note">{queueNote(progress?.runs_ahead)}</p>}
-      {loadError && <div className="error-box">
-        <p role="alert">{loadError}</p>
-        <button type="button" onClick={tryAgain} disabled={retrying}>{retryLabel("Try again")}</button>
-      </div>}
-      {status === "failed" && <p className="error-box" role="alert">{progress?.message}</p>}
-      {status === "failed" && progress?.stop_code === "publication_base_moved" && <SimilarTaskLink runId={runId} />}
+      {working && (progress?.repair ? <>
+        <StageList key="repair" steps={REPAIR_STEPS} current={working} />
+        {progress.repair_reason && <p className="repair-reason"><RichText text={progress.repair_reason} /></p>}
+      </> : <StageList steps={GENERATION_STEPS} current={working} />)}
+      {working && queueNote(progress?.runs_ahead) && <p className="queue-note">{queueNote(progress?.runs_ahead)}</p>}
+      {status !== "publishing" && updateError}
+      {status === "failed" && !publishFailed && <p className="error-box" role="alert">{progress?.message}</p>}
       {result && <div className="appear">
         <div className="plan-meta">
           <span className="plan-revision">Result revision {result.revision} · from plan revision {result.approved_plan.revision}</span>
@@ -335,7 +386,7 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
                 <pre>{check.output}</pre>
               </details>}
               {waiver && <p className="saved-note" role="status"><CheckCircleFillIcon size={16} aria-hidden="true" />Waived by the owner: {waiver.reason}</p>}
-              {!waiver && check.required && check.status === "UNAVAILABLE" && canWaive && <div className="waiver-form">
+              {!waiver && check.required && check.status === "UNAVAILABLE" && yourTurn && <div className="waiver-form">
                 <label htmlFor={reasonId}>Reason to publish without check {index + 1}</label>
                 <textarea id={reasonId} maxLength={500} rows={2} value={waiverReasons[index] ?? ""}
                   onChange={(event) => setWaiverReasons((reasons) => ({ ...reasons, [index]: event.target.value }))} />
@@ -386,33 +437,50 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
         </div>
       </div>}
 
-      {result && <div className="publish-block">
-        {target && <>
-          <div className="plan-section">
-            <h4>Pull request</h4>
-            <div className="pr-preview">
-              {target.publication && <p className="pr-title"><GitPullRequestDraftIcon size={16} aria-hidden="true" />
-                <RichText text={target.publication.pull_request_title} /></p>}
-              <div className="pr-branches">
-                <span className="id-chip"><GitBranchIcon size={12} aria-hidden="true" /><code>{target.destination.head_branch}</code></span>
-                <ArrowRightIcon size={12} aria-hidden="true" className="tone-muted" />
-                <span className="id-chip"><GitBranchIcon size={12} aria-hidden="true" /><code>{target.destination.base_branch}</code></span>
-                <IdChip label="Commit" value={target.commit_sha} />
-              </div>
-              {target.publication && <>
-                <div className="pr-body"><SimpleMarkdown text={target.publication.pull_request_body} /></div>
-                <details className="check-output">
-                  <summary>Commit message</summary>
-                  <div className="commit-message">
-                    <p className="commit-subject">{target.publication.commit_message.split("\n")[0]}</p>
-                    {target.publication.commit_message.split("\n").slice(1).join("\n").trim() &&
-                      <p className="commit-body">{target.publication.commit_message.split("\n").slice(1).join("\n").trim()}</p>}
-                  </div>
-                </details>
-              </>}
-            </div>
+      {writeError?.kind === "waiver" && writeProblem}
+      {yourTurn && <div className="section-next">
+        <p>Nothing is published until you approve it in the next section.</p>
+        <button className="primary-button generate-button" type="button" onClick={() => {
+          setPublishOpen(true);
+          requestAnimationFrame(() => revealSection("pr"));
+        }}>Continue to the pull request</button>
+      </div>}
+    </RunSection>
+
+    <RunSection id="pr" title="Pull request" tone={publishTone} status={publishStatus}
+      open={publishOpen} onToggle={() => setPublishOpen(!publishOpen)}
+      whenClosed={publication?.status === "draft_opened" && <a className="section-link" href={publication.url}
+        target="_blank" rel="noopener noreferrer">View draft PR #{publication.number} on GitHub<LinkExternalIcon size={16} aria-hidden="true" /></a>}>
+      <div className="publish-block">
+        {target && <div className="pr-preview">
+          {target.publication && <p className="pr-title"><GitPullRequestDraftIcon size={16} aria-hidden="true" />
+            <RichText text={target.publication.pull_request_title} /></p>}
+          <div className="pr-branches">
+            <span className="id-chip"><GitBranchIcon size={12} aria-hidden="true" /><code>{target.destination.head_branch}</code></span>
+            <ArrowRightIcon size={12} aria-hidden="true" className="tone-muted" />
+            <span className="id-chip"><GitBranchIcon size={12} aria-hidden="true" /><code>{target.destination.base_branch}</code></span>
+            <IdChip label="Commit" value={target.commit_sha} />
           </div>
-        </>}
+          {target.publication && <>
+            <div className="pr-body"><SimpleMarkdown text={target.publication.pull_request_body} /></div>
+            <details className="check-output">
+              <summary>Commit message</summary>
+              <div className="commit-message">
+                <p className="commit-subject">{target.publication.commit_message.split("\n")[0]}</p>
+                {target.publication.commit_message.split("\n").slice(1).join("\n").trim() &&
+                  <p className="commit-body">{target.publication.commit_message.split("\n").slice(1).join("\n").trim()}</p>}
+              </div>
+            </details>
+          </>}
+        </div>}
+        {status === "publishing" &&
+          <StageList steps={PUBLICATION_STEPS} current={publication?.status === "branch_pushed" ? "open" : "push"} />}
+        {status === "publishing" && updateError}
+        {publishFailed && <p className="error-box" role="alert">{progress?.message}</p>}
+        {/* After the base branch moved, the same task has to start again on the current branch. */}
+        {progress?.stop_code === "publication_base_moved" && <p className="similar-task">
+          <Link className="repository-check" href={detail && !detail.partial
+            ? similarTaskHref(detail.summary, detail.task_text) : `/runs/${runId}`}>Start a similar task</Link></p>}
         {publication?.status === "branch_pushed" && status !== "publishing" && <p role="status">Branch pushed.</p>}
         {publication?.status === "draft_opened" && <div className="success-card appear">
           <span className="success-icon pop" aria-hidden="true"><CheckCircleFillIcon size={24} /></span>
@@ -425,27 +493,24 @@ export function CandidateResultPanel({ runId }: { runId: string }) {
             View draft PR #{publication.number} on GitHub<LinkExternalIcon size={16} aria-hidden="true" />
           </a>
         </div>}
-        {status === "idle" && !publication && (result.publication_approval ? (
+        {status === "idle" && result && !publication && (result.publication_approval ? (
           <p className="saved-note appear" role="status"><CheckCircleFillIcon size={16} aria-hidden="true" className="pop" />
             Publication approved for result revision {result.publication_approval.result_revision}.</p>
-        ) : target ? <div className="approve-bar">
+        ) : target && <div className="approve-bar">
           <div>
-            <p role="status"><strong>Candidate ready for review.</strong></p>
+            <p role="status"><strong>{hasFailedChecks ? "A check failed. Read the result before approving." : "Ready to publish."}</strong></p>
             <p className="plan-muted">Approving pushes the new branch and opens a draft pull request. Nothing is merged.
               Your repository&apos;s CI then runs this change with the repository&apos;s secrets, so approve only code you have read.</p>
-            {unwaived > 0 && <p className="plan-muted">Waive each required check that could not run before approving publication.</p>}
+            {unwaived > 0 && <p className="plan-muted">Waive each required check that could not run in the result before approving publication.</p>}
             {!publisherAvailable && <p className="plan-muted">No publication worker is running. An approval waits in the queue until one starts.</p>}
           </div>
           <button className="primary-button generate-button" type="button" onClick={() => approvePublication(result)}
             disabled={approving || waiving !== null || unwaived > 0 || Boolean(loadError)}>
             {approving ? <><Spinner />Recording approval…</> : "Approve publication"}
           </button>
-        </div> : <p className="plan-muted">Publication target has not been prepared.</p>)}
-        {approvalError && <div className="error-box">
-          <p role="alert">{approvalError}</p>
-          <button type="button" onClick={tryAgain} disabled={retrying}>{retryLabel("Load the latest result")}</button>
-        </div>}
-      </div>}
-    </section>
-  );
+        </div>)}
+        {writeError?.kind === "approval" && writeProblem}
+      </div>
+    </RunSection>
+  </>;
 }

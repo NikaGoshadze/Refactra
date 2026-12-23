@@ -70,11 +70,9 @@ export const RUN_HISTORY = {
 export const RUN_DETAIL = {
   summary: HISTORY_ITEM,
   task_text: "Extract the cart calculation\ninto a helper.",
-  timeline: [
-    { at: "2026-11-20T01:00:00Z", label: "Run started", link: null },
-    { at: "2026-11-20T01:05:00Z", label: "Plan revision 1 saved", link: null },
-    { at: "2026-11-20T01:30:00Z", label: "Draft PR #7 opened", link: "https://github.com/fixture/example/pull/7" },
-  ],
+  timeline: [{ at: "2026-11-20T01:00:00Z", label: "Run started", link: null }],
+  plan_updates: [{ at: "2026-11-20T01:10:00Z", revision: 1, notes: "Leave the file names alone.",
+    answers: [{ question: "Which callers matter?", answer: "Only checkout." }] }],
 };
 
 /** Choose the fixture repository in the picker and wait for its access check. */
@@ -303,7 +301,8 @@ export const test = base.extend<{}, { authProxy: Proxy }>({
         const authenticated = request.headers.cookie?.includes("refactra_session=fixture-session");
         const status = !authenticated ? 401 : [RUN_PATH, PLAN_PATH, RESULT_PATH].includes(route) ? 200 : 404;
         const body = status === 200
-          ? route === RESULT_PATH ? { ...RESULT, publication_approval: publicationApproved ? PUBLICATION_APPROVAL : null }
+          ? request.url!.endsWith("?progress=true") ? { status: "idle", message: null, result: null }
+            : route === RESULT_PATH ? { ...RESULT, publication_approval: publicationApproved ? PUBLICATION_APPROVAL : null }
             : route === PLAN_PATH ? PLAN : SAVED_RUN
           : { error: { code: status === 401 ? "authentication_required" : "not_found" } };
         response.writeHead(status, {

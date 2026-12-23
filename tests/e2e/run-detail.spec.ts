@@ -1,5 +1,8 @@
-import { PLAN, PLAN_PATH, RUN_DETAIL, RUN_HISTORY, RUN_ID, RUN_PATH, repositoryCard, test, expect } from "../fixtures/auth-proxy";
+import { PLAN, PLAN_PATH, RESULT, RESULT_PATH, RUN_DETAIL, RUN_HISTORY, RUN_ID, RUN_PATH, repositoryCard, test, expect } from "../fixtures/auth-proxy";
 
+const APPROVED = { ...PLAN, approval: { revision: 1 } };
+const DRAFT = { status: "idle", message: null, result: { ...RESULT, publication_approval: { result_revision: 1 },
+  publication: { status: "draft_opened", number: 7, url: "https://github.com/fixture/example/pull/7" } } };
 const TIMELINE = `**${RUN_PATH}/timeline`;
 
 test.beforeEach(async ({ context, page, authProxy }) => {
@@ -18,7 +21,7 @@ test("signed-out visitors are sent to sign in and nothing is requested", async (
   expect(authProxy.calls.some((call) => call.url.startsWith(RUN_PATH))).toBe(false);
 });
 
-test("a run page shows its summary, timeline and saved plan", async ({ page, authProxy }, testInfo) => {
+test("a run page shows its summary, requested changes and saved plan", async ({ page, authProxy }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 1000 });
   await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({ json: PLAN }));
   await page.goto(`${authProxy.origin}/history`);
@@ -34,12 +37,77 @@ test("a run page shows its summary, timeline and saved plan", async ({ page, aut
   expect(Object.fromEntries(similar.searchParams)).toEqual({
     repository: "1001132861", branch: "main", task: RUN_DETAIL.task_text,
   });
-  const timeline = page.getByRole("region", { name: "Timeline" });
-  await expect(timeline.getByRole("listitem")).toHaveCount(3);
-  await expect(timeline.getByRole("link", { name: "Draft PR #7 opened" })).toHaveAttribute("href", "https://github.com/fixture/example/pull/7");
-  // Two plan revisions exist, so the saved plan panel continues the run here.
-  await expect(page.getByRole("region", { name: "Refactoring plan" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Timeline" })).toHaveCount(0);
+  // The plan waits for the owner, so it is open. What they asked for stays with it.
+  const plan = page.getByRole("region", { name: "Plan", exact: true });
+  await expect(plan.getByRole("button", { name: /^Plan/ })).toContainText("you asked for 1 change");
+  for (const text of ["The change you asked for", "On revision 1", "Leave the file names alone.", "Which callers matter?", "Only checkout."]) {
+    await expect(plan.getByText(text)).toBeVisible();
+  }
+  // Nothing to open in the later sections yet.
+  await expect(page.getByRole("button", { name: "Result Starts after you approve the plan" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Pull request Ready after the result" })).toBeDisabled();
   await page.screenshot({ path: testInfo.outputPath("run-detail-desktop.png"), fullPage: true });
+});
+
+test("the summary shows at once and the parts of a run load together", async ({ page, authProxy }) => {
+  const asked: string[] = [];
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => { answer = resolve; });
+  for (const [path, json] of [[`${RUN_PATH}/timeline`, RUN_DETAIL], [PLAN_PATH, APPROVED], [`${RESULT_PATH}?progress=true`, DRAFT]] as const) {
+    await page.route(`**${path}`, async (route) => {
+      asked.push(path);
+      await held;
+      await route.fulfill({ json });
+    });
+  }
+  await page.goto(`${authProxy.origin}/history`);
+  await page.getByRole("link", { name: "Extract the cart calculation" }).first().click();
+  await expect(page).toHaveURL(new RegExp(`/runs/${RUN_ID}$`));
+  // Known from the list, before any part of the run has answered.
+  const run = page.locator("section").filter({ has: page.locator("#run-title") });
+  await expect(run.getByText("fixture/example")).toBeVisible();
+  await expect(run.getByText("into a helper.", { exact: false })).toHaveCount(0);
+  await expect.poll(() => [...asked].sort()).toEqual([`${PLAN_PATH}`, `${RESULT_PATH}?progress=true`, `${RUN_PATH}/timeline`].sort());
+  answer();
+  await expect(run.getByText("into a helper.", { exact: false })).toBeVisible();
+});
+
+test("a finished run opens with closed sections that stay as the owner leaves them", async ({ page, authProxy }, testInfo) => {
+  await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({ json: APPROVED }));
+  await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({ json: DRAFT }));
+  await page.goto(`${authProxy.origin}/runs/${RUN_ID}`);
+  const head = (name: string) => page.getByRole("button", { name: new RegExp(`^${name}`) });
+  await expect(head("Plan")).toContainText("Revision 1 approved");
+  await expect(head("Result")).toContainText("the check passed");
+  await expect(head("Pull request")).toContainText("Draft PR #7 is open");
+  for (const name of ["Plan", "Result", "Pull request"]) await expect(head(name)).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("link", { name: "View draft PR #7 on GitHub" })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("run-closed-desktop.png"), fullPage: true });
+  // Opening one leaves the others alone, and an approved plan is no longer "ready for review".
+  await head("Plan").press("Enter");
+  await head("Result").press("Enter");
+  await expect(head("Plan")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("region", { name: "Plan", exact: true }).getByText("Preserve totals")).toBeVisible();
+  await expect(page.getByText("Ready for review")).toHaveCount(0);
+  await expect(page.getByText("Result revision 1", { exact: false })).toBeVisible();
+  await head("Plan").press("Enter");
+  await expect(head("Plan")).toHaveAttribute("aria-expanded", "false");
+  await expect(head("Result")).toHaveAttribute("aria-expanded", "true");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("run-closed-phone.png"), fullPage: true });
+});
+
+test("feedback typed in a section survives closing it", async ({ page, authProxy }) => {
+  await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({ json: PLAN }));
+  await page.goto(`${authProxy.origin}/runs/${RUN_ID}`);
+  const plan = page.getByRole("region", { name: "Plan", exact: true });
+  await plan.getByLabel("Changes you want").fill("Keep the Python test.");
+  await plan.getByRole("button", { name: /^Plan/ }).click();
+  await expect(plan.getByLabel("Changes you want")).toBeHidden();
+  await plan.getByRole("button", { name: /^Plan/ }).click();
+  await expect(plan.getByLabel("Changes you want")).toHaveValue("Keep the Python test.");
 });
 
 test("an analyzing run keeps checking until its plan is ready", async ({ page, authProxy }) => {
@@ -50,12 +118,18 @@ test("an analyzing run keeps checking until its plan is ready", async ({ page, a
       ? { stage: "analyzing", plan_revisions: 0, pull_request: null }
       : { stage: "plan_ready", plan_revisions: 1, pull_request: null }) },
   } }));
-  await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({ json: PLAN }));
+  await page.route(`**${PLAN_PATH}`, (route) => reads < 2
+    ? route.fulfill({ status: 404, json: { error: { code: "plan_not_found", message: "Plan revision not found." } } })
+    : route.fulfill({ json: PLAN }));
   await page.goto(`${authProxy.origin}/runs/${RUN_ID}`);
   await expect(page.getByText("Analyzing", { exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Refactoring plan" })).toHaveCount(0);
+  const head = page.getByRole("region", { name: "Plan", exact: true }).getByRole("button", { name: /^Plan/ });
+  await expect(head).toContainText("Writing the plan…");
+  await expect(head).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByText("Plan ready for review", { exact: true })).toBeVisible({ timeout: 10000 });
-  await expect(page.getByRole("region", { name: "Refactoring plan" })).toBeVisible();
+  // The new plan is the owner's turn, so its section opens by itself.
+  await expect(head).toContainText("Revision 1 needs your answer");
+  await expect(head).toHaveAttribute("aria-expanded", "true");
 });
 
 test("a failed load can be retried and the page stays usable on mobile", async ({ page, authProxy }) => {
@@ -69,7 +143,7 @@ test("a failed load can be retried and the page stays usable on mobile", async (
   await expect(page.getByRole("alert").filter({ hasText: "Repository access" }))
     .toHaveText("Repository access could not be verified.");
   await page.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByRole("region", { name: "Timeline" })).toBeVisible();
+  await expect(page.locator("#run-title")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 

@@ -10,6 +10,14 @@ async function openRun(page: Page) {
   await page.goto(new URL(`/runs/${RUN_ID}`, page.url()).href);
 }
 
+/** Goes on from the result, as the owner does, and returns the pull request section. */
+async function continueToPullRequest(page: Page) {
+  await page.getByRole("button", { name: "Continue to the pull request" }).click();
+  const section = page.getByRole("region", { name: "Pull request", exact: true });
+  await expect(section.getByRole("button", { name: /^Pull request/ })).toHaveAttribute("aria-expanded", "true");
+  return section;
+}
+
 test.beforeEach(async ({ context, page, authProxy }) => {
   await context.addCookies([{ name: "refactra_session", value: "fixture-session", url: authProxy.origin, httpOnly: true }]);
   await page.route("**/api/v1/capabilities", (route) => route.fulfill({
@@ -80,7 +88,7 @@ test("a missing deletion target shows a saved result without an approval action"
     readiness: { outcome: "unsupported", unsupported_check_ids: [], scope_errors: [] } },
   }));
   await openRun(page);
-  const plan = page.getByRole("region", { name: "Refactoring plan" });
+  const plan = page.getByRole("region", { name: "Plan", exact: true });
   await expect(plan.getByText(summary, { exact: true })).toBeVisible();
   await expect(plan.getByText("No changes proposed.")).toBeVisible();
   await expect(plan.getByText("Unsupported", { exact: true })).toHaveCount(0);
@@ -116,12 +124,14 @@ test("submission retry reuses its key and a failed run shows the backend reason"
 
 test("opens, revises, and approves a saved plan", async ({ page, authProxy }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const plan = page.getByRole("region", { name: "Refactoring plan" });
+  const plan = page.getByRole("region", { name: "Plan", exact: true });
   await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({
     status: 404, json: { error: { code: "plan_pending" } },
   }), { times: 1 });
   await openRun(page);
-  await expect(plan.getByRole("status")).toHaveText("Writing the plan");
+  const planHead = plan.getByRole("button", { name: /^Plan/ });
+  await expect(planHead).toContainText("Writing the plan…");
+  await expect(planHead).toHaveAttribute("aria-expanded", "false");
   await expect(plan.locator("p").filter({ hasText: PLAN.content.summary })).toBeVisible();
   // Long hashes show short, with the full value on hover.
   await expect(plan.getByTitle(PLAN.artifact.sha256)).toBeVisible();
@@ -133,10 +143,10 @@ test("opens, revises, and approves a saved plan", async ({ page, authProxy }) =>
   await expect(plan.getByRole("button", { name: "Approve plan revision 1" })).toBeDisabled();
   await expect(plan.getByText("Extract the cart calculation", { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  const runCalls = authProxy.calls.filter((call) => call.url.startsWith("/api/v1/runs"));
-  expect(runCalls.slice(-2).map(({ method, url }) => [method, url])).toEqual([
-    ["GET", `${RUN_PATH}/timeline`], ["GET", PLAN_PATH],
-  ]);
+  const runCalls = authProxy.calls.filter((call) => call.url.startsWith(RUN_PATH));
+  expect(new Set(runCalls.map(({ method, url }) => `${method} ${url}`))).toEqual(new Set([
+    `GET ${RUN_PATH}/timeline`, `GET ${PLAN_PATH}`, `GET ${RESULT_PATH}?progress=true`,
+  ]));
 
   await expect(plan.getByText("Edit plan", { exact: true })).toHaveCount(0);
   const feedback = plan.getByLabel("Changes you want");
@@ -171,7 +181,7 @@ test("opens, revises, and approves a saved plan", async ({ page, authProxy }) =>
   });
   await answer.fill("Round half to even.");
   await update.click();
-  await expect(plan.getByText("Updating the plan")).toBeVisible();
+  await expect(planHead).toContainText("Updating the plan");
   await expect(update).toBeDisabled();
   await expect(plan.getByRole("button", { name: "Approve plan revision 1" })).toBeDisabled();
   await expect(plan.getByText("Round half to even.", { exact: true })).toBeVisible();
@@ -182,7 +192,7 @@ test("opens, revises, and approves a saved plan", async ({ page, authProxy }) =>
   await expect(approve).toBeEnabled();
   await expect(feedback).toHaveValue("");
   await expect(plan.getByText("Save your edits before approving.")).toHaveCount(0);
-  const result = page.getByRole("region", { name: "Candidate result" });
+  const result = page.getByRole("region", { name: "Result", exact: true });
   const link = "https://github.com/fixture/example/pull/7";
   let phase: "validating" | "preparing" | "review" | "draft" = "validating";
   await page.route(`**${RESULT_PATH}?progress=true`, async (route) => {
@@ -190,7 +200,7 @@ test("opens, revises, and approves a saved plan", async ({ page, authProxy }) =>
       await route.fulfill({ json: { status: phase, message: null, result: null } });
       return;
     }
-    const response = await route.fetch();
+    const response = await route.fetch({ url: route.request().url().split("?")[0] });
     const saved = await response.json();
     const status = phase === "preparing" ? phase : "idle";
     if (phase === "preparing") saved.publication_target = null;
@@ -198,8 +208,10 @@ test("opens, revises, and approves a saved plan", async ({ page, authProxy }) =>
     await route.fulfill({ response, json: { status, message: null, result: saved } });
   });
   await approve.click();
-  await expect(plan.getByText("Approval recorded for revision 2.")).toBeVisible();
-  await expect(plan.getByText("Edit plan", { exact: true })).toHaveCount(0);
+  // Approving closes the plan and shows the work that it started.
+  await expect(planHead).toContainText("Revision 2 approved");
+  await expect(planHead).toHaveAttribute("aria-expanded", "false");
+  await expect(result.getByRole("button", { name: /^Result/ })).toBeFocused();
   const approval = authProxy.calls.findLast((call) => call.method === "POST" && call.url === PLAN_APPROVAL_PATH)!;
   expect(approval.headers.cookie).toBe("refactra_session=fixture-session");
   expect(JSON.parse(approval.body!)).toEqual({
@@ -209,7 +221,7 @@ test("opens, revises, and approves a saved plan", async ({ page, authProxy }) =>
   await expect(result.getByRole("status")).toHaveText("Run the checks in the sandbox");
   phase = "preparing";
   await expect(result.getByRole("status")).toHaveText("Prepare the commit for review", { timeout: 10000 });
-  await expect(result.getByRole("button", { name: "Approve publication" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Continue to the pull request" })).toHaveCount(0);
   phase = "review";
   await expect(result.getByTitle(RESULT.sha256)).toBeVisible();
   await result.getByText("Show output").first().click();
@@ -218,18 +230,27 @@ test("opens, revises, and approves a saved plan", async ({ page, authProxy }) =>
   const diff = result.getByRole("table", { name: "Changes to src/cart.py" });
   await expect(diff.getByText('<strong>cart</strong>', { exact: false })).toBeVisible();
   await expect(diff.locator("strong")).toHaveCount(0);
-  await expect(result.getByTitle(RESULT.publication_target.commit_sha)).toBeVisible({ timeout: 10000 });
-  await expect(result.getByText(RESULT.publication_target.destination.head_branch, { exact: true })).toBeVisible();
-  await expect(result.getByRole("status")).toHaveText("Candidate ready for review.");
-  await result.getByRole("button", { name: "Approve publication" }).click();
-  await expect(result.getByRole("status")).toHaveText("Push the new branch");
+  const pullRequest = await continueToPullRequest(page);
+  await expect(pullRequest.getByTitle(RESULT.publication_target.commit_sha)).toBeVisible();
+  await expect(pullRequest.getByText(RESULT.publication_target.destination.head_branch, { exact: true })).toBeVisible();
+  await expect(pullRequest.getByRole("status")).toHaveText("Ready to publish.");
+  await pullRequest.getByRole("button", { name: "Approve publication" }).click();
+  await expect(pullRequest.getByRole("status")).toHaveText("Push the new branch");
+  // The progress, then the link, take the place of the button: nothing to scroll for.
+  await expect(pullRequest.locator(".stage-card")).toBeInViewport({ ratio: 1 });
   const publication = authProxy.calls.findLast((call) => call.method === "POST" && call.url === PUBLICATION_APPROVAL_PATH)!;
   expect(publication.headers.cookie).toBe("refactra_session=fixture-session");
   expect(JSON.parse(publication.body!)).toEqual({
     result_id: RESULT.id, target_sha256: RESULT.publication_target.sha256,
   });
   phase = "draft";
-  await expect(result.getByRole("link", { name: "View draft PR #7 on GitHub" })).toHaveAttribute("href", link, { timeout: 10000 });
+  const draft = pullRequest.getByRole("link", { name: "View draft PR #7 on GitHub" });
+  await expect(draft).toHaveAttribute("href", link, { timeout: 10000 });
+  await expect(draft).toBeInViewport({ ratio: 1 });
+  // Closed, the section keeps the link in sight.
+  await pullRequest.getByRole("button", { name: /^Pull request/ }).click();
+  await expect(pullRequest.getByText("Draft PR opened.")).toBeHidden();
+  await expect(pullRequest.getByRole("link", { name: "View draft PR #7 on GitHub" })).toHaveAttribute("href", link);
 
   await signOut(page);
   await expect(plan).toHaveCount(0);
@@ -243,15 +264,25 @@ test("a failed check keeps the diff reviewable and publication available", async
     json: { status: "idle", message: null, result: failed },
   }));
   await openRun(page);
-  const result = page.getByRole("region", { name: "Candidate result" });
+  const result = page.getByRole("region", { name: "Result", exact: true });
   await expect(result.getByText("Some checks failed.", { exact: false })).toBeVisible();
   await expect(result.getByText("Failed", { exact: true })).toBeVisible();
   await result.getByText("Show output", { exact: true }).first().click();
   await expect(result.getByText("AssertionError: expected 140, got 90")).toBeVisible();
   await expect(result.getByRole("table", { name: "Changes to src/cart.py" })).toBeVisible();
-  await expect(result.getByRole("button", { name: "Approve publication" })).toBeEnabled();
   await expect(result.getByRole("button", { name: "Waive check 1" })).toHaveCount(0);
   await result.screenshot({ path: testInfo.outputPath("candidate-diff-failed-check-desktop.png") });
+  const pullRequest = await continueToPullRequest(page);
+  await expect(pullRequest.getByText("A check failed. Read the result before approving.")).toBeVisible();
+  await expect(pullRequest.getByRole("button", { name: "Approve publication" })).toBeEnabled();
+  // Closed sections still say so.
+  const heads = [result.getByRole("button", { name: /^Result/ }), pullRequest.getByRole("button", { name: /^Pull request/ })];
+  for (const head of heads) {
+    await head.click();
+    await expect(head).toHaveAttribute("aria-expanded", "false");
+    await expect(head).toContainText("1 of 1 check failed");
+  }
+  await heads[0].click();
   await page.setViewportSize({ width: 390, height: 844 });
   await result.screenshot({ path: testInfo.outputPath("candidate-diff-failed-check-mobile.png") });
 });
@@ -265,12 +296,14 @@ test("an unavailable required check must be waived before publication approval",
     json: { status: "idle", message: null, result: unavailable },
   }));
   await openRun(page);
-  const result = page.getByRole("region", { name: "Candidate result" });
-  const approve = result.getByRole("button", { name: "Approve publication" });
+  const result = page.getByRole("region", { name: "Result", exact: true });
   await expect(result.getByText("Unavailable", { exact: true })).toBeVisible();
+  await expect(result.getByRole("button", { name: /^Result/ })).toContainText("1 of 1 check could not run");
   await expect(result.getByText("Required", { exact: false }).first()).toBeVisible();
+  const pullRequest = await continueToPullRequest(page);
+  const approve = pullRequest.getByRole("button", { name: "Approve publication" });
   await expect(approve).toBeDisabled();
-  await expect(result.getByText("Waive each required check that could not run before approving publication.")).toBeVisible();
+  await expect(pullRequest.getByText("Waive each required check that could not run in the result before approving publication.")).toBeVisible();
   const waive = result.getByRole("button", { name: "Waive check 1" });
   await expect(waive).toBeDisabled();
   await result.getByLabel("Reason to publish without check 1").fill(`  ${reason}  `);
@@ -282,6 +315,7 @@ test("an unavailable required check must be waived before publication approval",
   });
   expect(call.headers["x-refactra-csrf"]).toBe("1");
   await expect(result.getByRole("button", { name: "Waive check 1" })).toHaveCount(0);
+  await expect(result.getByRole("button", { name: /^Result/ })).toContainText("1 of 1 check could not run, 1 waived");
   await expect(approve).toBeEnabled();
 });
 
@@ -294,9 +328,9 @@ test("candidate review explains when no publication worker is running", async ({
     json: { status: "idle", message: null, result: RESULT },
   }));
   await openRun(page);
-  const result = page.getByRole("region", { name: "Candidate result" });
-  await expect(result.getByText("No publication worker is running.", { exact: false })).toBeVisible();
-  await expect(result.getByRole("button", { name: "Approve publication" })).toBeEnabled();
+  const pullRequest = await continueToPullRequest(page);
+  await expect(pullRequest.getByText("No publication worker is running.", { exact: false })).toBeVisible();
+  await expect(pullRequest.getByRole("button", { name: "Approve publication" })).toBeEnabled();
 });
 
 test("the AI-written publication text is shown before approval", async ({ page }) => {
@@ -317,15 +351,15 @@ test("the AI-written publication text is shown before approval", async ({ page }
     json: { status: "idle", message: null, result: withText },
   }));
   await openRun(page);
-  const result = page.getByRole("region", { name: "Candidate result" });
-  await expect(result.getByText("refactra/extract-cart-367dfc44")).toBeVisible();
-  await expect(result.locator(".pr-title")).toHaveText("Extract the cart calculation");
-  await result.getByText("Commit message", { exact: true }).click();
-  await expect(result.getByText("Move it into a helper.", { exact: false })).toBeVisible();
+  const pullRequest = await continueToPullRequest(page);
+  await expect(pullRequest.getByText("refactra/extract-cart-367dfc44")).toBeVisible();
+  await expect(pullRequest.locator(".pr-title")).toHaveText("Extract the cart calculation");
+  await pullRequest.getByText("Commit message", { exact: true }).click();
+  await expect(pullRequest.getByText("Move it into a helper.", { exact: false })).toBeVisible();
   // The description's Markdown is rendered: backticks become code, not literal marks.
-  await expect(result.getByText("Moves the total into", { exact: false })).toBeVisible();
-  await expect(result.locator(".pr-body code", { hasText: "cart_total()" })).toBeVisible();
-  await expect(result.getByRole("button", { name: "Approve publication" })).toBeEnabled();
+  await expect(pullRequest.getByText("Moves the total into", { exact: false })).toBeVisible();
+  await expect(pullRequest.locator(".pr-body code", { hasText: "cart_total()" })).toBeVisible();
+  await expect(pullRequest.getByRole("button", { name: "Approve publication" })).toBeEnabled();
 });
 
 test("candidate polling backs off while progress stays the same", async ({ page }) => {
@@ -337,7 +371,12 @@ test("candidate polling backs off while progress stays the same", async ({ page 
     return route.fulfill({ json: { status: "validating", message: null, result: null } });
   });
   await openRun(page);
-  const result = page.getByRole("region", { name: "Candidate result" });
+  const result = page.getByRole("region", { name: "Result", exact: true });
+  // On arrival a working run stays closed and says what it is doing.
+  const head = result.getByRole("button", { name: /^Result/ });
+  await expect(head).toContainText("Running the checks…");
+  await expect(head).toHaveAttribute("aria-expanded", "false");
+  await head.click();
   await expect(result.getByRole("status")).toHaveText("Run the checks in the sandbox");
   for (let second = 0; second < 60; second += 1) {
     await page.clock.runFor(1000);
@@ -378,19 +417,19 @@ test("a failed progress update recovers by itself and a failed first load can be
       ? { status: "validating", message: null, result: null }
       : { status: "idle", message: null, result: RESULT } }));
   await openRun(page);
-  const result = page.getByRole("region", { name: "Candidate result" });
+  const result = page.getByRole("region", { name: "Result", exact: true });
   await expect(result.getByRole("alert")).toHaveText("Repository access could not be verified.");
   reply = "validating";
   await result.getByRole("button", { name: "Try again" }).click();
   await expect(result.getByRole("status")).toHaveText("Run the checks in the sandbox");
   await expect(result.getByRole("alert")).toHaveCount(0);
-  // Nothing to press while a run is in progress.
-  await expect(result.getByRole("button")).toHaveCount(0);
+  // Nothing to press while a run is in progress, except to close the section.
+  await expect(result.getByRole("button")).toHaveCount(1);
   reply = "error";
   await expect(result.getByRole("alert")).toBeVisible({ timeout: 10000 });
   await expect(result.getByRole("status")).toHaveText("Run the checks in the sandbox");
   reply = "review";
-  await expect(result.getByRole("button", { name: "Approve publication" })).toBeEnabled({ timeout: 15000 });
+  await expect(result.getByRole("button", { name: "Continue to the pull request" })).toBeVisible({ timeout: 15000 });
   await expect(result.getByRole("alert")).toHaveCount(0);
 });
 
@@ -404,13 +443,16 @@ test("a publication conflict offers the latest result", async ({ page }) => {
     status: 409, json: { error: { message: "The publication target changed. Refresh the saved result." } },
   }));
   await openRun(page);
-  const result = page.getByRole("region", { name: "Candidate result" });
-  await result.getByRole("button", { name: "Approve publication" }).click();
-  await expect(result.getByRole("alert")).toHaveText("The publication target changed. Refresh the saved result.");
+  const result = page.getByRole("region", { name: "Result", exact: true });
+  const pullRequest = await continueToPullRequest(page);
+  await pullRequest.getByRole("button", { name: "Approve publication" }).click();
+  await expect(pullRequest.getByRole("alert")).toHaveText("The publication target changed. Refresh the saved result.");
+  // A new result has to be read again, so its section opens even if it was closed.
+  await result.getByRole("button", { name: /^Result/ }).click();
   current = { ...RESULT, revision: 2 };
-  await result.getByRole("button", { name: "Load the latest result" }).click();
+  await pullRequest.getByRole("button", { name: "Load the latest result" }).click();
   await expect(result.getByText("Result revision 2", { exact: false })).toBeVisible();
-  await expect(result.getByRole("alert")).toHaveCount(0);
+  await expect(pullRequest.getByRole("alert")).toHaveCount(0);
 });
 
 test("a queued run and a queued candidate say how many runs are ahead", async ({ page }, testInfo) => {
@@ -431,8 +473,11 @@ test("a queued run and a queued candidate say how many runs are ahead", async ({
     json: { status: "queued", message: null, result: null, runs_ahead: 1 },
   }));
   await openRun(page);
-  const result = page.getByRole("region", { name: "Candidate result" });
-  await expect(result.getByText("1 run is ahead of yours in the queue.")).toBeVisible();
+  const result = page.getByRole("region", { name: "Result", exact: true });
+  const head = result.getByRole("button", { name: /^Result/ });
+  await expect(head).toContainText("1 run is ahead of yours in the queue.");
+  await head.click();
+  await expect(result.locator(".queue-note")).toHaveText("1 run is ahead of yours in the queue.");
   await page.screenshot({ path: testInfo.outputPath("queued-candidate.png"), fullPage: true });
 });
 
@@ -447,11 +492,11 @@ test("a moved base branch explains itself and offers a similar task", async ({ p
     json: { ...RUN_DETAIL, summary: { ...RUN_DETAIL.summary, base_branch: "feature/cart" }, task_text: "Review cart" },
   }));
   await openRun(page);
-  const result = page.getByRole("region", { name: "Candidate result" });
-  await expect(result.getByRole("alert")).toHaveText(moved);
-  const link = result.getByRole("link", { name: "Start a similar task" });
+  const pullRequest = page.getByRole("region", { name: "Pull request", exact: true });
+  await expect(pullRequest.getByRole("alert")).toHaveText(moved);
+  const link = pullRequest.getByRole("link", { name: "Start a similar task" });
   await expect(link).toHaveAttribute("href", `/?repository=${REPOSITORY_ID}&branch=feature%2Fcart&task=Review+cart`);
-  await result.screenshot({ path: testInfo.outputPath("moved-base.png") });
+  await pullRequest.screenshot({ path: testInfo.outputPath("moved-base.png") });
 });
 
 test("shows a worker failure when reopening an approved run", async ({ page }) => {
@@ -462,9 +507,9 @@ test("shows a worker failure when reopening an approved run", async ({ page }) =
     json: { status: "failed", message: "Candidate validation failed.", result: null },
   }));
   await openRun(page);
-  const result = page.getByRole("region", { name: "Candidate result" });
+  const result = page.getByRole("region", { name: "Result", exact: true });
   await expect(result.getByRole("alert")).toHaveText("Candidate validation failed.");
-  await expect(result.getByRole("button", { name: "Approve publication" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Continue to the pull request" })).toHaveCount(0);
 });
 
 test("a refused submission explains that failed runs count toward the daily limit", async ({ page }, testInfo) => {
@@ -553,7 +598,7 @@ test("candidate review points out added lines that reach the network, run comman
   await expect(items.nth(2)).toContainText("Network access");
   await expect(items.nth(2)).toContainText("Runs commands");
   await expect(notice).not.toContainText("def test_total");
-  await expect(page.getByText("so approve only code you have read")).toBeVisible();
+  await expect((await continueToPullRequest(page)).getByText("so approve only code you have read")).toBeVisible();
   await notice.screenshot({ path: testInfo.outputPath("risky-lines-desktop.png") });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

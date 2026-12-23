@@ -2,7 +2,7 @@
 
 import { GitBranchIcon, LightBulbIcon, SparkleFillIcon } from "@primer/octicons-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { SavedPlanPanel } from "@/components/saved-plan-panel";
+import { StartedRun } from "@/components/run-detail";
 import { IdChip, queueNote, Working } from "@/components/working";
 import { request } from "@/lib/api";
 import { nextUnchanged, pollDelay } from "@/lib/polling";
@@ -213,7 +213,7 @@ export function AnalysisRunPanel({
           </button>
         </div>}
         {run?.stop_reason && <p className="error-box" role="alert">{run.stop_reason.message}</p>}
-        {run?.status === "NEEDS_HUMAN_REVIEW" && <SavedPlanPanel key={runId} runId={runId} />}
+        {run?.status === "NEEDS_HUMAN_REVIEW" && <StartedRun key={runId} runId={runId} />}
       </>}
     </section>
   );

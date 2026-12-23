@@ -27,6 +27,7 @@ export function RunTitle({ runId, title, fallback, onRenamed }: {
       });
       onRenamed(saved.title);
       forget("recent:"); // The workspace sidebar would otherwise show the old title first.
+      forget("run:"); // So would this page when it is opened again.
       setEditing(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not rename the run.");

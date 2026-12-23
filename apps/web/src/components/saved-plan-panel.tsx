@@ -3,8 +3,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, request } from "@/lib/api";
 import { nextUnchanged, pollDelay } from "@/lib/polling";
-import { CandidateResultPanel } from "./candidate-result-panel";
-import { CheckCircleFillIcon } from "@primer/octicons-react";
+import { CandidateSections } from "./candidate-result-panel";
+import { CommentDiscussionIcon } from "@primer/octicons-react";
+import type { Detail, PlanUpdate } from "@/components/run-detail";
+import { formatDate } from "@/components/run-history";
+import { RunSection, revealSection, useRunMoved, useSection, type SectionTone } from "@/components/run-section";
 import { ActionLabel, FilePath, RichText } from "@/components/rich-text";
 import { IdChip, Spinner, Working } from "@/components/working";
 
@@ -44,7 +47,25 @@ function PlanNotes({ title, entries }: { title: string; entries: string[] }) {
   );
 }
 
-export function SavedPlanPanel({ runId }: { runId: string }) {
+/** What the owner asked for before each new revision, so it stays in view after the plan changes. */
+function PlanUpdates({ updates }: { updates: PlanUpdate[] }) {
+  return (
+    <div className="asked">
+      <h4><CommentDiscussionIcon size={16} aria-hidden="true" />
+        {updates.length === 1 ? "The change you asked for" : "Changes you asked for"}</h4>
+      <ul>{updates.map((update, index) => <li key={index}>
+        <p className="plan-muted">On revision {update.revision} · {formatDate(update.at)}</p>
+        {update.notes && <p>{update.notes}</p>}
+        {update.answers.map(({ question, answer }) => <div key={question}>
+          <p className="plan-muted">{question}</p><p>{answer}</p>
+        </div>)}
+      </li>)}</ul>
+    </div>
+  );
+}
+
+/** The run in three sections that open on demand: the plan, the result, and the pull request. */
+export function SavedPlanPanel({ runId, detail }: { runId: string; detail: Detail | null }) {
   const [state, setState] = useState<PlanState>({ status: "idle" });
   const [writing, setWriting] = useState<PlanWrite | null>(null);
   const [writeError, setWriteError] = useState<{ kind: PlanWrite; message: string } | null>(null);
@@ -58,6 +79,7 @@ export function SavedPlanPanel({ runId }: { runId: string }) {
     ...(plan.readiness.scope_errors ?? []),
   ] : [];
   const canApprove = plan?.approval === null && !revising && blockers.length === 0;
+  const [approvedHere, setApprovedHere] = useState(false);
 
   const loadPlan = useCallback(async (background = false) => {
     if (pending.current) return;
@@ -100,6 +122,10 @@ export function SavedPlanPanel({ runId }: { runId: string }) {
     return () => window.clearTimeout(timer);
   }, [loadPlan, revising, state]);
 
+  // An approved plan never changes. Until then the run may move on elsewhere, or save its first plan.
+  useRunMoved(detail, () => { if (!plan?.approval) void loadPlan(true); });
+  useEffect(() => { if (approvedHere) revealSection("result"); }, [approvedHere]);
+
   async function writePlan(kind: PlanWrite, reviewedPlan: SavedPlan, body: object) {
     if (pending.current) return;
     const controller = new AbortController();
@@ -119,6 +145,10 @@ export function SavedPlanPanel({ runId }: { runId: string }) {
         : await request<SavedPlan>(path, options);
       if (!controller.signal.aborted) {
         setState({ status: "loaded", plan: saved });
+        if (kind === "approval") {
+          setOpen(false);
+          setApprovedHere(true);
+        }
       }
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -151,21 +181,37 @@ export function SavedPlanPanel({ runId }: { runId: string }) {
     void writePlan("approval", plan, { plan_id: id, revision, sha256 });
   }
 
-  return (
-    <section className="saved-plan" aria-labelledby="saved-plan-title">
-      <h3 id="saved-plan-title">Refactoring plan</h3>
-      {(state.status === "missing" || state.status === "error") &&
-        <button className="repository-check" type="button" onClick={() => void loadPlan()}>Retry plan lookup</button>}
-      {(state.status === "idle" || state.status === "loading" || state.status === "pending") &&
-        <Working title="Writing the plan" detail="Turning the analysis into steps, checks and the files to change." />}
-      {state.status === "missing" && <p role="status">No plan has been saved for this run yet.</p>}
-      {state.status === "error" && <p className="error-box" role="alert">{state.message}</p>}
+  const loading = state.status === "idle" || state.status === "loading"
+    || (state.status === "missing" && (!detail || detail.partial));
+  const preparing = state.status === "pending" || (state.status === "missing" && detail?.summary.stage === "analyzing");
+  const updates = detail?.plan_updates ?? [];
+  const [tone, status] = ((): [SectionTone, string] => {
+    if (!plan) return loading ? ["busy", "Loading…"] : preparing ? ["busy", "Writing the plan…"]
+      : ["warn", state.status === "missing" ? "No plan was saved" : "Could not load the plan"];
+    const name = `Revision ${plan.artifact.revision}`;
+    if (plan.approval) return ["ok", `${name} approved`];
+    if (revising) return ["busy", "Updating the plan"];
+    if (plan.feedback_status === "failed") return ["warn", `${name} could not be updated`];
+    if (plan.content.blocking_questions.length) return ["turn", `${name} needs your answer`];
+    if (!plan.content.changes.length) return ["warn", `${name} proposes no changes`];
+    return ["turn", blockers.length ? `${name} cannot be approved yet` : `${name} is waiting for your approval`];
+  })();
+  const yourTurn = plan?.approval === null && !revising;
+  const [open, setOpen] = useSection(yourTurn ? `revision ${plan.artifact.revision}` : tone === "warn" ? "problem" : null);
+
+  return <>
+    <RunSection id="plan" title="Plan" tone={tone} yourTurn={yourTurn} open={open} onToggle={() => setOpen(!open)}
+      status={plan && updates.length ? `${status} · you asked for ${updates.length === 1 ? "1 change" : `${updates.length} changes`}` : status}>
+      {loading && <div className="skeleton-list" aria-hidden="true"><span /><span /></div>}
+      {preparing && <Working title="Writing the plan" detail="Turning the analysis into steps, checks and the files to change." />}
+      {!plan && tone === "warn" && <>
+        {state.status === "error" ? <p className="error-box" role="alert">{state.message}</p>
+          : <p role="status">No plan has been saved for this run yet.</p>}
+        <button className="repository-check" type="button" onClick={() => void loadPlan()}>Retry plan lookup</button>
+      </>}
       {plan && <>
+        {updates.length > 0 && <PlanUpdates updates={updates} />}
         <PlanReview plan={plan} />
-        {plan.approval &&
-          <p className="saved-note appear" role="status"><CheckCircleFillIcon size={16} aria-hidden="true" className="pop" />
-            Approval recorded for revision {plan.approval.revision}.</p>
-        }
         {plan.approval === null && <div className="saved-run">
           <form key={plan.artifact.id} onSubmit={sendFeedback}>
             <fieldset disabled={writing !== null || revising}>
@@ -182,33 +228,34 @@ export function SavedPlanPanel({ runId }: { runId: string }) {
           {plan.feedback_status === "failed" && <p role="alert">The worker could not update the plan. Revise your feedback and try again.</p>}
           {plan.feedback_status === "unchanged" && <p role="status">The worker returned the same plan.</p>}
           {writeError?.kind === "feedback" && <p role="alert">{writeError.message}</p>}
-          {plan.content.changes.length > 0 && <>
+          {writeError?.kind === "approval" && <p className="error-box" role="alert">{writeError.message}</p>}
+          {plan.content.changes.length > 0 && <div className="approve-bar">
             <div id="plan-approval-hint">
               {revising ? <p>Wait for the updated plan before approving.</p> : blockers.length > 0
                 ? <ul>{blockers.map((reason) => <li key={reason}>{reason}</li>)}</ul>
                 : <p>Approval locks this saved revision.</p>}
             </div>
-            {writeError?.kind === "approval" && <p className="error-box" role="alert">{writeError.message}</p>}
-            <button className="repository-check" type="button" onClick={approvePlan}
+            <button className="primary-button generate-button" type="button" onClick={approvePlan}
               aria-describedby="plan-approval-hint" disabled={!canApprove || writing !== null}>
               {writing === "approval" ? <><Spinner />Recording approval…</> : `Approve plan revision ${plan.artifact.revision}`}
             </button>
-          </>}
+          </div>}
         </div>}
-        {plan.approval && <CandidateResultPanel runId={runId} />}
       </>}
-    </section>
-  );
+    </RunSection>
+    <CandidateSections runId={runId} detail={detail} approvedHere={approvedHere}
+      approved={plan ? plan.approval !== null : loading ? null : false} />
+  </>;
 }
 
-function PlanReview({ plan: { artifact, content, readiness } }: { plan: SavedPlan }) {
+function PlanReview({ plan: { artifact, approval, content, readiness } }: { plan: SavedPlan }) {
   const outcome = { ready: "Ready for review", needs_clarification: "Needs clarification", unsupported: "Unsupported" };
   const tone = { ready: "label-success", needs_clarification: "label-attention", unsupported: "label-danger" };
   // Keyed by revision so each new plan revision slides in.
   return (
     <div className="plan-review appear" key={artifact.revision}>
       <div className="plan-meta">
-        {readiness.outcome && (readiness.outcome !== "unsupported" || content.changes.length > 0) &&
+        {!approval && readiness.outcome && (readiness.outcome !== "unsupported" || content.changes.length > 0) &&
           <span className={`label ${tone[readiness.outcome]}`}>{outcome[readiness.outcome]}</span>}
         <span className="plan-revision" aria-live="polite">Revision {artifact.revision}</span>
         <IdChip label="SHA-256" value={artifact.sha256} />
