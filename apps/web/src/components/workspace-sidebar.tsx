@@ -4,7 +4,7 @@ import { ArrowRightIcon, HistoryIcon } from "@primer/octicons-react";
 import Link from "next/link";
 import { useState } from "react";
 import { RichText } from "@/components/rich-text";
-import { MOVING, STAGE_LABELS, STAGE_TONE, ago, type RunSummary } from "@/components/run-history";
+import { MOVING, STAGE_LABELS, STAGE_TONE, ago, rememberRuns, type RunSummary } from "@/components/run-history";
 import { request } from "@/lib/api";
 import { cached, remember } from "@/lib/cache";
 import { useLiveRuns } from "@/lib/live-runs";
@@ -64,7 +64,7 @@ export function WorkspaceSidebar({ userId }: { userId: number }) {
     // Wait for both: new runs can restart the checks, which cancels a request still on its way.
     const [page] = await Promise.all([request<{ runs: RunSummary[] }>("runs?limit=3", { signal: either }), spent]);
     if (signal.aborted) return;
-    setRuns(remember(`recent:${userId}`, page.runs));
+    setRuns(remember(`recent:${userId}`, rememberRuns(userId, page.runs)));
     setLoaded(true);
   });
 

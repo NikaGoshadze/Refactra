@@ -1,71 +1,78 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { RichText } from "@/components/rich-text";
 import { RunTitle } from "@/components/run-title";
 import { IdChip } from "@/components/working";
-import { MOVING, STAGE_LABELS, STAGE_TONE, formatDate, type RunSummary } from "@/components/run-history";
+import { MOVING, STAGE_LABELS, STAGE_TONE, formatDate, knownRun, type RunSummary } from "@/components/run-history";
 import { SavedPlanPanel } from "@/components/saved-plan-panel";
 import { useSession } from "@/components/site-shell";
-import { accessNotice, request } from "@/lib/api";
+import { ApiError, accessNotice, request } from "@/lib/api";
+import { useLiveRuns } from "@/lib/live-runs";
 import { similarTaskHref } from "@/lib/similar-task";
-import { nextUnchanged, pollDelay } from "@/lib/polling";
 
-type Detail = {
-  summary: RunSummary;
-  task_text: string;
-  timeline: { at: string; label: string; link: string | null }[];
+export type PlanUpdate = { at: string; revision: number; notes: string; answers: { question: string; answer: string }[] };
+export type Detail = {
+  summary: RunSummary; task_text: string; plan_updates?: PlanUpdate[];
+  // Taken from a list this tab already loaded, to show while the run itself loads.
+  partial?: boolean;
 };
+// The run is gone or this account may no longer see it, unlike a check that merely failed.
+const CLOSED = ["not_found", "authentication_required"];
 
-function RunDetailBody({ runId }: { runId: string }) {
-  const [detail, setDetail] = useState<Detail | null>(null);
+/** A run's summary, task and requested plan updates, kept current while the run moves and after each change here. */
+function useRunDetail(runId: string, { known, keepTrying = false }: { known?: RunSummary; keepTrying?: boolean }) {
+  const [detail, setDetail] = useState<Detail | null>(
+    known ? { summary: known, task_text: known.task_summary, partial: true } : null);
   const [error, setError] = useState<string | null>(null);
-  const [retry, setRetry] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    let previous: string | null = null;
-    let unchanged = 0;
-    async function load() {
-      try {
-        // Rechecks repository access, so allow for the proxy's 60-second limit.
-        const value = await request<Detail>(`runs/${runId}/timeline`, {
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65000)]),
-        });
-        if (controller.signal.aborted) return;
-        setDetail(value);
-        const signature = JSON.stringify(value);
-        unchanged = nextUnchanged(previous, signature, unchanged);
-        previous = signature;
-        if (MOVING.includes(value.summary.stage)) timer = setTimeout(load, pollDelay(5000, unchanged));
-      } catch (reason) {
-        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not load this run.");
-      }
+  const loaded = detail && !detail.partial;
+  useLiveRuns(error ? "off" : !loaded ? "due" : MOVING.includes(detail.summary.stage) ? "moving" : "still", async (signal) => {
+    try {
+      // Rechecks repository access, so allow for the proxy's 60-second limit.
+      const value = await request<Detail>(`runs/${runId}/timeline`, { signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]) });
+      if (!signal.aborted) setDetail(value);
+    } catch (reason) {
+      const closed = reason instanceof ApiError && CLOSED.includes(reason.code ?? "");
+      // Once the run is on screen, a failed check is simply tried again.
+      if (!signal.aborted && !keepTrying && (closed || !loaded)) setError(reason instanceof Error ? reason.message : "Could not load this run.");
+      throw reason;
     }
-    void load();
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [runId, retry]);
+  });
+  return { detail, setDetail, error, retry: () => setError(null) };
+}
+
+/** The plan, result and pull request of a run started on this page. */
+export function StartedRun({ runId }: { runId: string }) {
+  return <SavedPlanPanel runId={runId} detail={useRunDetail(runId, { keepTrying: true }).detail} />;
+}
+
+function RunDetailBody({ runId, userId }: { runId: string; userId: number }) {
+  const { detail, setDetail, error, retry } = useRunDetail(runId, { known: knownRun(userId, runId) });
 
   if (error) return <div className="error-box">
     <p role="alert">{error}</p>
-    <button type="button" onClick={() => { setError(null); setRetry((value) => value + 1); }}>Retry</button>
+    <button type="button" onClick={retry}>Retry</button>
   </div>;
-  if (!detail) return <section className="repository-card">
-    <p className="sr-only" role="status">Loading this run…</p>
-    <div className="skeleton-list run-skeleton" aria-hidden="true"><span /><span /><span /><span /></div>
-  </section>;
-  const live = MOVING.includes(detail.summary.stage);
-  const { summary } = detail;
-  // The plan panel continues through approval, the candidate and publication.
-  const hasPlan = summary.plan_revisions > 0;
-
+  // The sections load alongside the summary. A run that stopped before it had a plan has nothing to show in them.
+  const stopped = detail?.summary.stage === "failed" && detail.summary.plan_revisions === 0;
   return <>
+    {detail ? <RunSummaryCard detail={detail}
+      onRenamed={(title) => setDetail((current) => current && { ...current, summary: { ...current.summary, title } })} />
+      : <section className="repository-card">
+        <p className="sr-only" role="status">Loading this run…</p>
+        <div className="skeleton-list run-skeleton" aria-hidden="true"><span /><span /><span /><span /></div>
+      </section>}
+    {!stopped && <SavedPlanPanel runId={runId} detail={detail} />}
+  </>;
+}
+
+function RunSummaryCard({ detail, onRenamed }: { detail: Detail; onRenamed: (title: string) => void }) {
+  const { summary } = detail;
+  return (
     <section className="repository-card appear" aria-labelledby="run-title">
       <p className="history-repository">{summary.repository_full_name ?? `Repository ${summary.repository_id}`}</p>
-      <RunTitle runId={summary.run_id} title={summary.title ?? null} fallback={detail.task_text}
-        onRenamed={(title) => setDetail((current) => current && { ...current, summary: { ...current.summary, title } })} />
+      <RunTitle runId={summary.run_id} title={summary.title ?? null} fallback={detail.task_text} onRenamed={onRenamed} />
       {summary.title && <p className="run-task"><span className="run-task-label">Task</span><RichText text={detail.task_text} /></p>}
       <p className="run-stage"><span className={`label ${STAGE_TONE[summary.stage] ?? ""}`}>{STAGE_LABELS[summary.stage]}</span>
         {summary.stop_reason && <span className="history-stop"><RichText text={summary.stop_reason} /></span>}
@@ -79,54 +86,9 @@ function RunDetailBody({ runId }: { runId: string }) {
         <div><dt>Run ID</dt><dd><IdChip label="Run" value={summary.run_id} length={8} /></dd></div>
       </dl>
       <p className="run-actions">
-        <Link href={similarTaskHref(summary, detail.task_text)}>Start a similar task</Link>
+        <Link href={similarTaskHref(summary, detail.task_text)} inert={detail.partial}>Start a similar task</Link>
         <Link href="/history">Back to history</Link>
       </p>
-    </section>
-    <Timeline entries={detail.timeline} live={live} />
-    {hasPlan && <section className="repository-card analysis-card" aria-label="Continue this run">
-      <SavedPlanPanel runId={runId} />
-    </section>}
-  </>;
-}
-
-// Routine steps that rarely matter to the reader; "Show all steps" reveals them.
-const ROUTINE = new Set([
-  "Repository snapshot prepared",
-  "Analysis started",
-  "Analysis finished",
-  "Ready for publication review",
-  "Branch pushed to GitHub",
-]);
-const shortTime = (value: string) => new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-const shortDay = (value: string) => new Date(value).toLocaleDateString([], { day: "numeric", month: "short" });
-
-function Timeline({ entries, live }: { entries: Detail["timeline"]; live: boolean }) {
-  const [all, setAll] = useState(false);
-  const last = entries.length - 1;
-  const shown = entries.filter((entry, index) => all || index === last || !ROUTINE.has(entry.label));
-  const hidden = entries.length - shown.length;
-  return (
-    <section className="repository-card" aria-labelledby="timeline-title">
-      <div className="side-heading">
-        <h2 id="timeline-title">Timeline</h2>
-        {entries[0] && <span className="plan-revision">{shortDay(entries[0].at)}</span>}
-      </div>
-      <ol className="run-timeline">
-        {shown.map((entry, index) => {
-          const latest = entry === entries[last];
-          return <li key={index} className={live && latest ? "timeline-live" : undefined}>
-            {live && latest && <span className="live-dot" aria-hidden="true" />}
-            <time dateTime={entry.at} title={formatDate(entry.at)}>{shortTime(entry.at)}</time>{" "}
-            {entry.link
-              ? <a href={entry.link} target="_blank" rel="noopener noreferrer">{entry.label}</a>
-              : entry.label}
-          </li>;
-        })}
-      </ol>
-      {(hidden > 0 || all) && <button type="button" className="text-button" onClick={() => setAll((value) => !value)}>
-        {all ? "Show fewer steps" : `Show all steps (${hidden} more)`}
-      </button>}
     </section>
   );
 }
@@ -136,7 +98,8 @@ export function RunDetail({ runId }: { runId: string }) {
   const notice = accessNotice(session);
   return <>
     {notice ? <p className="repository-state" role="status">{notice}</p>
-      : session?.authenticated ? <RunDetailBody key={session.user.user_id} runId={runId} />
+      : session?.authenticated ? <RunDetailBody key={`${session.user.user_id} ${runId}`}
+        runId={runId} userId={session.user.user_id} />
       : session ? <p className="repository-state" role="status">Sign in with GitHub to see this run.</p> : null}
   </>;
 }

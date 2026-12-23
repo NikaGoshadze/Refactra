@@ -39,6 +39,14 @@ export const STAGE_TONE: Partial<Record<Stage, string>> = {
   published: "label-success", failed: "label-danger", plan_ready: "label-attention", ready_to_publish: "label-attention",
 };
 
+const runKey = (userId: number, runId: string) => `run:${userId}:${runId}`;
+/** A run from a list this tab loaded, so its page can show the summary while the rest loads. */
+export const knownRun = (userId: number, runId: string) => cached<RunSummary>(runKey(userId, runId));
+export function rememberRuns(userId: number, runs: RunSummary[]) {
+  for (const run of runs) remember(runKey(userId, run.run_id), run);
+  return runs;
+}
+
 export function ago(value: string) {
   const minutes = Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 60000));
   if (minutes < 1) return "just now";
@@ -254,6 +262,7 @@ function HistoryList({ userId }: { userId: number }) {
       .then((page) => {
         if (controller.signal.aborted) return;
         if (!pagination) remember(listKey(userId, filters), page);
+        rememberRuns(userId, page.runs);
         setRuns((current) => (pagination ? [...current, ...page.runs] : page.runs));
         setCursor(page.next_cursor);
         setLoadedFilters(filters);
@@ -277,7 +286,7 @@ function HistoryList({ userId }: { userId: number }) {
     });
     if (signal.aborted) return;
     if (limit === PAGE_SIZE) remember(listKey(userId, filters), page);
-    setRuns(page.runs);
+    setRuns(rememberRuns(userId, page.runs));
     setCursor(page.next_cursor);
     setLoadedFilters(filters);
     setError(null);

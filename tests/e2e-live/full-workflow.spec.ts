@@ -75,21 +75,22 @@ async function analyseAndApprovePlan(page: Page, outcome: Outcome) {
   outcome.runId = receipt.run_id;
   outcome.baseSha = receipt.base_sha;
 
-  const plan = page.getByRole("region", { name: "Refactoring plan" });
+  const plan = page.getByRole("region", { name: "Plan", exact: true });
   const approve = plan.getByRole("button", { name: /^Approve plan revision \d+$/ });
   await waitFor(page, approve, [analysis.getByText("Analysis failed"), analysis.getByRole("alert")],
     10 * 60_000);
   await expect(approve, "The plan has blockers; see the trace.").toBeEnabled({ timeout: 30_000 });
   await approve.click();
-  await expect(plan.getByText(/Approval recorded for revision \d+\./)).toBeVisible({ timeout: 60_000 });
+  await expect(plan.getByText(/Revision \d+ approved/)).toBeVisible({ timeout: 60_000 });
 }
 
 async function validateAndPublish(page: Page, outcome: Outcome) {
-  const result = page.getByRole("region", { name: "Candidate result" });
-  const failure = result.locator(".error-box");
+  const result = page.getByRole("region", { name: "Result", exact: true });
+  const pullRequest = page.getByRole("region", { name: "Pull request", exact: true });
+  const next = result.getByRole("button", { name: "Continue to the pull request" });
 
   await test.step("candidate generation and validation", async () => {
-    await waitFor(page, result.getByText("Candidate ready for review."), [failure], 20 * 60_000);
+    await waitFor(page, next, [result.locator(".error-box")], 20 * 60_000);
     const waive = result.getByRole("button", { name: /^Waive check \d+$/ });
     outcome.waivedChecks = await waive.count();
     if (outcome.waivedChecks && !allowWaivers) {
@@ -105,9 +106,10 @@ async function validateAndPublish(page: Page, outcome: Outcome) {
   });
 
   await test.step("publication", async () => {
-    await result.getByRole("button", { name: "Approve publication" }).click();
-    const link = result.getByRole("link", { name: /^View draft PR #\d+ on GitHub$/ });
-    await waitFor(page, link, [failure], 10 * 60_000);
+    await next.click();
+    await pullRequest.getByRole("button", { name: "Approve publication" }).click();
+    const link = pullRequest.getByRole("link", { name: /^View draft PR #\d+ on GitHub$/ });
+    await waitFor(page, link, [pullRequest.locator(".error-box")], 10 * 60_000);
     outcome.pullRequestUrl = await link.getAttribute("href");
   });
 }
