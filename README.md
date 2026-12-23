@@ -4,7 +4,7 @@ Refactra helps you turn a small refactoring task into a GitHub draft pull reques
 
 ## How it works
 
-1. **Sign in with GitHub.** On phones, the sign-in card sits below the headline, followed by a two-row walkthrough. Drag the comparison left for the red before version or right for the green after version. If you haven't been invited yet, you'll see the waitlist.
+1. **Sign in with GitHub.** Agree to the privacy and data terms first. Their link opens the text on the same page, and this browser remembers your agreement until the terms change. On phones, the sign-in card sits below the headline, followed by a two-row walkthrough. Drag the comparison left for the red before version or right for the green after version. If you haven't been invited yet, you'll see the waitlist.
 2. **Choose a repository and branch.** If needed, install the Refactra GitHub App on a repository you can write to.
 3. **Describe the change.** Say what to refactor and what behavior to preserve, then select **Generate plan**.
 4. **Review the plan.** Check which files Refactra proposes to change and how it will verify the work. Request changes if needed, then approve the plan revision.
@@ -72,7 +72,7 @@ Automated tests simulate GitHub responses. Verify real sign-in manually once: au
 
 ### Privacy and account deletion
 
-The Privacy page describes stored data and sharing. Account deletion clears saved run content, queued work, sessions, GitHub tokens, and invite or waitlist entries. For accounts previously removed by an owner, Refactra keeps a minimal access record to enforce that decision. Existing GitHub branches, pull requests, and App installations are managed separately on GitHub.
+The Privacy page describes stored data and sharing. Signing in requires agreeing to the same text on the sign-in page. The agreement is kept in the `refactra_agreed` cookie, not on the server. When the meaning of the text changes, update `PRIVACY_VERSION` in `apps/web/src/components/privacy-text.tsx` so everyone is asked again. Account deletion clears saved run content, queued work, sessions, GitHub tokens, and invite or waitlist entries. For accounts previously removed by an owner, Refactra keeps a minimal access record to enforce that decision. Existing GitHub branches, pull requests, and App installations are managed separately on GitHub.
 
 ### Waitlist invitation email
 

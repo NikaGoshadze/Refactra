@@ -1,4 +1,4 @@
-import { test, expect } from "../fixtures/auth-proxy";
+import { test, expect, AGREED } from "../fixtures/auth-proxy";
 
 test.beforeEach(async ({ page, authProxy }) => {
   authProxy.calls.length = 0;
@@ -23,7 +23,6 @@ test("the sign-in page shows an example before and after and a GitHub-only card"
   await expect(example.locator(".wipe-results span")).toHaveText(["Plan approved", "6 checks passed in the sandbox", "Draft pull request ready"]);
   // No sample project, file or pull request from a real run appears on the public page.
   await expect(page.locator("body")).not.toContainText(/pizza|AI-Hub/);
-  await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toHaveAttribute("href", "/api/v1/auth/github/login");
   await page.screenshot({ path: testInfo.outputPath("sign-in-desktop.png"), fullPage: true });
   // Home shows the original code. End reveals the full refactor.
   const split = example.getByRole("slider", { name: "Compare before and after" });
@@ -59,7 +58,7 @@ test("the GitHub button is in view and both code layers fit on narrow phones", a
       await page.goto(`${authProxy.origin}/sign-in`);
       await page.evaluate(() => document.fonts.ready);
 
-      await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole("button", { name: "Sign in with GitHub" })).toBeInViewport({ ratio: 1 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       const flow = page.locator(".signin-flow li");
       const rowStarts = await flow.evaluateAll((steps) => steps.map((step) => step.getBoundingClientRect().top));
@@ -86,7 +85,92 @@ test("the before/after wipe plays once and ends on the after version with the re
   expect(await stage.evaluate((element) => getComputedStyle(element).getPropertyValue("--split").trim())).toBe("100%");
 });
 
-test("only same-site return paths are passed on to GitHub sign-in", async ({ page, authProxy }) => {
+test("signing in needs the privacy text agreed to, and the browser remembers it", async ({ page, context, authProxy }) => {
+  // An agreement to an older text does not count.
+  await context.addCookies([{ name: AGREED.name, value: "2020-01-01", url: authProxy.origin }]);
+  await page.goto(`${authProxy.origin}/sign-in`);
+  const card = page.getByRole("region", { name: "Sign in to Refactra" });
+  const tick = card.getByRole("checkbox", { name: "I agree to Refactra’s privacy and data terms" });
+  const blocked = card.getByRole("button", { name: "Sign in with GitHub" });
+  const link = card.getByRole("link", { name: "Sign in with GitHub" });
+  await expect(tick).not.toBeChecked();
+  await expect(blocked).toHaveAttribute("aria-disabled", "true");
+  await expect(link).toHaveCount(0);
+  // Playwright waits for an enabled button; a person can still press this one, and is told what is missing.
+  await expect(async () => {
+    await blocked.click({ force: true });
+    await expect(card.getByRole("alert")).toHaveText("Tick this box to sign in.", { timeout: 500 });
+  }).toPass();
+  await expect(tick).toBeFocused();
+  expect(new URL(page.url()).pathname).toBe("/sign-in");
+  await tick.check();
+  await expect(card.getByRole("alert")).toHaveCount(0);
+  await expect(link).toHaveAttribute("href", "/api/v1/auth/github/login");
+  await tick.uncheck();
+  await expect(link).toHaveCount(0);
+  await tick.check();
+  await expect(link).toBeVisible();
+  // Still ticked after a visit to another page, and in the page as the server sends it.
+  await page.getByRole("link", { name: "Privacy", exact: true }).click();
+  await page.getByRole("region", { name: "GitHub account" }).getByRole("link", { name: "Sign in" }).click();
+  await expect(tick).toBeChecked();
+  await expect(link).toHaveAttribute("href", "/api/v1/auth/github/login?next=%2Fprivacy");
+  expect(await (await page.request.get(`${authProxy.origin}/sign-in`)).text()).toContain('href="/api/v1/auth/github/login"');
+});
+
+test("a tick made while the page is still loading counts", async ({ page, authProxy }) => {
+  const scripts = Promise.withResolvers<void>();
+  await page.route("**/_next/static/**/*.js", async (route) => { await scripts.promise; await route.continue(); });
+  await page.goto(`${authProxy.origin}/sign-in`, { waitUntil: "commit" });
+  await page.getByRole("checkbox").check();
+  scripts.resolve();
+  await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
+  await expect(page.getByRole("checkbox")).toBeChecked();
+});
+
+for (const [name, width, height] of [["desktop", 1280, 800], ["phone", 390, 844]] as const) {
+  test(`the privacy text opens over the sign-in page and shares its tick on ${name}`, async ({ page, authProxy }, testInfo) => {
+    await page.setViewportSize({ width, height });
+    authProxy.capabilities = { run_retention_days: 90 };
+    await page.goto(`${authProxy.origin}/sign-in`).finally(() => { authProxy.capabilities = null; });
+    const terms = page.getByRole("link", { name: "privacy and data terms" });
+    const dialog = page.getByRole("dialog", { name: "Privacy and data terms" });
+    const onPage = page.locator(".agreement").getByRole("checkbox", { includeHidden: true });
+    const inBox = dialog.getByRole("checkbox", { name: "I agree to Refactra’s privacy and data terms" });
+    // Before the page's scripts run, the link opens the Privacy page instead.
+    await page.waitForLoadState("networkidle");
+    await terms.click();
+    await expect(dialog).toBeVisible();
+    expect(page.url()).toBe(`${authProxy.origin}/sign-in`);
+    await expect(dialog).toContainText("Refactra deletes this content 90 days after");
+    await expect(dialog).toContainText("Deletion permanently clears your saved run content");
+    // The tick comes after the text.
+    await expect(inBox).not.toBeInViewport();
+    await page.screenshot({ path: testInfo.outputPath(`privacy-box-${name}.png`) });
+    await inBox.check();
+    await expect(inBox).toBeInViewport({ ratio: 1 });
+    await expect(onPage).toBeChecked();
+    expect(await dialog.evaluate((box) => box.scrollWidth <= box.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`privacy-box-end-${name}.png`) });
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(terms).toBeFocused();
+    await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
+    // The page's own tick shows in the box as well, and Escape or a click beside the box closes it.
+    await onPage.uncheck();
+    await terms.click();
+    await expect(inBox).not.toBeChecked();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await terms.click();
+    await expect(dialog).toBeVisible();
+    await page.mouse.click(4, height / 2);
+    await expect(dialog).toBeHidden();
+  });
+}
+
+test("only same-site return paths are passed on to GitHub sign-in", async ({ page, context, authProxy }) => {
+  await context.addCookies([{ ...AGREED, url: authProxy.origin }]);
   await page.goto(`${authProxy.origin}/sign-in?next=${encodeURIComponent("/runs/abc?tab=plan")}`);
   await expect(page.getByRole("link", { name: "Sign in with GitHub" }))
     .toHaveAttribute("href", `/api/v1/auth/github/login?next=${encodeURIComponent("/runs/abc?tab=plan")}`);

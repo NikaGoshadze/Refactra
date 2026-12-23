@@ -3,11 +3,14 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import path from "node:path";
+import { AGREED_COOKIE, PRIVACY_VERSION } from "../../apps/web/src/components/privacy-text";
 
 type Call = { url: string; method: string; headers: IncomingHttpHeaders; body?: string };
 /** `capabilities` is what the fixture API reports; null answers 404, like an API that cannot be reached. */
 type Proxy = { origin: string; calls: Call[]; capabilities: Record<string, unknown> | null };
 export const OAUTH_COOKIE = "refactra_oauth=fixture-attempt; Path=/; HttpOnly; SameSite=Lax";
+/** What the browser sends once its user agreed to the current privacy text. */
+export const AGREED = { name: AGREED_COOKIE, value: PRIVACY_VERSION };
 export const SESSION_COOKIE = "refactra_session=fixture-session; Path=/; HttpOnly; SameSite=Lax";
 export const CLEAR_OAUTH = "refactra_oauth=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax";
 export const CLEAR_SESSION = "refactra_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax";
