@@ -56,11 +56,12 @@ def _failed_check_detail(checks: list[ValidationResult]) -> str:
 
     Besides the check, exit code and failing test, the repair attempt gets the first pytest
     error line (for example a missing import), reduced to safe characters and capped, because a
-    test name alone rarely tells the model what its change broke.
+    test name alone rarely tells the model what its change broke. Optional checks count as well:
+    the plan decides that label, and a check that ran and failed is worth fixing either way.
     """
     details = []
     for check in checks:
-        if not check.required or check.status != "FAILED" or check.exit_code is None:
+        if check.status != "FAILED" or check.exit_code is None:
             continue
         check_id = diagnostic_id(check.check_id) or "validation"
         details.append(f"{check_id} exited with code {check.exit_code}.")

@@ -40,8 +40,26 @@ def test_operators_that_explain_the_error_are_kept():
     )
 
 
-def test_optional_checks_and_the_known_environment_hint_add_no_error_line():
-    assert _failed_check_detail([failed("E   ImportError: nope\n", required=False)]) == ""
+def test_an_optional_check_that_fails_is_described_like_a_required_one():
+    # From a live run: the plan marked the tests it asked for optional, so nothing repaired them.
+    output = (
+        "E       AttributeError: module 'pytest' has no attribute 'escape'\n"
+        "FAILED books_app/test_search_limit.py::test_rejects_invalid_values[abc]\n"
+    )
+    detail = _failed_check_detail([failed(output, required=False)])
+    assert detail == _failed_check_detail([failed(output)])
+    assert detail.endswith("AttributeError: module 'pytest' has no attribute 'escape'")
+
+
+def test_only_checks_that_ran_and_failed_ask_for_a_repair():
+    passed = ValidationResult("python.pytest", [], False, "PASSED", 0, 5, "", None, "builtin")
+    missing = ValidationResult(
+        "typescript.tsc", [], False, "UNAVAILABLE", None, 0, "", "No runner.", ""
+    )
+    assert _failed_check_detail([passed, missing]) == ""
+
+
+def test_the_known_environment_hint_adds_no_error_line():
     detail = _failed_check_detail(
         [failed("E   ValueError: Error: GOOGLE_API_KEY environment variable not set.\n")]
     )
