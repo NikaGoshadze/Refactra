@@ -7,6 +7,7 @@ import os
 import signal
 import sys
 import threading
+from collections.abc import Sequence
 from datetime import timedelta
 from pathlib import Path
 from time import monotonic
@@ -46,6 +47,7 @@ from refactra.repository_analysis_worker import (
 from refactra.repository_candidate import VALIDATE_CANDIDATE, process_repository_candidate
 from refactra.repository_plan_worker import process_initial_plan
 from refactra.repository_validation import (
+    DockerUnavailableError,
     RepositoryValidationError,
     reconcile_validation_containers,
     require_runtime_available,
@@ -56,18 +58,22 @@ from refactra.worker_health import (
     MAX_COMMAND_ATTEMPTS,
     clear_heartbeat,
     fail_claimed_command,
+    heartbeat_during_job,
     record_heartbeat,
     stop_command,
     worker_status,
 )
+from refactra.worker_leftovers import remove_leftover_containers, remove_leftover_folders
 
 logger = logging.getLogger("refactra.worker")
 WORKER_LOCK = 72341001
 
 
 def claim_command(
-    session_factory, worker_id: str, *, workflow="mock-v0.1", kind="START"
+    session_factory, worker_id: str, *, workflow="mock-v0.1", kind: str | Sequence[str] = "START"
 ) -> UUID | None:
+    """Claim the command that has waited longest, among one kind or several."""
+    kinds = [kind] if isinstance(kind, str) else kind
     # Commit this short claim before executing work; never hold a queue row lock while idle.
     with session_factory.begin() as session:
         now = session.scalar(select(func.now()))
@@ -75,7 +81,7 @@ def claim_command(
             select(RunCommand)
             .where(
                 RunCommand.run_id.in_(select(Run.id).where(Run.workflow_version == workflow)),
-                RunCommand.kind == kind,
+                RunCommand.kind.in_(kinds),
                 RunCommand.available_at <= now,
                 or_(
                     RunCommand.status == "PENDING",
@@ -222,9 +228,10 @@ def main():
             # Check the sandbox runtime before claiming any validation work.
             require_runtime_available()
     except (ProductionConfigError, RepositoryValidationError) as error:
-        # Exit code 2 tells run-worker.ps1 not to restart: a restart cannot fix settings.
+        # Exit code 2 tells run-worker.ps1 and systemd not to restart: a restart cannot fix
+        # settings. It does fix a Docker that is slow to answer, such as while the server boots.
         print(error, file=sys.stderr)
-        raise SystemExit(2) from None
+        raise SystemExit(1 if isinstance(error, DockerUnavailableError) else 2) from None
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = Settings.from_env()
@@ -331,6 +338,8 @@ def main():
             record_heartbeat(session_factory, worker_id, mode, started=True)
             if args.candidate_artifacts:
                 reconcile_validation_containers(session_factory)
+                # This worker has the only slot, so these belong to one that was killed.
+                remove_leftover_containers()
             last_beat = monotonic()
             next_cleanup = next_prune = next_session_purge = next_expiry = last_beat
             logger.info(json.dumps({"event": "worker_started", "mode": mode}))
@@ -344,6 +353,8 @@ def main():
                     removed = prune_old_artifacts(args.candidate_artifacts, artifact_retention_days)
                     if removed:
                         logger.info(json.dumps({"event": "artifacts_pruned", "count": removed}))
+                    # Hourly as well as at the start: a folder left moments ago is still too new.
+                    remove_leftover_folders(args.candidate_artifacts)
                     next_prune = monotonic() + 3600
                 if monotonic() >= next_session_purge:
                     # Expired sessions still hold encrypted GitHub tokens; delete them hourly.
@@ -373,18 +384,22 @@ def main():
                 if monotonic() - last_beat >= HEARTBEAT_INTERVAL_SECONDS:
                     record_heartbeat(session_factory, worker_id, mode)
                     last_beat = monotonic()
-                for claimed_kind in kinds:
-                    command_id = claim_command(
-                        session_factory, worker_id, workflow=workflow, kind=claimed_kind
-                    )
-                    if command_id is not None:
-                        break
+                # First come, first served over every stage. runs_ahead tells users this order,
+                # and a new run cannot be passed forever by later steps of other runs.
+                command_id = claim_command(
+                    session_factory, worker_id, workflow=workflow, kind=kinds
+                )
                 if command_id:
+                    with session_factory() as session:
+                        claimed_kind = session.scalar(
+                            select(RunCommand.kind).where(RunCommand.id == command_id)
+                        )
                     started = monotonic()
                     event = "command_processed"
                     try:
-                        if not dispatch(claimed_kind, command_id):
-                            event = "command_claim_lost"
+                        with heartbeat_during_job(session_factory, worker_id, mode):
+                            if not dispatch(claimed_kind, command_id):
+                                event = "command_claim_lost"
                     except SQLAlchemyError:
                         raise
                     except Exception as error:

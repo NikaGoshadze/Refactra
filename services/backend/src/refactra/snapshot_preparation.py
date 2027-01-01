@@ -1,6 +1,5 @@
 """Retrieve a pinned source snapshot and queue analysis outside the HTTP request."""
 
-from datetime import timedelta
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -17,6 +16,7 @@ from refactra.models import Run, RunCommand, RunEvent
 from refactra.repository_analysis_worker import (
     WORKFLOW,
     _claimed_command,
+    _retry_later,
     enqueue_repository_analysis,
 )
 from refactra.repository_snapshot import SourceTooLarge, fetch_source_snapshot
@@ -24,8 +24,6 @@ from refactra.run_access import RunAccessDenied, authorize_run_repository
 
 PREPARE_SNAPSHOT = "PREPARE_SNAPSHOT"
 SNAPSHOT_RETRY = "SNAPSHOT_RETRY"
-SNAPSHOT_RETRY_ATTEMPTS = 3
-SNAPSHOT_RETRY_DELAY = timedelta(seconds=15)
 RETRYABLE = {"analysis_access_unavailable", "snapshot_unavailable"}
 
 
@@ -56,27 +54,19 @@ def _stop_or_retry(session_factory, command_id, worker_id, attempt, run_id, code
         command = _claimed_command(session, command_id, worker_id)
         if command is None or command.attempts != attempt:
             return False
-        now = session.scalar(select(func.now()))
-        if code in RETRYABLE and attempt < SNAPSHOT_RETRY_ATTEMPTS:
-            command.status = "PENDING"
-            command.claimed_by = None
-            command.lease_until = None
-            command.available_at = now + SNAPSHOT_RETRY_DELAY
-            session.add(
-                RunEvent(
-                    run_id=run_id,
-                    event_type=SNAPSHOT_RETRY,
-                    payload={"code": code, "attempt": attempt},
-                )
-            )
+        if code in RETRYABLE and _retry_later(session, command, code, SNAPSHOT_RETRY):
             return True
-        run = session.get(Run, run_id, with_for_update=True)
-        run.status = "FAILED"
-        run.version += 1
-        run.updated_at = now
+        now = session.scalar(select(func.now()))
         command.status = "FAILED"
         command.completed_at = now
         command.lease_until = None
+        run = session.get(Run, run_id, with_for_update=True)
+        if run.status == "FAILED":
+            # Already stopped, for example because the GitHub App was removed. Keep that reason.
+            return True
+        run.status = "FAILED"
+        run.version += 1
+        run.updated_at = now
         session.add(RunEvent(run_id=run_id, event_type="RUN_STOPPED", payload={"code": code}))
         return True
 
@@ -128,9 +118,10 @@ def process_snapshot_preparation(
         command = _claimed_command(session, command_id, worker_id)
         if command is None or command.attempts != attempt:
             return False
-        session.get(Run, run_id, with_for_update=True)
+        run = session.get(Run, run_id, with_for_update=True)
         if load_analysis_context(session, run_id) is None:
             save_analysis_context(session, context)
-        enqueue_repository_analysis(session, run_id)
+        if run.status != "FAILED":  # A run stopped during the download starts nothing new.
+            enqueue_repository_analysis(session, run_id)
         _complete(session, command)
         return True

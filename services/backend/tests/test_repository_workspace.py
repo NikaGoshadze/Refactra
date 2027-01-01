@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from uuid import uuid4, uuid5
 
 import httpx
@@ -197,10 +198,14 @@ def test_workspace_requires_verified_approval_and_stages_pinned_source(
     proposal["changes"].append(
         {"path": "tests/test_cart.py", "action": "CREATE", "intent": "Cover cart extraction."}
     )
-    # A failed check is repaired whether or not the plan calls it required.
-    proposal["validation_checks"][0]["required"] = scenario != "validation_repair_optional"
     with session_factory.begin() as session:
         plan = save_refactoring_plan(session, run.id, proposal, expected_revision=0)
+        if scenario == "validation_repair_optional":
+            # Older plans can call a Python check optional. A failed one is repaired all the same.
+            saved = json.loads(plan.document)
+            saved["validation_checks"][0]["required"] = False
+            plan.document = json.dumps(saved).encode()
+            plan.sha256 = sha256(plan.document).hexdigest()
         approve_refactoring_plan(
             session,
             run.id,

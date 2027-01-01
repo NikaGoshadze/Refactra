@@ -14,6 +14,7 @@ import struct
 import subprocess
 from uuid import uuid4
 
+from refactra.diagnostics import workflow_log
 from refactra.repository_snapshot import (
     MAX_ARCHIVE_BYTES,
     MAX_FILE_BYTES,
@@ -27,6 +28,10 @@ from refactra.repository_snapshot import (
 ISOLATION_ENV = "REFACTRA_REPOSITORY_ISOLATION"
 TOO_LARGE = 3  # archive_reader's exit code for source beyond the size limits.
 TIMEOUT_SECONDS = 60
+REMOVE_SECONDS = 30
+# Marks the Git and archive containers of one Refactra database, like the instance label of the
+# check containers, so worker_leftovers never removes another installation's.
+INSTANCE_LABEL = "org.refactra.instance"
 # Frames hold every file plus its path and two 4-byte lengths, and an end marker.
 MAX_OUTPUT_BYTES = MAX_SOURCE_BYTES + MAX_FILES * (8 + 4096) + 4
 _UNSAFE_PATH = re.compile(r"[\x00-\x1f\x7f\\:]")
@@ -43,6 +48,20 @@ def isolation_mode() -> str | None:
     return value or None
 
 
+def remove_container(name: str) -> None:
+    """Remove a container after use. A Docker that hangs or fails must not hold the worker; a
+    container it leaves behind is removed when a worker next starts (worker_leftovers)."""
+    try:
+        subprocess.run(
+            ["docker", "rm", "--force", name],
+            capture_output=True,
+            check=False,
+            timeout=REMOVE_SECONDS,
+        )
+    except (OSError, subprocess.SubprocessError):
+        workflow_log("container_cleanup_failed", warning=True, container=name)
+
+
 def read_source_archive(data: bytes) -> tuple[SourceFile, ...]:
     """Unpack an archive, in a container when isolation is on, in-process otherwise."""
     if isolation_mode() != "docker":
@@ -54,7 +73,13 @@ def read_source_archive(data: bytes) -> tuple[SourceFile, ...]:
 
 def _run_isolated(data: bytes) -> bytes:
     # Imported here: repository_validation's imports lead back to repository_snapshot.
-    from refactra.repository_validation import IMAGE, SECURITY_OPTIONS, USER, validation_runtime
+    from refactra.repository_validation import (
+        IMAGE,
+        SECURITY_OPTIONS,
+        USER,
+        validation_instance,
+        validation_runtime,
+    )
 
     runtime = validation_runtime()
     name = f"refactra-archive-{uuid4().hex}"
@@ -65,6 +90,7 @@ def _run_isolated(data: bytes) -> bytes:
         "--security-opt", SECURITY_OPTIONS[0], "--security-opt", SECURITY_OPTIONS[1],
         "--cpus", "1", "--memory", "512m", "--memory-swap", "512m", "--pids-limit", "64",
         "--log-driver", "none", "--label", "org.refactra.role=archive-reader",
+        "--label", f"{INSTANCE_LABEL}={validation_instance()}",
         "--entrypoint", "/app/.venv/bin/python",
         IMAGE, "-I", "-m", "refactra.archive_reader",
     ]  # fmt: skip
@@ -76,7 +102,7 @@ def _run_isolated(data: bytes) -> bytes:
         raise ArchiveIsolationError("The isolated archive reader could not run.") from None
     finally:
         # A timed-out container keeps running unless removed; --rm handles the normal case.
-        subprocess.run(["docker", "rm", "--force", name], capture_output=True, check=False)
+        remove_container(name)
     if completed.returncode == TOO_LARGE:
         raise SourceTooLarge("The archive exceeds supported bounds.")
     if completed.returncode != 0 or len(completed.stdout) > MAX_OUTPUT_BYTES:

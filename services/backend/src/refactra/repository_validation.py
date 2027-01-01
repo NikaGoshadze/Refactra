@@ -7,7 +7,7 @@ import subprocess
 import tomllib
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
@@ -25,7 +25,11 @@ from refactra.python_dependency_cache import PythonLockError, pinned_python_requ
 from refactra.python_test_support import (
     NO_ROUTE_REQUESTS,
     PYTEST_ENTRY,
+    conftest_needs_more,
+    conftest_unavailable_reason,
     declared_test_imports,
+    has_conftest,
+    project_folders,
     python_unavailable_reason,
 )
 from refactra.refactoring_plan import (
@@ -73,6 +77,10 @@ class RepositoryValidationError(ValueError):
     """Safe message about unavailable or invalid validation setup."""
 
 
+class DockerUnavailableError(RepositoryValidationError):
+    """Docker gave no answer. It may only be starting, so trying again later can help."""
+
+
 class ValidationCleanupError(RepositoryValidationError):
     """The isolated runner could not be removed after use."""
 
@@ -94,8 +102,10 @@ def require_runtime_available() -> str | None:
         try:
             available = json.loads(_docker("info", "--format", "{{json .Runtimes}}"))
         except (RepositoryValidationError, ValueError):
-            raise RepositoryValidationError("Docker could not list its runtimes.") from None
-        if not isinstance(available, dict) or runtime not in available:
+            available = None
+        if not isinstance(available, dict):
+            raise DockerUnavailableError("Docker could not list its runtimes.")
+        if runtime not in available:
             raise RepositoryValidationError(
                 f"Docker has no {runtime} runtime; install it or unset {RUNTIME_ENV}."
             )
@@ -402,6 +412,8 @@ def _validate_check(
     targets: list[str],
     image_id: str,
     owner: ContainerOwner | None = None,
+    *,
+    conftest: bool = False,
 ) -> ValidationResult:
     owner = owner or operator_owner()
     entrypoint = "/app/.venv/bin/python"
@@ -426,13 +438,14 @@ def _validate_check(
         "-B",
         "-c",
         PYTEST_ENTRY,
-        json.dumps(declared),
+        json.dumps([declared, project_folders(workspace.root, check.paths)]),
         "-q",
         "-p",
         "no:cacheprovider",
         "-c",
         "/dev/null",
-        "--noconftest",
+        "--rootdir=/workspace",
+        *(("--confcutdir=/workspace",) if conftest else ("--noconftest",)),
         "--basetemp=/tmp/pytest",
         *flask_args,
         "--",
@@ -558,6 +571,29 @@ def _validate_check(
             raise ValidationCleanupError(str(error)) from error
 
 
+def _validate_pytest(
+    workspace: "ApprovedWorkspace",
+    check: CandidateCheck,
+    targets: list[str],
+    image_id: str,
+    owner: ContainerOwner | None,
+) -> ValidationResult:
+    """Run tests with the repository's conftest.py, or without it when it cannot work offline."""
+    if not has_conftest(workspace.root, check.paths):
+        return _validate_check(workspace, check, targets, image_id, owner)
+    result = _validate_check(workspace, check, targets, image_id, owner, conftest=True)
+    if not conftest_needs_more(result.exit_code, result.output):
+        return result
+    plain = _validate_check(workspace, check, targets, image_id, owner)
+    if plain.status == "PASSED":
+        note = "Ran without the repository's conftest.py, which does not work offline."
+        return replace(plain, output=f"{note}\n\n{plain.output}")
+    declared = declared_test_imports(workspace.root, check.paths)
+    if reason := conftest_unavailable_reason(result.output, declared):
+        return replace(result, status="UNAVAILABLE", exit_code=None, reason=reason)
+    return replace(result, exit_code=1) if plain.status == "FAILED" else plain
+
+
 def validate_candidate(
     workspace: "ApprovedWorkspace", owner: ContainerOwner | None = None
 ) -> list[ValidationResult]:
@@ -592,7 +628,8 @@ def validate_candidate(
                         python_image_error = str(error)
                         raise RepositoryValidationError(python_image_error) from None
                 runner = python_image
-            results.append(_validate_check(workspace, check, targets, runner, owner))
+            run = _validate_pytest if check.check_id in _PYTHON_CHECKS else _validate_check
+            results.append(run(workspace, check, targets, runner, owner))
         except ValidationCleanupError:
             raise
         except RepositoryValidationError as error:

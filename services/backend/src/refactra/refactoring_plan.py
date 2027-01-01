@@ -39,6 +39,9 @@ SUPPORTED_PLAN_CHECK_IDS = (
     TYPESCRIPT_CHECK,
     ASSET_CHECK,
 )
+# A Python check that could not run always needs the owner's decision, so the model cannot
+# make one optional.
+ALWAYS_REQUIRED_CHECKS = {"python.pytest", FLASK_CHECK}
 APPLY_PLAN_APPROVAL = "APPLY_PLAN_APPROVAL"
 GENERATE_PLAN = "GENERATE_PLAN"
 
@@ -401,8 +404,14 @@ def queue_plan_feedback(session: Session, run_id: UUID, feedback: PlanFeedback) 
     payload = feedback.model_dump()
     digest = sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:32]
     key = _feedback_prefix(run_id, plan.revision) + digest
-    if session.scalar(select(RunCommand.id).where(RunCommand.dedupe_key == key)) is not None:
+    earlier = session.scalars(
+        select(RunCommand.status).where(RunCommand.dedupe_key.startswith(key))
+    ).all()
+    if any(status != "FAILED" for status in earlier):
         return plan
+    if earlier:
+        # Keys are unique, so sending the same text again after a failure needs a new one.
+        key += f":{len(earlier) + 1}"
     if plan_feedback_status(session, plan) in {"PENDING", "CLAIMED"}:
         raise PlanRevisionConflict("A plan update is already in progress.")
     questions = PlanContent.model_validate_json(plan.document).blocking_questions
@@ -439,6 +448,9 @@ def save_refactoring_plan(
         raise ValueError("An expected plan revision of zero or higher is required.")
     parsed = PlanProposal.model_validate(proposal)
     payload = parsed.model_dump(mode="json")
+    for check in payload["validation_checks"]:
+        if check["check_id"] in ALWAYS_REQUIRED_CHECKS:
+            check["required"] = True
     run = session.get(Run, run_id, with_for_update=True, populate_existing=True)
     context = load_analysis_context(session, run_id) if run is not None else None
     if (

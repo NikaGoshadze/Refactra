@@ -118,7 +118,7 @@ Refactra pins the branch commit, validates approved file actions, prepares the p
 - Plans cannot edit CI, build, package, environment, or dot-directory files.
 - Candidate diffs are limited and must match the approved plan.
 - Validation executes untrusted repository tests with no network, read-only root filesystem, dropped capabilities, resource limits, and gVisor in production.
-- The built-in patch or asset check must pass. When a repository check runs and fails, Refactra tries once to fix its change, even if the plan marks that check as optional. If the check still fails, the failure is shown before you approve. The draft lists the saved result of every check and the criteria that no passing check covers, so its text never claims a check that did not run. If a required check could not run, publication requires a waiver with a reason for that check on the exact result revision.
+- The built-in patch or asset check must pass. When a repository check runs and fails, Refactra tries once to fix its change, even if the plan marks that check as optional. If the check still fails, the failure is shown before you approve. The draft lists the saved result of every check and the criteria that no passing check covers, so its text never claims a check that did not run. The pytest and Flask checks are always required. If a required check could not run, publication requires a waiver with a reason for that check on the exact result revision.
 - Publishing refuses to proceed if the pinned base branch has moved.
 
 Production requires `REFACTRA_VALIDATION_RUNTIME=runsc`, secure secrets, public HTTPS URLs, a private key, allowlisted users, and a configured GitHub App webhook.
@@ -139,7 +139,9 @@ docker compose start worker
 docker compose logs --tail 50 worker
 ```
 
-The host worker restarts after recoverable failures. Database failures stop the process, and interrupted commands are claimed with leases and recovered or failed after repeated attempts.
+The host worker restarts after recoverable failures, including a Docker that does not answer yet. An invalid setting or a missing sandbox runtime stops it. Database failures stop the process, and interrupted commands are claimed with leases and recovered or failed after repeated attempts.
+
+The worker takes the command that has waited longest, whatever its stage, so the number of runs ahead shown on the site matches its order. Its heartbeat stays fresh during a job for up to 30 minutes. After that it counts as stuck.
 
 ## Checks
 
