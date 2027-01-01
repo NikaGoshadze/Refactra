@@ -1,0 +1,8 @@
+[Unit]
+Description=Refactra PostgreSQL backup
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/refactra/deploy/backup.sh

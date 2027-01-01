@@ -1,0 +1,147 @@
+# Production stack on one server: PostgreSQL, migrations, API, website and Caddy for HTTPS.
+# The worker runs on the host (deploy/refactra-worker.service) because it starts each run's
+# tests in sandboxed containers under gVisor through the host's Docker.
+#
+# Started by deploy/deploy.sh, which puts the release's images under the two local tags below
+# (pulled from the registry, or built here) and keeps the running ones as :previous for rollback.
+name: refactra
+
+# Docker's default json-file driver never rotates, so logs could fill the disk and stop PostgreSQL.
+# The local driver keeps at most five compressed 10 MB files per container.
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+# Memory caps keep one busy service from starving the rest on a 4 GB server. A service over its
+# cap is restarted on its own instead of the kernel picking a victim. Idle use is far below these.
+x-backend: &backend
+  logging: *logging
+  deploy:
+    resources:
+      limits:
+        memory: 512m
+  # The worker builds its test sandboxes on top of this exact tag (repository_validation.IMAGE).
+  image: refactra-backend:local
+  build:
+    context: ..
+    dockerfile: services/backend/Dockerfile
+    target: runtime
+
+services:
+  postgres:
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+    # If the server still runs out of memory, the kernel stops other processes before the database.
+    oom_score_adj: -500
+    env_file: /etc/refactra/postgres.env
+    # Loopback only: for the host worker and backups. Nothing outside the server can connect.
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    env_file: /etc/refactra/migrate.env
+    command: [uv, run, --no-sync, python, -m, refactra.database_roles]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *backend
+    command: [uv, run, --no-sync, uvicorn, refactra.api:app, --host, 0.0.0.0, --port, "8000"]
+    env_file:
+      - /etc/refactra/refactra.env
+      - /etc/refactra/api.env
+    volumes:
+      # Same path as on the host, so one settings file serves the API and the host worker.
+      - type: bind
+        source: /etc/refactra/github-app.pem
+        target: /etc/refactra/github-app.pem
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, uv, run, --no-sync, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready', timeout=2)"]
+      interval: 10s
+      timeout: 4s
+      retries: 12
+    restart: unless-stopped
+
+  web:
+    image: refactra-web:production
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+    environment:
+      REFACTRA_API_URL: http://api:8000
+      NEXT_TELEMETRY_DISABLED: "1"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/sign-in').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 6
+    restart: unless-stopped
+
+  # The offline sandbox for repository tests. Built (or pulled) with the release but never run:
+  # the host worker starts its check containers from refactra-validation:local.
+  validation:
+    image: refactra-validation:local
+    build:
+      context: ..
+      dockerfile: services/backend/Dockerfile
+      target: validation
+    scale: 0
+
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+    environment:
+      REFACTRA_DOMAIN: ${REFACTRA_DOMAIN:?Set REFACTRA_DOMAIN in /etc/refactra/refactra.env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:

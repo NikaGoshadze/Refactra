@@ -1,0 +1,275 @@
+# Deploying Refactra on one server
+
+Everything runs on one Linux server:
+
+- **In Docker:** PostgreSQL, the API, the website and Caddy (automatic HTTPS).
+- **On the host:** the worker. It starts each run's tests in containers under gVisor, so it needs the host's Docker.
+
+Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22).
+
+| File | Purpose |
+|---|---|
+| `compose.production.yaml` | PostgreSQL, migrations, API, website, Caddy |
+| `database-roles.sql` | one-time creation of database logins and transfer of the Refactra schema |
+| `deploy.sh` | deploys the checked-out commit: backup, new images (pulled or built), smoke test, automatic rollback |
+| `Caddyfile` | HTTPS for the domain; request bodies capped at 256 KiB (1 MiB for webhooks, which go straight to the API) |
+| `refactra-worker.service` | systemd unit for the host worker |
+| `refactra-docker-proxy.service` | the Docker policy proxy the worker uses instead of the Docker socket |
+| `backup.sh`, `refactra-backup.service`, `refactra-backup.timer`, `backup.env.example` | nightly database backup, encrypted and copied off the server, 14 days kept locally |
+| `refactra.env.example` | settings shared by the API and the worker, with no values |
+| `worker.env.example` | the OpenAI key, which only the worker reads |
+| `refactra-monitor.service`, `refactra-monitor.timer`, `monitor.env.example` | health check every 5 minutes, with push alerts |
+
+## 1. Server and domain
+
+1. Create the server with your SSH key. Point the domain's `A` record (and `AAAA` if the server has IPv6) at it.
+
+   Caddy sends a one-year HTTP Strict Transport Security (HSTS) policy for the configured Refactra hostname. Add `includeSubDomains` to the header in `Caddyfile` only if the domain is dedicated to Refactra and every subdomain can use HTTPS.
+
+2. Allow only SSH and web traffic:
+
+   ```bash
+   sudo ufw allow OpenSSH && sudo ufw allow 80,443/tcp && sudo ufw allow 443/udp && sudo ufw enable
+   ```
+
+   Ports that Docker publishes bypass UFW. The production Compose file publishes only 80 and 443, and keeps PostgreSQL on `127.0.0.1`. Don't add other `ports:` entries.
+
+3. Allow SSH keys only, and keep the system patched. Before closing this session, open a second terminal and check you can still log in with your key, so a mistake can't lock you out:
+
+   ```bash
+   # Files in sshd_config.d are read in name order and the first value wins, so 10- beats the cloud image's 50-.
+   printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\n' \
+     | sudo tee /etc/ssh/sshd_config.d/10-refactra.conf
+   sudo sshd -t && sudo systemctl reload ssh
+   # Automatic security updates, and fail2ban to block repeated SSH login attempts.
+   sudo apt-get update && sudo apt-get install -y unattended-upgrades fail2ban
+   sudo dpkg-reconfigure -f noninteractive unattended-upgrades
+   ```
+
+4. Add 2 GB of swap. The services are capped at about 3 GB together (PostgreSQL 1 GB, API and website 512 MB each, Caddy 128 MB, worker 1 GB), and each run's test container can use 2 GB more. Swap absorbs the rare moment when they peak together, instead of the kernel stopping a process:
+
+   ```bash
+   sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+   ```
+
+5. Install Docker Engine from Docker's apt repository ([instructions](https://docs.docker.com/engine/install/ubuntu/)), plus Git, and age and rclone for encrypted off-server backups:
+
+   ```bash
+   sudo apt-get install -y git age rclone
+   ```
+
+6. Install gVisor. Use the same pinned release and checksum as CI (`.github/workflows/ci.yml`):
+
+   ```bash
+   GVISOR_RELEASE=20261109
+   GVISOR_SHA512=1a6b8f74c37b4931ef473f67ec1f601690855bedc52ac709f2fac965c69677aa0426ef44598d8eee1aed72cfdb9df87a2a5f352cb3348880fc61a7732bc10f2a
+   curl -fsSLo /tmp/gvisor.tar.bz2 "https://storage.googleapis.com/gvisor/releases/release/${GVISOR_RELEASE}/x86_64/gvisor.tar.bz2"
+   echo "${GVISOR_SHA512}  /tmp/gvisor.tar.bz2" | sha512sum -c -
+   sudo tar -xjf /tmp/gvisor.tar.bz2 -C /usr/local/bin
+   sudo /usr/local/bin/runsc install && sudo systemctl restart docker
+   docker info --format '{{json .Runtimes}}' | grep -q '"runsc"' && echo "gVisor ready"
+   ```
+
+7. Install uv 0.13.9 (the version CI uses) to `/usr/local/bin`. Like gVisor, the release is downloaded directly and checked against a pinned checksum, instead of piping an install script into a shell:
+
+   ```bash
+   UV_VERSION=0.13.9
+   UV_SHA256=a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5
+   curl -fsSLo /tmp/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+   echo "${UV_SHA256}  /tmp/uv.tar.gz" | sha256sum -c -
+   sudo tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx
+   uv --version
+   ```
+
+   Every image in the Dockerfiles and Compose files is pinned by digest as well (`tag@sha256:…`), so a republished tag can't change what gets built. Dependabot proposes new digests when a tag is rebuilt.
+
+## 2. Code and settings
+
+```bash
+sudo useradd --system --create-home --home-dir /var/lib/refactra --shell /usr/sbin/nologin refactra
+# Not in the docker group: Docker access is root on the host. The worker reaches Docker through
+# the policy proxy (refactra-docker-proxy.service), which allows only its sandbox containers.
+# Root owns the code and its Python environment. The worker can read them but not change them,
+# so a compromised worker cannot rewrite the code it runs or the backup script that runs as root.
+sudo git clone https://github.com/NikaGoshadze/Refactra.git /opt/refactra
+sudo -u refactra mkdir -p /var/lib/refactra/artifacts
+# The worker's Python environment, synced once per deploy. Ubuntu's own Python 3.12 is used, so
+# the environment never points into root's home directory.
+sudo env UV_CACHE_DIR=/var/cache/refactra-uv UV_PYTHON_PREFERENCE=only-system   uv sync --project /opt/refactra/services/backend --frozen --group validation
+```
+
+Settings and the GitHub App key live in `/etc/refactra`:
+
+```bash
+sudo mkdir -p /etc/refactra
+sudo cp /opt/refactra/deploy/refactra.env.example /etc/refactra/refactra.env
+sudo chown root:refactra /etc/refactra/refactra.env && sudo chmod 640 /etc/refactra/refactra.env
+sudo nano /etc/refactra/refactra.env       # fill every value
+# Systemd reads each service's private file as root and passes it to that service.
+sudo install -m 600 /opt/refactra/deploy/worker.env.example /etc/refactra/worker.env
+sudo nano /etc/refactra/worker.env         # worker DB URL and OpenAI key
+sudo install -m 600 /opt/refactra/deploy/monitor.env.example /etc/refactra/monitor.env
+sudo nano /etc/refactra/monitor.env        # monitor DB URL and private ntfy topic
+# Backup encryption key and off-server copy; see "Backups and restore" below.
+sudo install -m 600 /opt/refactra/deploy/backup.env.example /etc/refactra/backup.env
+sudo nano /etc/refactra/backup.env         # REFACTRA_BACKUP_AGE_RECIPIENT, REFACTRA_BACKUP_REMOTE
+# Copy the App's private key from your computer, then (10001 is the API container's user):
+sudo install -o 10001 -g refactra -m 440 github-app.pem /etc/refactra/github-app.pem
+```
+
+### Database logins
+
+Keep database credentials out of `refactra.env`. Create these three files as root with mode `0600`. Set a distinct, URL-safe password for each login, for example using `openssl rand -hex 32`.
+
+| File under `/etc/refactra` | Settings |
+|---|---|
+| `postgres.env` | `POSTGRES_USER=refactra_admin`, `POSTGRES_DB=refactra`, and `POSTGRES_PASSWORD` for the bootstrap administrator |
+| `migrate.env` | `REFACTRA_DATABASE_URL=postgresql+psycopg://refactra_migrate:CHANGE_ME@postgres:5432/refactra` |
+| `api.env` | `REFACTRA_DATABASE_URL=postgresql+psycopg://refactra_api:CHANGE_ME@postgres:5432/refactra` |
+
+Set the worker and monitor URLs in their own files using the loopback port `5433`, as shown in their examples. Change the database name in all four URLs if it differs from `refactra`. The migration role owns the schema. The API and worker each get only their application grants, and the monitor can read only the heartbeat, queue and cost fields it uses. Backups still run as the PostgreSQL administrator inside the database container.
+
+Before the first full start, bring up PostgreSQL and create the roles in the dedicated Refactra database:
+
+```bash
+cd /opt/refactra
+compose=(sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env)
+"${compose[@]}" up -d --wait postgres
+"${compose[@]}" exec -T postgres sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < deploy/database-roles.sql
+"${compose[@]}" exec postgres sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+At the `psql` prompt, use `\password refactra_migrate`, `\password refactra_api`, `\password refactra_worker`, and `\password refactra_monitor` to enter the matching passwords, then quit with `\q`. The full start applies the migrations and grants before starting the API.
+
+For an existing database, take a backup with the old release and stop the API, worker and monitor before converting it. Use the current administrator name, password and database name in `postgres.env`. The script transfers the existing Refactra tables and leaves their data in place. Save a root-only copy of the old settings for a rollback to a release that predates the role split. Remove the old database settings from `refactra.env` and restart with the new files. Reload the installed service units after updating them.
+
+## 3. GitHub App for production
+
+On the App's settings page on GitHub:
+
+- **Callback URL:** `https://<domain>/api/v1/auth/github/callback`
+- **Webhook URL:** `https://<domain>/api/v1/github/webhook`
+- **Webhook secret:** the value of `REFACTRA_GITHUB_WEBHOOK_SECRET`
+- **Webhook:** tick **Active**. There are no events to tick: GitHub always sends Apps the `installation` and `installation_repositories` events, which Refactra uses to stop runs when access is removed.
+- **Repository permissions:**
+  - **Contents: Read and write**, to read the pinned commit and push the new branch;
+  - **Pull requests: Read and write**, to open the draft pull request;
+  - **Metadata: Read-only**, which GitHub requires.
+
+  Leave every other repository, organization and account permission at **No access**. If you add a permission later, each installation has to accept it on GitHub before Refactra's tokens get it.
+- **Expire user authorization tokens:** enabled. Sign-in stores the refresh token and renews the 8-hour token with it.
+- **Request user authorization during installation:** off. People sign in through Refactra's own link.
+- **Make it public:** so other people can install it.
+- **Credentials:** generate a new client secret and private key for production.
+
+## 4. Start
+
+```bash
+cd /opt/refactra
+sudo cp deploy/refactra-docker-proxy.service deploy/refactra-worker.service \
+  deploy/refactra-backup.service deploy/refactra-backup.timer \
+  deploy/refactra-monitor.service deploy/refactra-monitor.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now refactra-docker-proxy
+sudo deploy/deploy.sh
+sudo systemctl enable --now refactra-worker refactra-backup.timer refactra-monitor.timer
+```
+
+`deploy/deploy.sh` starts the containers and the worker, then opens the site through Caddy as a smoke test (see [Updates](#updates)). On this first start there is no database to back up yet, so it skips the backup.
+
+The API and worker refuse to start in production mode if a setting is unsafe or missing, and print only the setting's name. Check them with:
+
+```bash
+sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env logs --tail 50 api
+journalctl -u refactra-worker -n 50
+```
+
+## Alerts
+
+`refactra-monitor.timer` runs a health check every 5 minutes. It checks:
+- the site answers at `https://<domain>/sign-in`;
+- the worker's heartbeat is fresh and queued work is moving;
+- the disk is less than 85% full;
+- this month's model spending is under 80% of `REFACTRA_MONTHLY_USD` (it alerts again at 100%);
+- a database backup succeeded in the last 26 hours.
+
+When the set of problems changes, it pushes one notification to `REFACTRA_ALERT_URL`. A lasting problem alerts once, and an "all clear" follows when it's fixed. Alerts name the problem only, never secrets or user data.
+
+To receive them, install the ntfy app on your phone (or open ntfy.sh in a browser), subscribe to the same topic, then send a test:
+
+```bash
+sudo -u refactra sh -c '. /etc/refactra/monitor.env; curl -fsS -H "Title: Refactra test" -d "Alerts work." "$REFACTRA_ALERT_URL"'
+sudo systemctl start refactra-monitor && journalctl -u refactra-monitor -n 20
+```
+
+Anyone who knows the topic name can read and post to it, so use a long random one. The first backup runs at night, so until then the check reports a missing backup. Run `sudo systemctl start refactra-backup` once to clear it.
+
+## 5. Check the live site
+
+1. `https://<domain>/sign-in` loads with a valid certificate.
+2. Sign in with GitHub. As an owner (`REFACTRA_ALLOWED_GITHUB_USER_IDS`) you reach the workspace; anyone else lands on the waitlist.
+3. Run a small task on a test repository through to a draft pull request, then close it.
+4. On the App's **Advanced** page, **Recent Deliveries** shows the webhook answered `2xx`.
+5. Run a backup and a restore test (below).
+
+Invite people from the waitlist:
+
+```bash
+cd /opt/refactra
+sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env exec api uv run --no-sync python -m refactra.access waitlist
+sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env exec api uv run --no-sync python -m refactra.access invite <login>
+```
+
+## Updates
+
+```bash
+cd /opt/refactra
+sudo git pull --ff-only
+sudo deploy/deploy.sh
+```
+
+`deploy/deploy.sh` deploys the commit that is checked out:
+
+1. It takes a backup (`refactra-backup`), because migrations run when the API starts and this dump is the way back from one. If the backup fails, it stops before changing anything.
+2. It syncs the worker's Python environment and keeps the running images as `refactra-backend:previous`, `refactra-web:previous` and `refactra-validation:previous` (the offline sandbox repository tests run in; Compose builds or pulls it but never runs it).
+3. It gets the new images. With `REFACTRA_IMAGE_REGISTRY` set in `refactra.env`, it pulls the images the **Build and push images** job in **CI** built and checked for this exact commit. A failed pull leaves the running release in place. With the setting empty, the script builds the images on the server.
+4. It starts the stack, restarts the worker and runs a smoke test: `https://$REFACTRA_DOMAIN/sign-in` and `/api/v1/capabilities` must answer within a minute.
+5. If the start or the smoke test fails, it goes back to the previous release on its own: the previous commit is checked out (detached), the worker is synced to it and the `:previous` images are started again. Run `sudo git checkout main` before the next update. If the failed release ran a database migration, the previous code can't use the database and won't start; the script then says to restore the backup from step 1 (see [Backups and restore](#backups-and-restore)) or fix forward.
+
+To go back after a deploy that passed but misbehaves, run `sudo deploy/deploy.sh --rollback`. It keeps one previous release.
+
+After a successful deploy it frees disk space: registry images of other commits, sandbox images of older backend images, sandbox dependency images unused for a week, untagged images and old build cache. The current and previous releases always stay.
+
+**Pulling images from GitHub.** After checks pass on a push to `main`, CI publishes `ghcr.io/<owner>/refactra-backend:<commit>`, `refactra-web:<commit>` and `refactra-validation:<commit>`. To use them, make all three packages public in the repository's **Packages** settings (or log the server in with a read-only token), then set `REFACTRA_IMAGE_REGISTRY=ghcr.io/<owner>` (lowercase). Wait for **Build and push images** to pass for the commit before running `deploy/deploy.sh` with the registry configured.
+
+A server set up from an earlier version of this guide gave `/opt/refactra` to the `refactra` user; run `sudo chown -R root:root /opt/refactra` once before updating. If the backup fails, stop and fix it before you go on. Migrations run automatically before the API starts.
+
+Disk space: each container keeps at most five 10 MB log files (`logging` in the Compose file). The worker logs to the systemd journal, which Ubuntu caps at 10% of the disk (at most 4 GB). Check free space with `df -h /`.
+
+## Backups and restore
+
+`refactra-backup.timer` writes a dump every night at about 03:30 UTC and keeps 14 days in `/var/backups/refactra`. Run one now with `sudo systemctl start refactra-backup`. `/etc/refactra/backup.env` configures two things:
+
+- **Encryption (`REFACTRA_BACKUP_AGE_RECIPIENT`).** Each dump is encrypted to your [age](https://age-encryption.org) public key as it's written, so no unencrypted copy touches the disk. The private key never goes on the server. Create the pair on your own computer with `age-keygen -o refactra-backup.key`, keep that file somewhere safe and offline (a password manager), and put the printed public key (`age1…`) in `backup.env`. **Without the private key the backups can't be restored.**
+- **Off-server copy (`REFACTRA_BACKUP_REMOTE`).** Each encrypted dump is copied to an rclone remote, such as a storage box over SFTP or an S3 bucket, and remote copies older than `REFACTRA_BACKUP_REMOTE_KEEP_DAYS` (30) are deleted. Set the remote up with `sudo rclone config --config /etc/refactra/rclone.conf`; that file holds its credentials and only root can read it. Unencrypted dumps never leave the server: a remote without a recipient is refused.
+
+The health check counts a backup as done only after every configured step succeeded, so a failed off-server copy shows up as a backup alert. Without `backup.env`, dumps stay unencrypted on this server only, and the log warns about it.
+
+To restore, stop the API and worker. On a fresh database server, create the database logins first with `database-roles.sql`, because PostgreSQL's database dump includes ownership and grants but does not create logins. Decrypt with your private key and stream the dump into PostgreSQL:
+
+```bash
+sudo systemctl stop refactra-worker
+sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env stop api
+# From the server's copy, or fetch one first: sudo rclone --config /etc/refactra/rclone.conf copy <remote>/<file> .
+age -d -i refactra-backup.key /var/backups/refactra/<file>.dump.age |   sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env exec -T postgres   sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --exit-on-error'
+sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env run --rm migrate
+sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env up -d api
+sudo systemctl start refactra-worker
+```
+
+Copy the private key to the server only for the restore, then delete it (`shred -u refactra-backup.key`). An unencrypted `.dump` restores the same way, without `age -d`.
+
+For a dump from before the role split, rerun `database-roles.sql` after restoring and before running `migrate` to transfer the tables to the current migration role.
+
+Account deletion clears live data only. Dumps keep deleted accounts until they age out: 14 days on the server, and `REFACTRA_BACKUP_REMOTE_KEEP_DAYS` off it.

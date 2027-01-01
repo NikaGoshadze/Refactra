@@ -1,0 +1,23 @@
+# Checks the site, worker, disk, monthly budget and last backup, and pushes an alert when the
+# set of problems changes. Started every 5 minutes by refactra-monitor.timer.
+[Unit]
+Description=Refactra health check and alerts
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=refactra
+Group=refactra
+EnvironmentFile=/etc/refactra/refactra.env
+# REFACTRA_ALERT_URL, the private ntfy topic.
+EnvironmentFile=/etc/refactra/monitor.env
+ExecStart=/opt/refactra/services/backend/.venv/bin/python -m refactra.monitoring
+StateDirectory=refactra-monitor
+WorkingDirectory=/var/lib/refactra-monitor
+Environment=PYTHONDONTWRITEBYTECODE=1
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/opt/refactra

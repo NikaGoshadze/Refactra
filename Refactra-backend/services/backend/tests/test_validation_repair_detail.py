@@ -1,0 +1,48 @@
+from refactra.candidate_validation_worker import _failed_check_detail
+from refactra.repository_validation import ValidationResult
+
+
+def failed(output: str, required: bool = True) -> ValidationResult:
+    return ValidationResult(
+        "python.pytest", ["tests/test_app.py"], required, "FAILED", 1, 5, output, None, "builtin"
+    )
+
+
+def test_the_repair_detail_names_the_first_error_without_raw_output():
+    output = (
+        "tests/test_app.py:3: in <module>\n"
+        "    from books_app.main import lookup_book_database\n"
+        "E   ImportError: cannot import name 'lookup_book_database' from 'books_app.main'\n"
+        "synthetic-test-secret token=abc123\n"
+        "FAILED tests/test_app.py::test_web_success - ImportError\n"
+    )
+    detail = _failed_check_detail([failed(output)])
+    assert detail == (
+        "python.pytest exited with code 1. Review test_web_success. First error: ImportError: "
+        "cannot import name 'lookup_book_database' from 'books_app.main'"
+    )
+    # Lines other than the error itself never reach the model.
+    assert "synthetic-test-secret" not in detail and "token" not in detail
+
+
+def test_unsafe_characters_are_removed_and_the_message_is_capped():
+    output = "E   AssertionError: assert `rm -rf /`; $(curl x) == {'a': 1}" + "x" * 400 + "\n"
+    detail = _failed_check_detail([failed(output)])
+    message = detail.split("First error: AssertionError: ", 1)[1]
+    assert not set(message) & set("`;$&{}")
+    assert len(message) <= 160
+
+
+def test_operators_that_explain_the_error_are_kept():
+    output = "E   TypeError: unsupported operand type(s) for |: '_FakeChain' and 'object'\n"
+    assert _failed_check_detail([failed(output)]).endswith(
+        "First error: TypeError: unsupported operand type(s) for |: '_FakeChain' and 'object'"
+    )
+
+
+def test_optional_checks_and_the_known_environment_hint_add_no_error_line():
+    assert _failed_check_detail([failed("E   ImportError: nope\n", required=False)]) == ""
+    detail = _failed_check_detail(
+        [failed("E   ValueError: Error: GOOGLE_API_KEY environment variable not set.\n")]
+    )
+    assert "First error" not in detail and "Startup requires GOOGLE_API_KEY." in detail

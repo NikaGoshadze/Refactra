@@ -1,0 +1,48 @@
+# The Refactra worker: plans, generates and validates changes and publishes approved ones.
+# It runs on the host so it can start each run's tests in containers under gVisor (runsc).
+# Install: sudo cp deploy/refactra-worker.service /etc/systemd/system/ && sudo systemctl enable --now refactra-worker
+[Unit]
+Description=Refactra worker
+After=docker.service refactra-docker-proxy.service network-online.target
+Wants=network-online.target
+Requires=docker.service refactra-docker-proxy.service
+
+[Service]
+Type=simple
+User=refactra
+Group=refactra
+# No docker group: Docker access is root on the host. The worker reaches Docker only through
+# the policy proxy, which allows just its sandbox containers (refactra-docker-proxy.service).
+Environment=DOCKER_HOST=unix:///run/refactra-docker/docker.sock
+# Root owns /opt/refactra and its Python environment; the worker only reads them.
+WorkingDirectory=/var/lib/refactra
+EnvironmentFile=/etc/refactra/refactra.env
+# Worker-only settings (the OpenAI key); the API container never receives them.
+EnvironmentFile=/etc/refactra/worker.env
+# Without --candidate-source the worker reads each run's pinned commit from GitHub.
+# Root syncs the environment at deploy time (deploy/README.md); the worker runs its Python directly.
+ExecStart=/opt/refactra/services/backend/.venv/bin/python -m refactra.worker --repository-workflow --candidate-artifacts /var/lib/refactra/artifacts
+# Exit code 2 means invalid settings, which a restart cannot fix.
+Restart=on-failure
+RestartSec=10
+RestartPreventExitStatus=2
+# refactra/tmp is the worker's temp folder (TMPDIR below). Its workspaces and Git folders are
+# mounted into sandbox containers, and Docker mounts by host path, so they cannot live in the
+# private /tmp that PrivateTmp gives this service: Docker would not find them.
+StateDirectory=refactra refactra/tmp
+Environment=TMPDIR=/var/lib/refactra/tmp
+# The worker process itself; each run's test container has its own 2 GB cap from Docker.
+MemoryMax=1G
+# Hardening that still allows Docker access and the state directory. The code is read-only even
+# if its ownership is changed by mistake, so a compromised worker cannot rewrite what it runs.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+ReadOnlyPaths=/opt/refactra
+ReadWritePaths=/var/lib/refactra
+# The code is read-only, so Python must not try to write bytecode next to it.
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=multi-user.target

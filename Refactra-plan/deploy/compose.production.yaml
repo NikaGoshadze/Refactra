@@ -1,0 +1,108 @@
+# Production stack on one server: PostgreSQL, migrations, API, website and Caddy for HTTPS.
+# The worker runs on the host (deploy/refactra-worker.service) because it starts each run's
+# tests in sandboxed containers under gVisor through the host's Docker.
+#
+# Run from the repository root on the server:
+#   docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/refactra.env up -d --build --wait
+name: refactra
+
+x-backend: &backend
+  # The worker builds its test sandboxes on top of this exact tag (repository_validation.IMAGE).
+  image: refactra-backend:local
+  build:
+    context: ..
+    dockerfile: services/backend/Dockerfile
+    target: runtime
+  env_file: /etc/refactra/refactra.env
+  environment: &backend-environment
+    # Containers reach PostgreSQL by service name; the host worker uses the loopback port.
+    REFACTRA_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
+
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in /etc/refactra/refactra.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in /etc/refactra/refactra.env}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in /etc/refactra/refactra.env}
+    # Loopback only: for the host worker and backups. Nothing outside the server can connect.
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    command: [uv, run, --no-sync, alembic, upgrade, head]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *backend
+    command: [uv, run, --no-sync, uvicorn, refactra.api:app, --host, 0.0.0.0, --port, "8000"]
+    volumes:
+      # Same path as on the host, so one settings file serves the API and the host worker.
+      - type: bind
+        source: /etc/refactra/github-app.pem
+        target: /etc/refactra/github-app.pem
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, uv, run, --no-sync, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready', timeout=2)"]
+      interval: 10s
+      timeout: 4s
+      retries: 12
+    restart: unless-stopped
+
+  web:
+    image: refactra-web:production
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+    environment:
+      REFACTRA_API_URL: http://api:8000
+      NEXT_TELEMETRY_DISABLED: "1"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/sign-in').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 6
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    environment:
+      REFACTRA_DOMAIN: ${REFACTRA_DOMAIN:?Set REFACTRA_DOMAIN in /etc/refactra/refactra.env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:
