@@ -475,17 +475,21 @@ def create_repository_router(
                                     "message": "Sign in to start a run.",
                                 },
                             )
-                        check_new_run(session, identity.user_id, UsageLimits.from_env())
-                        run = create_repository_run(
-                            session,
-                            identity=identity,
-                            installation_id=installation_id,
-                            revision=revision,
-                            task_text=body.task_text,
-                            run_id=run_id,
-                        )
-                        # The worker fetches the pinned source; the receipt never waits for it.
-                        enqueue_snapshot_preparation(session, run_id)
+                        # The same submission may have started this run while we waited for the
+                        # lock; it must not count against the daily limit a second time.
+                        run = session.get(Run, run_id)
+                        if run is None:
+                            check_new_run(session, identity.user_id, UsageLimits.from_env())
+                            run = create_repository_run(
+                                session,
+                                identity=identity,
+                                installation_id=installation_id,
+                                revision=revision,
+                                task_text=body.task_text,
+                                run_id=run_id,
+                            )
+                            # The worker fetches the pinned source; the receipt never waits for it.
+                            enqueue_snapshot_preparation(session, run_id)
                 except IntegrityError:
                     # A concurrent request may have won the pin with this key.
                     with session_factory() as session:

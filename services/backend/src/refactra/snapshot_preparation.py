@@ -70,13 +70,16 @@ def _stop_or_retry(session_factory, command_id, worker_id, attempt, run_id, code
                 )
             )
             return True
-        run = session.get(Run, run_id, with_for_update=True)
-        run.status = "FAILED"
-        run.version += 1
-        run.updated_at = now
         command.status = "FAILED"
         command.completed_at = now
         command.lease_until = None
+        run = session.get(Run, run_id, with_for_update=True)
+        if run.status == "FAILED":
+            # Already stopped, for example because the GitHub App was removed. Keep that reason.
+            return True
+        run.status = "FAILED"
+        run.version += 1
+        run.updated_at = now
         session.add(RunEvent(run_id=run_id, event_type="RUN_STOPPED", payload={"code": code}))
         return True
 
@@ -128,9 +131,10 @@ def process_snapshot_preparation(
         command = _claimed_command(session, command_id, worker_id)
         if command is None or command.attempts != attempt:
             return False
-        session.get(Run, run_id, with_for_update=True)
+        run = session.get(Run, run_id, with_for_update=True)
         if load_analysis_context(session, run_id) is None:
             save_analysis_context(session, context)
-        enqueue_repository_analysis(session, run_id)
+        if run.status != "FAILED":  # A run stopped during the download starts nothing new.
+            enqueue_repository_analysis(session, run_id)
         _complete(session, command)
         return True
