@@ -139,7 +139,9 @@ docker compose start worker
 docker compose logs --tail 50 worker
 ```
 
-The host worker restarts after recoverable failures. Database failures stop the process, and interrupted commands are claimed with leases and recovered or failed after repeated attempts.
+The host worker restarts after recoverable failures, including a Docker that does not answer yet. An invalid setting or a missing sandbox runtime stops it. Database failures stop the process, and interrupted commands are claimed with leases and recovered or failed after repeated attempts.
+
+The worker takes the command that has waited longest, whatever its stage, so the number of runs ahead shown on the site matches its order. Its heartbeat stays fresh during a job for up to 30 minutes. After that it counts as stuck.
 
 ## Checks
 
