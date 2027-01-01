@@ -9,7 +9,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from refactra.analysis_context import compact_read_only_context, load_analysis_context
+from refactra.analysis_context import load_analysis_context, smaller_contexts
 from refactra.analysis_request import (
     INSTRUCTIONS,
     MAX_REQUEST_INPUT,
@@ -141,7 +141,7 @@ def reserve_analysis_request(
         request_document = request.model_input.context_json.encode()
         if context is None or (
             context.document != request_document
-            and compact_read_only_context(context).document != request_document
+            and all(smaller.document != request_document for smaller in smaller_contexts(context))
         ):
             raise ValueError("Request must match the saved context for this step.")
     month = (

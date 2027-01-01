@@ -284,11 +284,11 @@ def process_repository_candidate(
         run_id, attempt, dedupe_key = command.run_id, command.attempts, command.dedupe_key
 
     def check_admission(session):
+        # A slow download may outlast the lease. Only the same, unreclaimed claim can go on.
         command = _claimed_command(session, command_id, worker_id)
-        now = session.scalar(select(func.now()))
-        if command is None or command.attempts != attempt or command.lease_until <= now:
+        if command is None or command.attempts != attempt:
             raise CandidatePatchError("The candidate claim was lost before model admission.")
-        command.lease_until = now + timedelta(seconds=120)
+        command.lease_until = session.scalar(select(func.now())) + timedelta(seconds=120)
 
     error_code = None
     withheld_path = None

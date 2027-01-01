@@ -12,8 +12,8 @@ import httpx
 
 from refactra.analysis_context import (
     PreparedAnalysisContext,
-    compact_read_only_context,
     load_analysis_context,
+    smaller_contexts,
 )
 from refactra.analysis_request import (
     DEFAULT_REQUEST_OUTPUT,
@@ -278,29 +278,22 @@ def execute_read_only_analysis(
             save_response=save_response,
         )
 
-    try:
-        return request(context)
-    except BudgetExceeded as error:
-        trace = {
-            "run_id": run_id,
-            "attempt_id": attempt_id,
-            "stage": "plan" if planning else "analysis",
-        }
-        if ledger_limit_usd is None and error.code in {
-            "request_input_tokens",
-            "model_context_tokens",
-            "run_input_tokens",
-        }:
-            compact = compact_read_only_context(context)
-            if compact.document != context.document:
-                workflow_log("read_only_context_compacted", **trace, reason=error.code)
-                try:
-                    return request(compact)
-                except BudgetExceeded as compact_error:
-                    workflow_log("read_only_budget_rejected", **trace, reason=compact_error.code)
-                    raise
-        workflow_log("read_only_budget_rejected", **trace, reason=error.code)
-        raise
+    trace = {
+        "run_id": run_id,
+        "attempt_id": attempt_id,
+        "stage": "plan" if planning else "analysis",
+    }
+    too_large = {"request_input_tokens", "model_context_tokens", "run_input_tokens"}
+    smaller = smaller_contexts(context) if ledger_limit_usd is None else iter(())
+    while True:
+        try:
+            return request(context)
+        except BudgetExceeded as error:
+            context = next(smaller, None) if error.code in too_large else None
+            if context is None:
+                workflow_log("read_only_budget_rejected", **trace, reason=error.code)
+                raise
+            workflow_log("read_only_context_compacted", **trace, reason=error.code)
 
 
 def execute_model_request(
