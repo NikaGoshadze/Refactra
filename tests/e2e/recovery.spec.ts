@@ -494,4 +494,5 @@ test("a plan names the criteria that no check covers, and why an update failed",
   const note = "No check covers this. Review it yourself";
   await expect(plan.getByText(note)).toHaveCount(1);
   await expect(plan.getByRole("listitem").filter({ hasText: note })).toContainText("The page looks the same");
+  await expect(plan.getByText(/^covers/)).toHaveText("covers AC-1");
 });

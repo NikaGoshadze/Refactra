@@ -284,7 +284,7 @@ export function SavedPlanPanel({ runId, detail }: { runId: string; detail: Detai
             </fieldset>
           </form>
           {revising && <Working title="Updating the plan" detail="Applying your feedback to a new revision." />}
-          {plan.feedback_status === "failed" && <p role="alert">{plan.feedback_error ?? "The worker could not update the plan. Revise your feedback and try again."}</p>}
+          {plan.feedback_status === "failed" && <p className="error-box" role="alert">{plan.feedback_error ?? "The worker could not update the plan. Revise your feedback and try again."}</p>}
           {plan.feedback_status === "unchanged" && <p role="status">The worker returned the same plan.</p>}
           {checkProblem}
           {writeError && <div className="error-box">
@@ -321,9 +321,9 @@ export function SavedPlanPanel({ runId, detail }: { runId: string; detail: Detai
 function PlanReview({ plan: { artifact, approval, content, readiness } }: { plan: SavedPlan }) {
   const outcome = { ready: "Ready for review", needs_clarification: "Needs clarification", unsupported: "Unsupported" };
   const tone = { ready: "label-success", needs_clarification: "label-attention", unsupported: "label-danger" };
-  // The patch check only shows that the change applies, so these are left to the reader.
-  const checked = new Set(content.validation_checks
-    .filter((check) => check.check_id !== "repository.patch").flatMap((check) => check.criteria_ids));
+  // The patch check only shows that the change applies, so it covers no criteria.
+  const covers = (check: { check_id: string; criteria_ids: string[] }) => check.check_id === "repository.patch" ? [] : check.criteria_ids;
+  const checked = new Set(content.validation_checks.flatMap(covers));
   // Keyed by revision so each new plan revision slides in.
   return (
     <div className="plan-review appear" key={artifact.revision}>
@@ -372,7 +372,7 @@ function PlanReview({ plan: { artifact, approval, content, readiness } }: { plan
             <div className="plan-row-head">
               <code className="inline-code">{check.check_id}</code>
               <span className={`label${check.required ? "" : " label-quiet"}`}>{check.required ? "Required" : "Optional"}</span>
-              {check.criteria_ids.length > 0 && <span className="plan-muted">covers {check.criteria_ids.map((id) =>
+              {covers(check).length > 0 && <span className="plan-muted">covers {covers(check).map((id) =>
                 <span key={id} className="ref-chip">{id}</span>)}</span>}
             </div>
             {check.paths.length > 0 && <div className="plan-files">{check.paths.map((path) => <FilePath key={path} path={path} />)}</div>}
