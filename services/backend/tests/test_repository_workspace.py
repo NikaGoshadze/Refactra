@@ -155,6 +155,7 @@ def test_frontend_and_config_patch_uses_builtin_validation(tmp_path, proposal, c
         "missing_import",
         "package_call",
         "validation_repair",
+        "validation_repair_optional",
         "validation_still_fails",
         "validation_repair_rejected",
         "withheld_source",
@@ -196,6 +197,8 @@ def test_workspace_requires_verified_approval_and_stages_pinned_source(
     proposal["changes"].append(
         {"path": "tests/test_cart.py", "action": "CREATE", "intent": "Cover cart extraction."}
     )
+    # A failed check is repaired whether or not the plan calls it required.
+    proposal["validation_checks"][0]["required"] = scenario != "validation_repair_optional"
     with session_factory.begin() as session:
         plan = save_refactoring_plan(session, run.id, proposal, expected_revision=0)
         approve_refactoring_plan(
@@ -425,7 +428,7 @@ def test_workspace_requires_verified_approval_and_stages_pinned_source(
 
 
 def _exercise_validation_repair(session_factory, run_id, provider, monkeypatch, tmp_path, scenario):
-    succeeds = scenario == "validation_repair"
+    succeeds = scenario in {"validation_repair", "validation_repair_optional"}
     checked = []
 
     def checks(staged, owner):
