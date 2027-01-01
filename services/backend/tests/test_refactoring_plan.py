@@ -1,4 +1,5 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -29,7 +30,9 @@ from refactra.refactoring_plan import (
     PlanRevisionConflict,
     approve_refactoring_plan,
     evaluate_plan_readiness,
+    load_plan_feedback,
     load_refactoring_plan,
+    plan_feedback_status,
     queue_plan_feedback,
     save_refactoring_plan,
 )
@@ -131,6 +134,39 @@ def test_revision_context_treats_feedback_as_current_and_initial_analysis_as_sta
         assert revised["original_request"] == run.task_text
         assert revised["reviewer_feedback"]["notes"] == feedback.notes
         assert "task_text" not in revised and "saved_analysis" not in revised
+
+
+def test_the_same_feedback_is_queued_again_only_after_its_update_failed(session_factory, proposal):
+    run, _, context = prepare(session_factory)
+    with session_factory.begin() as session:
+        save_analysis_context(session, context)
+        enqueue_repository_analysis(session, run.id)
+    analyze_fixture_run(session_factory)
+    with session_factory.begin() as session:
+        plan = save_refactoring_plan(session, run.id, proposal, expected_revision=0)
+    feedback = PlanFeedback(expected_revision=1, notes="Keep it small.", answers=[])
+
+    def press(_=None):
+        with session_factory.begin() as session:
+            queue_plan_feedback(session, run.id, feedback)
+
+    # The second and third rounds follow a failed update, so each needs a key of its own.
+    for expected in (1, 2, 3):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(press, range(2)))
+        with session_factory() as session:
+            assert plan_feedback_status(session, plan) == "PENDING"
+        command_id = claim_command(
+            session_factory, "fixture", workflow=WORKFLOW, kind=GENERATE_PLAN
+        )
+        press()  # A running update is still the same request.
+        with session_factory.begin() as session:
+            commands = session.scalars(
+                select(RunCommand).where(RunCommand.kind == GENERATE_PLAN)
+            ).all()
+            assert len(commands) == expected
+            assert load_plan_feedback(session, run.id, command_id)["notes"] == feedback.notes
+            session.get(RunCommand, command_id).status = "FAILED"
 
 
 def test_plan_budget_leaves_capacity_for_candidate(session_factory, monkeypatch):

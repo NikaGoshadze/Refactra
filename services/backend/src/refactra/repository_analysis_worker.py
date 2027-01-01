@@ -103,6 +103,13 @@ def _finish(
             )
         )
     success = result is not None or code == "analysis_ready"
+    command.status = "DONE" if success else "FAILED"
+    command.completed_at = now
+    command.lease_until = None
+    if run.status == "FAILED":
+        # The run was stopped while the worker was busy, for example because the GitHub App was
+        # removed. Keep that reason and start nothing new; a paid result is still saved above.
+        return
     if success and queue_plan:
         key = initial_plan_command_key(run.id)
         if session.scalar(select(RunCommand.id).where(RunCommand.dedupe_key == key)) is None:
@@ -110,9 +117,6 @@ def _finish(
     run.status = "NEEDS_HUMAN_REVIEW" if success else "FAILED"
     run.version += 1
     run.updated_at = now
-    command.status = "DONE" if success else "FAILED"
-    command.completed_at = now
-    command.lease_until = None
     session.add(RunEvent(run_id=run.id, event_type="RUN_STOPPED", payload={"code": code}))
 
 

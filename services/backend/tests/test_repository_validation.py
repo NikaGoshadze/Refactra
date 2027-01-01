@@ -15,6 +15,7 @@ from refactra.python_dependency_cache import PythonLockError, pinned_python_requ
 from refactra.python_test_support import (
     PYTEST_ENTRY,
     declared_test_imports,
+    project_folders,
     python_unavailable_reason,
 )
 from refactra.refactoring_plan import FLASK_CHECK, ProposedChange, ValidationCheck
@@ -82,7 +83,7 @@ def test_pytest_distinguishes_unavailable_checks_from_real_errors(
             "-B",
             "-c",
             PYTEST_ENTRY,
-            json.dumps(declared),
+            json.dumps([declared, []]),
             "-q",
             "--noconftest",
             "-p",
@@ -101,6 +102,149 @@ def test_pytest_distinguishes_unavailable_checks_from_real_errors(
         assert reason and unavailable in reason, completed.stdout
     else:
         assert reason is None and completed.returncode in {1, 2}, completed.stdout
+
+
+CART = "def total(): return 3\n"
+CLIENT = "import pytest\n@pytest.fixture\ndef client(): return 3\n"
+USES_CLIENT = "def test_total(client): assert client == 3\n"
+
+
+@pytest.mark.parametrize(
+    ("files", "status", "text"),
+    [
+        # Shared fixtures and the usual project layouts work as they do in the repository.
+        ({"conftest.py": CLIENT, "tests/test_a.py": USES_CLIENT}, "PASSED", "1 passed"),
+        (
+            {
+                "src/shop/cart.py": CART,
+                "tests/test_a.py": "from shop.cart import total\ndef test_a(): assert total()\n",
+            },
+            "PASSED",
+            "1 passed",
+        ),
+        (
+            {
+                "backend/app.py": CART,
+                "backend/tests/test_a.py": "from app import total\ndef test_a(): assert total()\n",
+            },
+            "PASSED",
+            "1 passed",
+        ),
+        # Nothing ran, so nothing was checked.
+        (
+            {"tests/test_a.py": "import pytest\ndef test_a(): pytest.skip('no database')\n"},
+            "UNAVAILABLE",
+            "Every test was skipped",
+        ),
+        # A conftest.py that cannot work offline does not fail tests that never needed it.
+        (
+            {
+                "conftest.py": "import os\nos.environ['FIXTURE_DATABASE_URL']\n",
+                "tests/test_a.py": "def test_a(): pass\n",
+            },
+            "PASSED",
+            "Ran without the repository's conftest.py",
+        ),
+        (
+            {
+                "conftest.py": "import pytest\n@pytest.fixture(autouse=True)\n"
+                "def database(): raise ConnectionError('refused')\n",
+                "tests/test_a.py": "def test_a(): pass\n",
+            },
+            "PASSED",
+            "Ran without the repository's conftest.py",
+        ),
+        (
+            {
+                "requirements.txt": "fixture-missing\n",
+                "conftest.py": "import fixture_missing\n" + CLIENT,
+                "tests/test_a.py": USES_CLIENT,
+            },
+            "UNAVAILABLE",
+            "conftest.py needs fixture-missing",
+        ),
+        # Real failures stay failures, also a name the change removed from under conftest.py.
+        (
+            {"conftest.py": CLIENT, "tests/test_a.py": "def test_a(client): assert client == 4\n"},
+            "FAILED",
+            "assert 3 == 4",
+        ),
+        (
+            {
+                "cart.py": CART,
+                "conftest.py": "from cart import cart_total\n",
+                "tests/test_a.py": "def test_a(): pass\n",
+            },
+            "FAILED",
+            "cannot import name 'cart_total'",
+        ),
+        (
+            {"conftest.py": CLIENT, "tests/test_a.py": "def test_a(server): pass\n"},
+            "FAILED",
+            "fixture 'server' not found",
+        ),
+    ],
+)
+def test_pytest_runs_like_the_repository_does(tmp_path, monkeypatch, files, status, text):
+    for path, content in files.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(content)
+    (empty := tmp_path / "empty.ini").touch()
+    runs = []
+
+    # The container's own command, run here against the same folder.
+    def docker(*args, **_kwargs):
+        if args[0] == "create":
+            command = args[args.index("/app/.venv/bin/python") + 1 :]
+            runs.append([part.replace("/workspace", tmp_path.as_posix()) for part in command])
+            return "runner"
+        state = {"Status": "exited", "Error": "", "ExitCode": codes[-1] if codes else None}
+        return json.dumps({"State": state})
+
+    codes = []
+
+    def capture(_container):
+        completed = subprocess.run(
+            [sys.executable, *(str(empty) if part == "/dev/null" else part for part in runs[-1])],
+            cwd=tmp_path,
+            env=os.environ | {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        codes.append(completed.returncode)
+        return completed.stdout + completed.stderr, None
+
+    monkeypatch.setattr(validation, "_docker", docker)
+    monkeypatch.setattr(validation, "_capture", capture)
+    monkeypatch.setattr(validation, "_verify_isolation", lambda *_: None)
+    path = next(path for path in files if "test_a" in path)
+    check = ValidationCheck(
+        check_id="python.pytest", paths=[path], required=True, criteria_ids=["AC1"]
+    )
+    workspace = ApprovedWorkspace(tmp_path, "a" * 40, 1, "b" * 64, 1, (), (check,))
+    result, baseline = validation.validate_candidate(workspace)
+    assert result.status == status, result.output
+    assert text in (result.reason or "") + result.output
+    # A passed check carries no reason, and a failed one shows pytest's own kind of exit code.
+    assert status == "UNAVAILABLE" or (result.reason is None and result.exit_code in {0, 1, 4})
+    assert validation.blocks_candidate([result, baseline]) == (status == "FAILED")
+
+
+def test_project_folders_stay_inside_the_project(tmp_path):
+    for folder in ("src", "api/src", "api/tests/unit", "web"):
+        (tmp_path / folder).mkdir(parents=True)
+    (tmp_path / "web/pyproject.toml").touch()
+    assert project_folders(tmp_path, ["test_root.py"]) == ["/workspace/src"]
+    assert project_folders(tmp_path, ["api/tests/unit/test_a.py"]) == [
+        "/workspace/api",
+        "/workspace/api/src",
+        "/workspace/src",
+    ]
+    assert project_folders(tmp_path, ["web/checks/test_a.py"]) == [
+        "/workspace/web",
+        "/workspace/src",
+    ]
 
 
 def test_declared_imports_include_nested_manifest_and_exclude_local_modules(tmp_path):

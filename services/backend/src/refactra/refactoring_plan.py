@@ -401,8 +401,14 @@ def queue_plan_feedback(session: Session, run_id: UUID, feedback: PlanFeedback) 
     payload = feedback.model_dump()
     digest = sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:32]
     key = _feedback_prefix(run_id, plan.revision) + digest
-    if session.scalar(select(RunCommand.id).where(RunCommand.dedupe_key == key)) is not None:
+    earlier = session.scalars(
+        select(RunCommand.status).where(RunCommand.dedupe_key.startswith(key))
+    ).all()
+    if any(status != "FAILED" for status in earlier):
         return plan
+    if earlier:
+        # Keys are unique, so sending the same text again after a failure needs a new one.
+        key += f":{len(earlier) + 1}"
     if plan_feedback_status(session, plan) in {"PENDING", "CLAIMED"}:
         raise PlanRevisionConflict("A plan update is already in progress.")
     questions = PlanContent.model_validate_json(plan.document).blocking_questions
