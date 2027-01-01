@@ -1,3 +1,5 @@
+import pytest
+
 from refactra.candidate_validation_worker import _failed_check_detail
 from refactra.repository_validation import ValidationResult
 
@@ -57,6 +59,31 @@ def test_only_checks_that_ran_and_failed_ask_for_a_repair():
         "typescript.tsc", [], False, "UNAVAILABLE", None, 0, "", "No runner.", ""
     )
     assert _failed_check_detail([passed, missing]) == ""
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        (
+            "E       assert 4 == 3\nE        +  where 4 = total([1, 2])\n",
+            "assert 4 == 3 + where 4 = total([1, 2])",
+        ),
+        ("E       Failed: DID NOT RAISE <class 'ValueError'>\n", "Failed: DID NOT RAISE <class"),
+        ("E       fixture 'client' not found\n", "fixture 'client' not found"),
+        ("E       SystemExit: 2\n", "SystemExit: 2"),
+        # The type is at the end of the block, and a later failure does not replace it.
+        (
+            'E     File "/workspace/a.py", line 3\nE       def (\nE   SyntaxError: invalid syntax\n'
+            "\nE   TypeError: later\n",
+            "SyntaxError: invalid syntax",
+        ),
+    ],
+)
+def test_every_kind_of_failure_names_what_broke(output, expected):
+    printed = "captured token=abc123\n"
+    detail = _failed_check_detail([failed(printed + output + printed)])
+    assert f"First error: {expected}" in detail
+    assert "abc123" not in detail and "later" not in detail
 
 
 def test_the_known_environment_hint_adds_no_error_line():
