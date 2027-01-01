@@ -21,7 +21,6 @@ from refactra.archive_isolation import INSTANCE_LABEL, isolation_mode, remove_co
 from refactra.candidate_patch import MAX_EDIT_FILE_BYTES, CandidatePatch, apply_candidate_patch
 from refactra.config import Settings
 from refactra.db import make_engine, sessions
-from refactra.diagnostics import diagnostic_id
 from refactra.environment_template import append_template_entries
 from refactra.models import Run, RunCandidateResult
 from refactra.publication_target import PublicationTargetError, save_publication_target
@@ -480,7 +479,7 @@ def prepare_candidate_commit(
                 text,
                 commit=receipt["commit_sha"],
                 base_sha=base,
-                warnings=publication_text.validation_warnings(saved["validation"], diagnostic_id),
+                checks=publication_text.check_notes(saved["validation"], saved.get("review")),
                 text_changes=publication_text.text_change_notes(saved.get("review")),
             )
             receipt["publication"] = {
