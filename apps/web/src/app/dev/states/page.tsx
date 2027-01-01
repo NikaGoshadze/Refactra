@@ -1,7 +1,7 @@
 import { AlertIcon, CheckCircleFillIcon, GitPullRequestDraftIcon, MarkGithubIcon } from "@primer/octicons-react";
 import { FailedChecksNotice } from "@/components/candidate-result-panel";
 import { DiffView } from "@/components/diff-view";
-import { RiskyLines } from "@/components/risky-lines";
+import { RiskyLines, type TextChange } from "@/components/risky-lines";
 import { HistoryFiltersPreview } from "@/components/run-history";
 import { ActionLabel, FilePath, RichText, SimpleMarkdown } from "@/components/rich-text";
 import { IdChip, Spinner, StageList, Working } from "@/components/working";
@@ -45,6 +45,16 @@ const risky = [
   " def test_summary_lines():",
   "",
 ].join("\n");
+
+// Existing text the change reworded or deleted, as the worker reports it.
+const textChanges: TextChange[] = [
+  {
+    path: "books_app/main.py", line: 86, kind: "text",
+    before: "Be encouraging and collaborative. Ask clarifying questions to better understand the user's vision.",
+    after: "Be encouraging and collaborative. Ask clarifying questions to better understand your vision.",
+  },
+  { path: "pizza_app/main.py", line: 118, kind: "comment", before: "Manually save the context to memory for the next turn", after: null },
+];
 
 const asset = "Replace binary file docs/logo.png\nBefore SHA-256 " + "a".repeat(64) + "\nAfter SHA-256 " + "b".repeat(64);
 
@@ -164,9 +174,9 @@ export default function StatesPage() {
         <details className="check-output"><summary>Show output</summary><pre>AssertionError: expected 140, got 90</pre></details>
       </li></ul>
     </section>
-    <section className="repository-card" aria-labelledby="risky-preview">
+    <section className="repository-card saved-plan" aria-labelledby="risky-preview">
       <h2 id="risky-preview">Lines to read before approving</h2>
-      <RiskyLines diff={risky} />
+      <RiskyLines diff={risky} textChanges={textChanges} />
       <DiffView diff={risky} />
     </section>
     <section className="repository-card" aria-labelledby="asset-preview">

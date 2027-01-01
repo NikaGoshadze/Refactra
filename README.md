@@ -8,7 +8,7 @@ Refactra helps you turn a small refactoring task into a GitHub draft pull reques
 2. **Choose a repository and branch.** If needed, install the Refactra GitHub App on a repository you can write to.
 3. **Describe the change.** Say what to refactor and what behavior to preserve, then select **Generate plan**.
 4. **Review the plan.** Check which files Refactra proposes to change and how it will verify the work. Request changes if needed, then approve the plan revision.
-5. **Review the diff and checks.** Refactra prepares the change and runs applicable checks in isolation. Review the affected files and any warnings before deciding whether to publish.
+5. **Review the diff and checks.** Refactra prepares the change and runs applicable checks in isolation. Review the affected files and any warnings before deciding whether to publish. If a change rewords or deletes text that was already in a Python file, such as a message, a prompt or a comment, Refactra lists it before you approve and in the pull request.
 6. **Approve publication.** Refactra pushes a new branch and opens a draft pull request for your normal GitHub review and merge process.
 
 The plan, the result and the pull request each have their own section. The one waiting for you opens by itself, and a closed section still shows where it stands, including checks that failed or could not run. Changes you ask for stay listed at the top of the plan.

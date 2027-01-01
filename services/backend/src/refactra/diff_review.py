@@ -1,11 +1,13 @@
 """Report observable evidence from the approved plan and its saved candidate diff."""
 
 import re
+from collections.abc import Mapping
 
 from pydantic import BaseModel
 
 from refactra.refactoring_plan import ASSET_CHECK, PATCH_CHECK, PlanContent
 from refactra.repository_validation import ValidationResult
+from refactra.text_review import TextChange, find_text_changes
 
 _HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 _ROUTE = re.compile(
@@ -35,10 +37,15 @@ class DiffReview(BaseModel):
     files: list[FileEvidence]
     criteria: list[CriterionEvidence]
     routes_to_review: list[RouteFinding]
+    text_changes: list[TextChange] = []  # Absent from results saved before this was reported.
 
 
 def review_candidate_diff(
-    plan: PlanContent, diff: str, checks: list[ValidationResult]
+    plan: PlanContent,
+    diff: str,
+    checks: list[ValidationResult],
+    before: Mapping[str, str] | None = None,
+    after: Mapping[str, str | None] | None = None,
 ) -> DiffReview:
     lines = diff.split("\n")
     headers = {
@@ -99,4 +106,7 @@ def review_candidate_diff(
             for criterion in plan.acceptance_criteria
         ],
         routes_to_review=[item for item in routes if (item.path, item.route) not in removed_routes],
+        text_changes=find_text_changes(
+            before or {}, after or {}, " ".join([goals, *intentions.values()])
+        ),
     )

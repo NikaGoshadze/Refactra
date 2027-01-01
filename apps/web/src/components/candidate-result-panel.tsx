@@ -9,7 +9,7 @@ import {
   AlertIcon, ArrowRightIcon, CheckCircleFillIcon, GitBranchIcon, GitPullRequestDraftIcon, LinkExternalIcon, SkipIcon,
 } from "@primer/octicons-react";
 import { DiffView } from "@/components/diff-view";
-import { RiskyLines } from "@/components/risky-lines";
+import { RiskyLines, type TextChange } from "@/components/risky-lines";
 import type { Detail } from "@/components/run-detail";
 import { RunSection, revealSection, useRunMoved, useSection, type SectionTone } from "@/components/run-section";
 import { ActionLabel, FilePath, RichText, SimpleMarkdown } from "@/components/rich-text";
@@ -35,6 +35,7 @@ type CandidateResult = {
     files: { path: string; action: string; diff_line: number | null }[];
     criteria: { id: string; description: string; passing_checks: string[] }[];
     routes_to_review: { path: string; route: string; diff_line: number }[];
+    text_changes?: TextChange[]; // Absent for older results.
   } | null;
   publication_target: PublicationTarget | null;
   publication_approval: PublicationApproval | null;
@@ -430,7 +431,7 @@ export function CandidateSections({ runId, detail, approved, approvedHere }: {
           </div>}
         </>}
 
-        <RiskyLines diff={result.diff} />
+        <RiskyLines diff={result.diff} textChanges={result.review?.text_changes} />
         <div className="plan-section">
           <h4>The change</h4>
           <DiffView diff={result.diff} />

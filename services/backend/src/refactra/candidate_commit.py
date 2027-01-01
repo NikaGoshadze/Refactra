@@ -455,6 +455,7 @@ def prepare_candidate_commit(
                 commit=receipt["commit_sha"],
                 base_sha=base,
                 warnings=publication_text.validation_warnings(saved["validation"], diagnostic_id),
+                text_changes=publication_text.text_change_notes(saved.get("review")),
             )
             receipt["publication"] = {
                 "commit_message": publication_text.commit_message(run_id, revision, text),

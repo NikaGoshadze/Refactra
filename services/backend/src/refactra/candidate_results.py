@@ -1,6 +1,7 @@
 """Persist the exact candidate, review diff and validation evidence."""
 
 import json
+from collections.abc import Mapping
 from dataclasses import asdict
 from hashlib import sha256
 from uuid import UUID
@@ -48,8 +49,12 @@ def save_validated_candidate(
     candidate: CandidatePatch,
     diff: bytes,
     checks: list[ValidationResult],
+    originals: Mapping[str, str] | None = None,
 ) -> RunCandidateResult:
-    """Trusted caller applied and validated the candidate in the approved workspace."""
+    """Trusted caller applied and validated the candidate in the approved workspace.
+
+    `originals` holds the modified Python files as they were, to report reworded text.
+    """
     run = session.get(Run, run_id, with_for_update=True, populate_existing=True)
     if run is None:
         raise CandidateResultError("Repository run could not be found.")
@@ -106,7 +111,13 @@ def save_validated_candidate(
             "candidate_sha256": candidate_hash,
             "diff": review_diff,
             "diff_sha256": diff_hash,
-            "review": review_candidate_diff(content, review_diff, checks).model_dump(),
+            "review": review_candidate_diff(
+                content,
+                review_diff,
+                checks,
+                originals,
+                {edit.path: edit.content for edit in candidate.edits},
+            ).model_dump(),
             "validation": [asdict(check) for check in checks],
         }
     )

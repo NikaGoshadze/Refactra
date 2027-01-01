@@ -115,13 +115,13 @@ def open_approved_draft(session_factory, run_id: UUID) -> dict:
                 "body": approved["pull_request_body"],
             }
         else:
+            saved = json.loads(result.document)
             pull_request = publication_text.pull_request_text(
                 None,
                 commit=commit,
                 base_sha=run.base_sha,
-                warnings=publication_text.validation_warnings(
-                    json.loads(result.document)["validation"], diagnostic_id
-                ),
+                warnings=publication_text.validation_warnings(saved["validation"], diagnostic_id),
+                text_changes=publication_text.text_change_notes(saved.get("review")),
             )
     if branch is None or (branch["target_sha256"], branch["commit_sha"], branch["head_branch"]) != (
         target_sha,

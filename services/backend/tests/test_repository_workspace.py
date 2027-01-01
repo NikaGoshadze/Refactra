@@ -169,7 +169,7 @@ def test_workspace_requires_verified_approval_and_stages_pinned_source(
         save_analysis_context(session, context)
         enqueue_repository_analysis(session, run.id)
     analyze_fixture_run(session_factory)
-    pinned_cart = b"from .pricing import price\nfrom .settings import API_KEY\n"
+    pinned_cart = b"from .pricing import price\nfrom .settings import API_KEY\n# Includes tax\n"
     if scenario == "withheld_source":
         pinned_cart += b'ACCESS_TOKEN = "synthetic-edit-secret"\n'
     pinned_pricing = b"def price(quantity): return quantity * 2\n"
@@ -491,7 +491,18 @@ def _exercise_validation_repair(session_factory, run_id, provider, monkeypatch, 
             select(RunCandidateResult).where(RunCandidateResult.run_id == run_id)
         )
         assert result is not None
-        checks = json.loads(result.document)["validation"]
+        saved = json.loads(result.document)
+        # The worker read the original before the patch, so the lost comment is reported.
+        assert saved["review"]["text_changes"] == [
+            {
+                "path": "src/cart.py",
+                "line": 3,
+                "kind": "comment",
+                "before": "Includes tax",
+                "after": None,
+            }
+        ]
+        checks = saved["validation"]
         assert next(check for check in checks if check["check_id"] == "python.pytest")[
             "status"
         ] == ("PASSED" if succeeds else "FAILED")
