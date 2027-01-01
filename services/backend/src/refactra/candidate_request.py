@@ -1,7 +1,6 @@
 """Structured model input and admission checks for one approved candidate."""
 
 import json
-from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -11,7 +10,11 @@ from sqlalchemy.orm import Session
 from refactra import publication_text
 from refactra.analysis_context import FORMAT, PreparedAnalysisContext
 from refactra.candidate_patch import MAX_EDIT_FILE_BYTES, CandidatePatch, CandidatePatchError
-from refactra.candidate_references import collect_candidate_references, valid_candidate_references
+from refactra.candidate_references import (
+    collect_candidate_references,
+    is_pytest_file,
+    valid_candidate_references,
+)
 from refactra.environment_template import template_preview
 from refactra.models import Run
 from refactra.refactoring_plan import is_env_path, load_approved_plan, plan_edit_kind
@@ -227,7 +230,10 @@ def prepare_candidate_context(
     source = approved_source(workspace)
     document["source"] = source
     references = collect_candidate_references(
-        workspace.root, source, {change.path for change in workspace.changes}
+        workspace.root,
+        source,
+        {change.path for change in workspace.changes},
+        document["approved_plan"],
     )
     if references:
         document["references"] = references
@@ -295,7 +301,7 @@ def check_candidate_context(session: Session, run_id: UUID, context_json: str) -
         != {change["path"] for change in changes if _has_source(change["path"], change["action"])}
         or not all(isinstance(text, str) for text in source.values())
         or not valid_candidate_references(
-            references, source, {change["path"] for change in changes}
+            references, source, {change["path"] for change in changes}, expected["approved_plan"]
         )
     ):
         raise ValueError("Candidate input must match the saved approval.")
@@ -304,11 +310,6 @@ def check_candidate_context(session: Session, run_id: UUID, context_json: str) -
             text = source[change["path"]]
             if not isinstance(text, str) or template_preview(text.encode()).decode() != text:
                 raise ValueError("Environment template source must contain only redacted entries.")
-
-
-def is_pytest_file(path: str) -> bool:
-    file = PurePosixPath(path)
-    return file.suffix == ".py" and (file.stem.startswith("test_") or file.stem.endswith("_test"))
 
 
 def previous_attempt_files(patch) -> dict[str, str]:

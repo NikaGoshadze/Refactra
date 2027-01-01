@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from pydantic import BaseModel
 
-from refactra.candidate_request import is_pytest_file
+from refactra.candidate_references import is_pytest_file
 
 if TYPE_CHECKING:
     from refactra.repository_workspace import ApprovedWorkspace
