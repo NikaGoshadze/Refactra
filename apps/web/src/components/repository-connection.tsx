@@ -8,7 +8,7 @@ import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent as Reac
 import { AnalysisRunPanel } from "@/components/analysis-run-panel";
 import { useSession } from "@/components/site-shell";
 import { WorkspaceSidebar } from "@/components/workspace-sidebar";
-import { WorkspaceSteps } from "@/components/workspace-steps";
+import { RUN_STEP, WorkspaceSteps } from "@/components/workspace-steps";
 import { accessNotice, ApiError, request } from "@/lib/api";
 import { cached, forget, remember } from "@/lib/cache";
 
@@ -42,7 +42,8 @@ function RepositoryPanel({ userId, restarted }: { userId: number; restarted: boo
     return value ? { status: "ready", value } : { status: "loading" };
   });
   const [revalidating, setRevalidating] = useState(false);
-  const [run, setRun] = useState(false);
+  // The step of the run started here, if any.
+  const [runStep, setRunStep] = useState<number | null>(null);
   const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState("");
   const [repository, setRepository] = useState<Load<Repository>>({ status: "idle" });
@@ -91,7 +92,7 @@ function RepositoryPanel({ userId, restarted }: { userId: number; restarted: boo
   async function choose(id: string) {
     verifying.current?.abort();
     setSelected(id);
-    setRun(false);
+    setRunStep(null);
     if (!id) { setRepository({ status: "idle" }); return; }
     // A repository verified in this tab in the last few minutes opens at once. The server checks
     // access again on every submission, so this only saves the wait; branches still refresh quietly.
@@ -154,7 +155,7 @@ function RepositoryPanel({ userId, restarted }: { userId: number; restarted: boo
     setReload((value) => value + 1);
   }
 
-  const step = run ? 2 : repository.status === "ready" ? 1 : 0;
+  const step = runStep ?? (repository.status === "ready" ? 1 : 0);
   const installUrl = listing.status === "ready" ? listing.value.install_url : null;
 
   return (
@@ -237,7 +238,7 @@ function RepositoryPanel({ userId, restarted }: { userId: number; restarted: boo
       {repository.status === "ready" && (
         <AnalysisRunPanel key={repository.value.repository_id} repositoryId={repository.value.repository_id}
           defaultBranch={repository.value.default_branch} branches={repository.value.branches}
-          branchesTruncated={repository.value.branches_truncated} onRunStarted={() => setRun(true)}
+          branchesTruncated={repository.value.branches_truncated} onRunStage={(stage) => setRunStep((current) => RUN_STEP[stage] ?? current)}
           {...(preset?.repositoryId === repository.value.repository_id
             ? { preferredBranch: preset.branch, initialTask: preset.task } : {})} />
       )}

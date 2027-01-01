@@ -1,6 +1,16 @@
 import { CheckIcon } from "@primer/octicons-react";
+import type { Stage } from "@/components/run-history";
 
 const STEPS = ["Repository", "Task", "Plan", "Draft PR"];
+
+const PLAN = 2;
+const DRAFT_PR = 3;
+/** The step a run has reached; a draft PR completes them all. A failed run stays where it stopped. */
+export const RUN_STEP: Record<Stage, number | null> = {
+  analyzing: PLAN, plan_ready: PLAN,
+  generating: DRAFT_PR, ready_to_publish: DRAFT_PR, publishing: DRAFT_PR,
+  published: STEPS.length, failed: null,
+};
 
 /** Where the user is in the workflow; the same four steps as the sign-in page. */
 export function WorkspaceSteps({ current }: { current: number }) {
