@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session
 from refactra import publication_text
 from refactra.config import Settings
 from refactra.db import make_engine, sessions
-from refactra.diagnostics import diagnostic_id
 from refactra.github_app import GitHubAppError
 from refactra.models import Run, RunEvent, RunPublicationTarget
 from refactra.publication_branch import load_approved_target, push_approved_branch
@@ -120,7 +119,7 @@ def open_approved_draft(session_factory, run_id: UUID) -> dict:
                 None,
                 commit=commit,
                 base_sha=run.base_sha,
-                warnings=publication_text.validation_warnings(saved["validation"], diagnostic_id),
+                checks=publication_text.check_notes(saved["validation"], saved.get("review")),
                 text_changes=publication_text.text_change_notes(saved.get("review")),
             )
     if branch is None or (branch["target_sha256"], branch["commit_sha"], branch["head_branch"]) != (
