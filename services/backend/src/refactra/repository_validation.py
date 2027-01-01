@@ -49,6 +49,10 @@ if TYPE_CHECKING:
 
 
 CHECK_TIMEOUT = 180
+# No check starts after this many seconds, so one change cannot hold the only worker for an hour.
+# With a last check that runs twice (see _validate_pytest), a stopping worker still finishes the
+# change within the 15 minutes that deploy/refactra-worker.service allows.
+ALL_CHECKS_TIMEOUT = 480
 MAX_OUTPUT_BYTES = 256 * 1024
 # Git and the archive reader run in the backend image: they need Git and Refactra's own code.
 IMAGE = "refactra-backend:local"
@@ -599,6 +603,7 @@ def validate_candidate(
 ) -> list[ValidationResult]:
     operation = approved_file_operation(workspace.changes, workspace.validation_checks)
     results = []
+    started = monotonic()
     image_id = ""
     image_error = None
     python_image = ""
@@ -609,6 +614,11 @@ def validate_candidate(
             continue
         try:
             targets = _targets(workspace, check)
+            if monotonic() - started > ALL_CHECKS_TIMEOUT:
+                raise RepositoryValidationError(
+                    "This check did not start, because the checks before it took over "
+                    f"{ALL_CHECKS_TIMEOUT // 60} minutes."
+                )
             if image_error:
                 raise RepositoryValidationError(image_error)
             if not image_id:
