@@ -193,7 +193,8 @@ h3 { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
 .stop-note, .waiting-note { border-top: 1px solid var(--border-muted); padding-top: 13px; font-size: 12px; line-height: 1.65; color: var(--muted); margin: 0; }
 .error-box, .waitlist-card .error-box { background: var(--danger-surface); color: #ffa198; border: 1px solid var(--danger-border); padding: 12px; margin-top: 14px; font-size: 13px; border-radius: var(--radius); }
 .error-box p { margin: 0 0 8px; }
-.error-box button { text-decoration: underline; border: 0; background: transparent; padding: 0; color: inherit; }
+.error-box p:last-child, .error-box .run-actions { margin: 0; }
+.error-box button, .error-box a { text-decoration: underline; border: 0; background: transparent; padding: 0; color: inherit; }
 footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 38px; padding: 22px 0; border-top: 1px solid var(--border-muted); font-size: 11px; color: var(--subtle); }
 @media (max-width: 760px) { .workspace { padding: 0 22px; } .topbar { height: auto; padding: 16px 0 12px; flex-wrap: wrap; gap: 12px 16px; } .topnav { order: 3; width: 100%; } .brand { font-size: 21px; } .environment { font-size: 10px; } .intro { padding-top: 38px; } h1 { letter-spacing: -1.2px; } .console-grid { grid-template-columns: 1fr; } .task-card, .activity-card { padding: 22px; } .empty-state { padding: 35px 15px; } footer { flex-direction: column; gap: 8px; } }
 

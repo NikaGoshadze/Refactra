@@ -99,6 +99,7 @@ test("submission retry reuses its key and a failed run shows the backend reason"
   const panel = page.getByRole("region", { name: "Describe the change" });
   const start = panel.getByRole("button", { name: "Generate plan" });
   const keys: string[] = [];
+  await page.clock.install();
   await panel.getByLabel("What would you like to refactor?").fill("Review cart");
   await page.route("**/api/v1/runs", (route) => {
     keys.push(route.request().headers()["idempotency-key"]);
@@ -107,14 +108,23 @@ test("submission retry reuses its key and a failed run shows the backend reason"
       : route.fulfill({ status: 202, json: receipt });
   });
   let reads = 0;
-  await page.route(`**${RUN_PATH}`, (route) => ++reads === 1
+  await page.route(`**${RUN_PATH}`, (route) => ++reads <= 5
     ? route.fulfill({ status: 502, json: { error: { message: "Could not verify repository access." } } })
     : route.fulfill({ json: { ...receipt, repository_id: REPOSITORY_ID, status: "FAILED", analysis_text: null,
       stop_reason: { message: "The run reached an analysis budget limit." } } }));
   await start.click();
   await expect(panel.getByRole("alert")).toHaveText("Source download failed.");
   await start.click();
+  // The page retries by itself first, and only then says what is wrong.
+  await expect.poll(() => reads).toBe(1);
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  for (let second = 0; second < 60; second += 1) {
+    await page.clock.runFor(1000);
+    await page.waitForTimeout(10);
+  }
   await expect(panel.getByRole("alert")).toHaveText("Could not verify repository access.");
+  expect(reads).toBe(5);
+  await expect(start).toBeDisabled();
   expect(keys).toHaveLength(2);
   expect(keys[1]).toBe(keys[0]);
   await panel.getByRole("button", { name: "Retry status" }).click();
@@ -544,7 +554,7 @@ test("a moved base branch explains itself and offers a similar task", async ({ p
   const pullRequest = page.getByRole("region", { name: "Pull request", exact: true });
   await expect(pullRequest.getByRole("alert")).toHaveText(moved);
   const link = pullRequest.getByRole("link", { name: "Start a similar task" });
-  await expect(link).toHaveAttribute("href", `/?repository=${REPOSITORY_ID}&branch=feature%2Fcart&task=Review+cart`);
+  await expect(link).toHaveAttribute("href", `/?repository=${REPOSITORY_ID}&branch=feature%2Fcart&run=${RUN_ID}`);
   await pullRequest.screenshot({ path: testInfo.outputPath("moved-base.png") });
 });
 

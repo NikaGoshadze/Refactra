@@ -4,9 +4,10 @@ import { GitBranchIcon, LightBulbIcon, SparkleFillIcon } from "@primer/octicons-
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { StartedRun } from "@/components/run-detail";
 import type { Stage } from "@/components/run-history";
+import { SignInAgain, useSession } from "@/components/site-shell";
 import { IdChip, queueNote, Working } from "@/components/working";
-import { request } from "@/lib/api";
-import { nextUnchanged, pollDelay } from "@/lib/polling";
+import { isRefusal, isSignedOut, request } from "@/lib/api";
+import { MAX_FAILED_POLLS, nextUnchanged, pollDelay } from "@/lib/polling";
 
 type Receipt = { run_id: string; base_branch: string; base_sha: string };
 type RunStatus = "CREATED" | "ANALYZING" | "NEEDS_HUMAN_REVIEW" | "FAILED";
@@ -43,9 +44,11 @@ export function AnalysisRunPanel({
   // A similar-task link may name a branch; use it only if the repository still has it.
   const startBranch = preferredBranch && (!branchOptions || branchOptions.includes(preferredBranch))
     ? preferredBranch : defaultBranch;
+  const { ended } = useSession();
   const [available, setAvailable] = useState<boolean | null>(null);
   const [workerAvailable, setWorkerAvailable] = useState(true);
   const [capabilityError, setCapabilityError] = useState<string | null>(null);
+  const [capabilityRetry, setCapabilityRetry] = useState(0);
   const [branch, setBranch] = useState(startBranch);
   const [task, setTask] = useState(initialTask.slice(0, 4000));
   const [busy, setBusy] = useState(false);
@@ -58,7 +61,8 @@ export function AnalysisRunPanel({
   const submission = useRef<{ body: string; key: string } | null>(null);
   const runId = target?.run_id;
   const revision = run ?? target;
-  const tracking = Boolean(runId && !statusError && (!run || isActive(run.status)));
+  // Also while its state is unknown: starting again could pay for the same plan twice.
+  const tracking = Boolean(runId && (!run || isActive(run.status)));
 
   useEffect(() => {
     const controller = new AbortController();
@@ -74,15 +78,16 @@ export function AnalysisRunPanel({
       );
     });
     return () => controller.abort();
-  }, []);
+  }, [capabilityRetry]);
 
   useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
-    if (!runId) return;
+    if (!runId || ended) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let previous: string | null = null;
     let unchanged = 0;
+    let failures = 0;
     async function poll() {
       try {
         const current = await request<AnalysisRun>(`runs/${runId}`, {
@@ -90,20 +95,23 @@ export function AnalysisRunPanel({
         });
         if (controller.signal.aborted) return;
         setRun(current);
+        failures = 0;
         // Poll every 5 s while the status changes, backing off to 15 s while it stays the same.
         const signature = JSON.stringify(current);
         unchanged = nextUnchanged(previous, signature, unchanged);
         previous = signature;
         if (isActive(current.status)) timer = setTimeout(poll, pollDelay(5000, unchanged));
       } catch (error) {
-        if (!controller.signal.aborted) setStatusError(
-          errorMessage(error, "Run status check timed out.", "Could not check run status."),
-        );
+        if (controller.signal.aborted || isSignedOut(error)) return;
+        failures += 1;
+        unchanged += 1; // Wait longer before each retry.
+        if (failures < MAX_FAILED_POLLS && !isRefusal(error)) timer = setTimeout(poll, pollDelay(5000, unchanged));
+        else setStatusError(errorMessage(error, "Run status check timed out.", "Could not check run status."));
       }
     }
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [runId, retry]);
+  }, [runId, retry, ended]);
 
   function track(next: Receipt) {
     setRun(null);
@@ -147,7 +155,10 @@ export function AnalysisRunPanel({
     <section className="repository-card analysis-card" aria-labelledby="analysis-title">
       <h2 id="analysis-title">Describe the change</h2>
       <p className="repository-subtitle">Refactra reads the repository and proposes a plan. Nothing changes until you approve it.</p>
-      {capabilityError ? <p role="alert">{capabilityError}</p>
+      {capabilityError ? <div className="error-box">
+          <p role="alert">{capabilityError}</p>
+          <button type="button" onClick={() => { setCapabilityError(null); setCapabilityRetry((value) => value + 1); }}>Retry</button>
+        </div>
         : available === null ? <>
           <p className="sr-only" role="status">Checking analysis availability…</p>
           <div className="skeleton-composer" aria-hidden="true"><span /><span /><span /></div>
@@ -190,10 +201,10 @@ export function AnalysisRunPanel({
           </details>
           <button className="primary-button generate-button" type="submit" disabled={busy || tracking || !branch.trim() || !task.trim()}>
             <SparkleFillIcon size={16} aria-hidden="true" className={busy ? "spin" : undefined} />
-            {busy ? "Starting…" : tracking ? "Generating plan…" : "Generate plan"}
+            {busy ? "Starting…" : tracking && !statusError ? "Generating plan…" : "Generate plan"}
           </button>
         </form>}
-      {submissionError && <p className="error-box" role="alert">{submissionError}</p>}
+      {submissionError && <p className="error-box" role="alert">{submissionError}{ended && <> <SignInAgain /></>}</p>}
       {runId && <>
         <div className="run-chips">
           <IdChip label="Run" value={runId} length={8} />

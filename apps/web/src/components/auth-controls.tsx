@@ -11,8 +11,8 @@ import { signInPath } from "@/lib/navigation";
 
 /** The account menu, shown in the top bar. On app pages (`gate`), signed-out visitors go to the sign-in page and
  * users without access go to the waitlist page. */
-export function AuthControls({ session, onSessionChange, gate = false }: {
-  session: SessionStatus | null; onSessionChange: (session: SessionStatus) => void; gate?: boolean;
+export function AuthControls({ session, onSessionChange, ended, gate = false }: {
+  session: SessionStatus | null; onSessionChange: (session: SessionStatus) => void; ended: boolean; gate?: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -54,6 +54,18 @@ export function AuthControls({ session, onSessionChange, gate = false }: {
     return () => controller.abort();
   }, [retry, pathname, onSessionChange]);
 
+  // After signing in again in another tab, this one goes on where it stopped as soon as it is shown.
+  useEffect(() => {
+    if (!ended) return;
+    const check = () => {
+      if (!document.hidden) request<SessionStatus>("auth/session")
+        .then((current) => { if (current.authenticated) onSessionChange(current); })
+        .catch(() => undefined); // The page still says that the sign-in ended.
+    };
+    document.addEventListener("visibilitychange", check);
+    return () => document.removeEventListener("visibilitychange", check);
+  }, [ended, onSessionChange]);
+
   useEffect(() => {
     if (!gate || !session) return;
     if (!session.authenticated) router.replace(signInPath(pathname + window.location.search));
@@ -80,7 +92,7 @@ export function AuthControls({ session, onSessionChange, gate = false }: {
 
   return (
     <section className="account-bar" aria-label="GitHub account">
-      {loading ? <span className="avatar-skeleton" role="status"><span className="sr-only">Checking account…</span></span> : session?.authenticated ? (
+      {loading ? <span className="avatar-skeleton" role="status"><span className="sr-only">Checking account…</span></span> : session?.authenticated && !ended ? (
         <details className="account-menu" ref={menu}>
           <summary aria-label={`Account menu for ${session.user.login}`}>
             {/* GitHub serves the avatar; the user ID is already public on GitHub. */}
@@ -100,7 +112,7 @@ export function AuthControls({ session, onSessionChange, gate = false }: {
       ) : session ? <>
         <span className="sr-only" role="status">Not signed in</span>
         {/* Through the sign-in page, where the privacy text is agreed to. */}
-        <Link className="account-signin" href={signInPath(pathname)}>Sign in</Link>
+        <Link className="account-signin" href={signInPath(pathname)} target={ended ? "_blank" : undefined}>Sign in</Link>
       </> : <button type="button" onClick={retryAccount}>Retry account</button>}
       {error && <p className="account-error" role="alert">{error}</p>}
     </section>

@@ -9,8 +9,9 @@ import { AnalysisRunPanel } from "@/components/analysis-run-panel";
 import { useSession } from "@/components/site-shell";
 import { WorkspaceSidebar } from "@/components/workspace-sidebar";
 import { RUN_STEP, WorkspaceSteps } from "@/components/workspace-steps";
-import { accessNotice, ApiError, request } from "@/lib/api";
+import { accessNotice, isRefusal, request } from "@/lib/api";
 import { cached, forget, remember } from "@/lib/cache";
+import { similarTask } from "@/lib/similar-task";
 
 type UserRepository = {
   id: number; full_name: string; private: boolean; default_branch: string; installation_id: number; writable: boolean;
@@ -52,16 +53,19 @@ function RepositoryPanel({ userId, restarted }: { userId: number; restarted: boo
   const verifying = useRef<AbortController | null>(null);
   const presetRead = useRef(false);
 
-  // "Start a similar task" links carry ?repository=&branch=&task=; apply them once, after the
-  // list shows the repository is still available.
-  const applyPreset = useEffectEvent((value: Listing) => {
+  // "Start a similar task" links carry ?repository=&branch=&run=, and older ones the task itself; apply
+  // them once, after the list shows the repository is still available.
+  const applyPreset = useEffectEvent(async (value: Listing) => {
     if (presetRead.current) return;
     presetRead.current = true;
     const params = new URLSearchParams(window.location.search);
     const id = params.get("repository");
     const match = value.repositories.find((item) => String(item.id) === id && item.writable);
     if (!match) return;
-    setPreset({ repositoryId: match.id, branch: params.get("branch"), task: params.get("task") ?? "" });
+    const run = params.get("run");
+    const task = params.get("task") ?? (run ? await similarTask(run).catch(() => "") : "");
+    if (verifying.current) return; // Another repository was chosen meanwhile.
+    setPreset({ repositoryId: match.id, branch: params.get("branch"), task });
     void choose(String(match.id));
   });
 
@@ -70,13 +74,13 @@ function RepositoryPanel({ userId, restarted }: { userId: number; restarted: boo
     const shown = cached<Listing>(cacheKey);
     const quiet = setTimeout(() => {
       setRevalidating(Boolean(shown));
-      if (shown) applyPreset(shown);
+      if (shown) void applyPreset(shown);
     }, 0);
     request<Listing>("user/repositories", { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(TIMEOUT_MS)]) })
       .then((value) => {
         if (controller.signal.aborted) return;
         setListing({ status: "ready", value: remember(cacheKey, value) });
-        applyPreset(value);
+        void applyPreset(value);
       })
       .catch((error: unknown) => {
         // A failed background refresh keeps the list already on screen.
@@ -109,9 +113,9 @@ function RepositoryPanel({ userId, restarted }: { userId: number; restarted: boo
       if (!controller.signal.aborted) setRepository({ status: "ready", value: remember(key, value) });
     } catch (error) {
       if (controller.signal.aborted) return;
-      // A refusal from the server (access revoked, App removed) replaces the remembered result.
-      // A timeout or network failure during a quiet refresh keeps it.
-      if (error instanceof ApiError) forget(key);
+      // Only a refusal (access revoked, App removed) replaces the remembered result. Any other failure of a
+      // quiet refresh keeps it, with the task being typed: the server checks access again on submission.
+      if (isRefusal(error)) forget(key);
       else if (known) return;
       setRepository({
         status: "error", message: failure(error, "The access check timed out. Try again.", "Could not check repository access."),

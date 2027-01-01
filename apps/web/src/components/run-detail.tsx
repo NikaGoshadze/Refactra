@@ -8,9 +8,9 @@ import { IdChip } from "@/components/working";
 import { MOVING, STAGE_LABELS, STAGE_TONE, formatDate, knownRun, type RunSummary, type Stage } from "@/components/run-history";
 import { SavedPlanPanel } from "@/components/saved-plan-panel";
 import { useSession } from "@/components/site-shell";
-import { ApiError, accessNotice, request } from "@/lib/api";
+import { ApiError, accessNotice, isSignedOut, request } from "@/lib/api";
 import { useLiveRuns } from "@/lib/live-runs";
-import { similarTaskHref } from "@/lib/similar-task";
+import { similarTaskLink } from "@/lib/similar-task";
 
 export type PlanUpdate = { at: string; revision: number; notes: string; answers: { question: string; answer: string }[] };
 export type Detail = {
@@ -18,8 +18,6 @@ export type Detail = {
   // Taken from a list this tab already loaded, to show while the run itself loads.
   partial?: boolean;
 };
-// The run is gone or this account may no longer see it, unlike a check that merely failed.
-const CLOSED = ["not_found", "authentication_required"];
 
 /** A run's summary, task and requested plan updates, kept current while the run moves and after each change here. */
 function useRunDetail(runId: string, { known, keepTrying = false }: { known?: RunSummary; keepTrying?: boolean }) {
@@ -33,9 +31,12 @@ function useRunDetail(runId: string, { known, keepTrying = false }: { known?: Ru
       const value = await request<Detail>(`runs/${runId}/timeline`, { signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]) });
       if (!signal.aborted) setDetail(value);
     } catch (reason) {
-      const closed = reason instanceof ApiError && CLOSED.includes(reason.code ?? "");
-      // Once the run is on screen, a failed check is simply tried again.
-      if (!signal.aborted && !keepTrying && (closed || !loaded)) setError(reason instanceof Error ? reason.message : "Could not load this run.");
+      // The run is gone or this account may no longer see it, unlike a check that merely failed.
+      const closed = reason instanceof ApiError && reason.code === "not_found";
+      // Once the run is on screen, a failed check is simply tried again, and so is any after signing in again.
+      if (!signal.aborted && !keepTrying && !isSignedOut(reason) && (closed || !loaded)) {
+        setError(reason instanceof Error ? reason.message : "Could not load this run.");
+      }
       throw reason;
     }
   });
@@ -90,7 +91,7 @@ function RunSummaryCard({ detail, onRenamed }: { detail: Detail; onRenamed: (tit
         <div><dt>Run ID</dt><dd><IdChip label="Run" value={summary.run_id} length={8} /></dd></div>
       </dl>
       <p className="run-actions">
-        <Link href={similarTaskHref(summary, detail.task_text)} inert={detail.partial}>Start a similar task</Link>
+        <Link {...similarTaskLink(summary, detail.task_text)} inert={detail.partial}>Start a similar task</Link>
         <Link href="/history">Back to history</Link>
       </p>
     </section>

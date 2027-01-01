@@ -2,17 +2,18 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { request } from "@/lib/api";
-import { similarTaskHref } from "@/lib/similar-task";
-import { nextUnchanged, pollDelay } from "@/lib/polling";
+import { isSignedOut, request } from "@/lib/api";
+import { similarTaskLink } from "@/lib/similar-task";
+import { MAX_FAILED_POLLS, nextUnchanged, pollDelay } from "@/lib/polling";
 import {
   AlertIcon, ArrowRightIcon, CheckCircleFillIcon, GitBranchIcon, GitPullRequestDraftIcon, LinkExternalIcon, SkipIcon,
 } from "@primer/octicons-react";
 import { DiffView } from "@/components/diff-view";
 import { RiskyLines, type TextChange } from "@/components/risky-lines";
 import type { Detail } from "@/components/run-detail";
-import { RunSection, revealSection, useRunMoved, useSection, type SectionTone } from "@/components/run-section";
+import { RunSection, revealSection, useRunMoved, useSection, useTellRuns, type SectionTone } from "@/components/run-section";
 import { ActionLabel, FilePath, RichText, SimpleMarkdown } from "@/components/rich-text";
+import { SignInAgain, useSession } from "@/components/site-shell";
 import { IdChip, queueNote, Spinner, StageList } from "@/components/working";
 
 type PublicationApproval = { result_revision: number };
@@ -95,8 +96,6 @@ type CandidateProgress = {
   stop_code?: string | null;
 };
 
-// Polling retries this many failed updates in a row before it waits for "Try again".
-const MAX_FAILED_POLLS = 5;
 
 export function FailedChecksNotice() {
   return <p className="repair-reason" role="status">Some checks failed. Review the output and diff before approving publication.</p>;
@@ -134,10 +133,12 @@ export function CandidateSections({ runId, detail, approved, approvedHere }: {
   // `approved` is null until the plan has loaded; `approvedHere` means the owner just approved it on this page.
   runId: string; detail: Detail | null; approved: boolean | null; approvedHere: boolean;
 }) {
+  const { ended } = useSession();
   const [progress, setProgress] = useState<CandidateProgress | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [approving, setApproving] = useState(false);
+  const [publishedHere, setPublishedHere] = useState(false);
   const [writeError, setWriteError] = useState<{ kind: "approval" | "waiver"; message: string } | null>(null);
   const [waiverReasons, setWaiverReasons] = useState<Record<number, string>>({});
   const [waiving, setWaiving] = useState<number | null>(null);
@@ -163,12 +164,10 @@ export function CandidateSections({ runId, detail, approved, approvedHere }: {
         setLoadError(null);
       }
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || isSignedOut(error)) return;
       failures.current += 1;
       unchanged.current += 1; // Wait longer before each retry.
-      setLoadError(error instanceof DOMException && error.name === "TimeoutError"
-        ? "Loading the result timed out."
-        : error instanceof Error ? error.message : "Could not load the saved result.");
+      setLoadError(error instanceof Error ? error.message : "Could not load the saved result.");
     } finally {
       pending.current = null;
     }
@@ -182,13 +181,12 @@ export function CandidateSections({ runId, detail, approved, approvedHere }: {
     setRetrying(false);
   }
 
+  useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
+    if (ended) return;
     const initial = window.setTimeout(loadResult, 0);
-    return () => {
-      window.clearTimeout(initial);
-      pending.current?.abort();
-    };
-  }, [loadResult]);
+    return () => window.clearTimeout(initial);
+  }, [loadResult, ended]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -201,11 +199,13 @@ export function CandidateSections({ runId, detail, approved, approvedHere }: {
   }, []);
 
   useRunMoved(detail, () => void loadResult());
+  useTellRuns(progress && [progress.status, progress.result?.revision, progress.result?.publication?.status].join(" "));
+  useEffect(() => { if (publishedHere) revealSection("pr", "nearest"); }, [publishedHere]);
 
   // Right after an approval here, the last answer can still be from before it: the work has started.
   const status = approvedHere && progress?.status === "idle" && !progress.result ? "queued" : progress?.status;
   useEffect(() => {
-    if (!status || status === "idle" || status === "failed" || approving) return;
+    if (!status || status === "idle" || status === "failed" || approving || ended) return;
     let timer: number;
     let stopped = false;
     // Poll every 4 s while progress changes, backing off to 15 s while it stays the same. A busy
@@ -232,7 +232,7 @@ export function CandidateSections({ runId, detail, approved, approvedHere }: {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", shown);
     };
-  }, [status, loadError, approving, loadResult]);
+  }, [status, loadError, approving, ended, loadResult]);
 
   async function approvePublication(result: CandidateResult) {
     if (pending.current || !result.publication_target || result.publication_approval) return;
@@ -250,6 +250,7 @@ export function CandidateSections({ runId, detail, approved, approvedHere }: {
       if (!controller.signal.aborted) {
         setProgress({ status: "publishing", message: null,
           result: { ...result, publication_approval: approval } });
+        setPublishedHere(true);
       }
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -323,7 +324,8 @@ export function CandidateSections({ runId, detail, approved, approvedHere }: {
     if (publication?.status === "draft_opened") return ["ok", `Draft PR #${publication.number} is open`];
     if (publishFailed) return ["warn", "Could not open the pull request"];
     if (status === "publishing") return loadError ? ["warn", "Could not check for progress"]
-      : ["busy", publication?.status === "branch_pushed" ? "Opening the draft pull request…" : "Pushing the new branch…"];
+      : ["busy", publication?.status === "branch_pushed" ? "Opening the draft pull request…"
+        : queueNote(progress?.runs_ahead) ?? "Pushing the new branch…"];
     if (status !== "idle" || !result) return ["off", approved === null && !started ? "Loading…" : "Ready after the result"];
     if (publication) return ["ok", "Branch pushed"];
     if (result.publication_approval) return ["ok", "Publication approved"];
@@ -340,7 +342,7 @@ export function CandidateSections({ runId, detail, approved, approvedHere }: {
     <button type="button" onClick={tryAgain} disabled={retrying}>{retryLabel("Try again")}</button>
   </div>;
   const writeProblem = writeError && <div className="error-box">
-    <p role="alert">{writeError.message}</p>
+    <p role="alert">{writeError.message}{ended && <> <SignInAgain /></>}</p>
     <button type="button" onClick={tryAgain} disabled={retrying}>{retryLabel("Load the latest result")}</button>
   </div>;
   return <>
@@ -476,12 +478,13 @@ export function CandidateSections({ runId, detail, approved, approvedHere }: {
         </div>}
         {status === "publishing" &&
           <StageList steps={PUBLICATION_STEPS} current={publication?.status === "branch_pushed" ? "open" : "push"} />}
+        {status === "publishing" && queueNote(progress?.runs_ahead) && <p className="queue-note">{queueNote(progress?.runs_ahead)}</p>}
         {status === "publishing" && updateError}
         {publishFailed && <p className="error-box" role="alert">{progress?.message}</p>}
         {/* After the base branch moved, the same task has to start again on the current branch. */}
         {progress?.stop_code === "publication_base_moved" && <p className="similar-task">
-          <Link className="repository-check" href={detail && !detail.partial
-            ? similarTaskHref(detail.summary, detail.task_text) : `/runs/${runId}`}>Start a similar task</Link></p>}
+          <Link className="repository-check" {...(detail && !detail.partial
+            ? similarTaskLink(detail.summary, detail.task_text) : { href: `/runs/${runId}` })}>Start a similar task</Link></p>}
         {publication?.status === "branch_pushed" && status !== "publishing" && <p role="status">Branch pushed.</p>}
         {publication?.status === "draft_opened" && <div className="success-card appear">
           <span className="success-icon pop" aria-hidden="true"><CheckCircleFillIcon size={24} /></span>
