@@ -1,6 +1,8 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from threading import Barrier
 from uuid import UUID, uuid4
 
 import httpx
@@ -382,6 +384,30 @@ def test_a_failed_run_counts_toward_the_daily_limit_but_a_retry_does_not(
     # Retrying the accepted submission with its key still returns that run.
     retry = submit(client, key)
     assert retry.status_code == 202 and retry.headers["Location"] == first.headers["Location"]
+
+
+def test_a_retry_racing_its_first_request_returns_the_run_at_the_daily_limit(
+    browser, monkeypatch, session_factory
+):
+    client, _, _, _ = browser
+    monkeypatch.setenv("REFACTRA_USER_DAILY_RUNS", "1")
+    key = uuid4()
+    both_missed = Barrier(2)
+    resolve_revision = repository_routes.resolve_revision
+
+    def resolve_together(*args, **kwargs):
+        # Both requests have looked for the run and found none before either takes the lock.
+        both_missed.wait(timeout=10)
+        return resolve_revision(*args, **kwargs)
+
+    monkeypatch.setattr(repository_routes, "resolve_revision", resolve_together)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, retry = pool.map(lambda _: submit(client, key, prepare=False), range(2))
+    assert (first.status_code, retry.status_code) == (202, 202)
+    assert first.json() == retry.json()
+    with session_factory() as session:
+        assert session.scalar(select(func.count()).select_from(Run)) == 1
+        assert session.scalars(select(RunCommand.kind)).all() == [PREPARE_SNAPSHOT]
 
 
 def test_the_run_page_gets_its_summary_and_timeline(browser):
