@@ -43,9 +43,9 @@ from refactra.repository_candidate import (
     process_repository_candidate,
     queue_candidate_retry,
 )
-from refactra.repository_routes import candidate_failure_message
 from refactra.repository_snapshot import SourceFile, SourceSnapshot
 from refactra.repository_validation import ValidationResult, candidate_checks, validate_candidate
+from refactra.run_stages import candidate_failure
 from refactra.worker import claim_command
 
 from .test_analysis_context import prepare
@@ -353,7 +353,8 @@ def test_workspace_requires_verified_approval_and_stages_pinned_source(
                 "code": "candidate_source_withheld",
                 "path": "src/cart.py",
             }
-            assert candidate_failure_message(session, run.id).startswith(
+            events = {event.event_type: event.payload}
+            assert candidate_failure(GENERATE_CANDIDATE, events).startswith(
                 "src/cart.py may contain a credential"
             )
         assert "candidate_source_withheld" in caplog.text

@@ -91,7 +91,15 @@ def _retry_later(session, command, code: str, event_type: str = COMMAND_RETRY) -
 
 
 def _finish(
-    session, command, run, now, *, code, result: AnalysisResult | None = None, queue_plan=False
+    session,
+    command,
+    run,
+    now,
+    *,
+    code,
+    limit=None,
+    result: AnalysisResult | None = None,
+    queue_plan=False,
 ):
     if result is not None:
         session.add(
@@ -117,7 +125,8 @@ def _finish(
     run.status = "NEEDS_HUMAN_REVIEW" if success else "FAILED"
     run.version += 1
     run.updated_at = now
-    session.add(RunEvent(run_id=run.id, event_type="RUN_STOPPED", payload={"code": code}))
+    payload = {"code": code, **({"limit": limit} if limit else {})}
+    session.add(RunEvent(run_id=run.id, event_type="RUN_STOPPED", payload=payload))
 
 
 def _access_outcome(authorize, run: Run) -> str | None:
@@ -223,6 +232,7 @@ def process_repository_analysis(
         )
         finished = True
 
+    limit = None
     try:
         execute_read_only_analysis(
             session_factory,
@@ -236,8 +246,8 @@ def process_repository_analysis(
             return True
         # The claim changed before settlement; never report readiness without a saved result.
         code = "analysis_result_missing"
-    except BudgetExceeded:
-        code = "analysis_budget_exceeded"
+    except BudgetExceeded as error:
+        code, limit = "analysis_budget_exceeded", error.code
     except AnalysisProviderError:
         code = "analysis_provider_failed"
     except ValueError:
@@ -253,7 +263,8 @@ def process_repository_analysis(
             if receipt is not None and receipt.settled_at is None:
                 code = "analysis_outcome_unknown"
         run = session.get(Run, run_id, with_for_update=True)
-        _finish(session, command, run, session.scalar(select(func.now())), code=code)
+        now = session.scalar(select(func.now()))
+        _finish(session, command, run, now, code=code, limit=limit)
         return True
 
 

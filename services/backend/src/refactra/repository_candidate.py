@@ -290,7 +290,7 @@ def process_repository_candidate(
             raise CandidatePatchError("The candidate claim was lost before model admission.")
         command.lease_until = now + timedelta(seconds=120)
 
-    error_code = None
+    error_code = limit = None
     withheld_path = None
     rejection = None
     temporary = False
@@ -352,7 +352,7 @@ def process_repository_candidate(
                     repair_detail=str(error),
                 )
     except BudgetExceeded as error:
-        error_code = "candidate_budget_exceeded"
+        error_code, limit = "candidate_budget_exceeded", error.code
         workflow_log(
             "candidate_budget_rejected",
             warning=True,
@@ -441,6 +441,7 @@ def process_repository_candidate(
                 payload={
                     "command_id": str(command_id),
                     **({"code": error_code} if error_code else {}),
+                    **({"limit": limit} if limit else {}),
                     **({"path": withheld_path} if withheld_path else {}),
                     **({"rejection": rejection} if rejection else {}),
                 },
