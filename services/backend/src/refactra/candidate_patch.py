@@ -1,6 +1,10 @@
 """Apply bounded, structured candidate edits to a freshly staged workspace."""
 
+import ast
+import json
 import re
+import tomllib
+import warnings
 from base64 import b64decode
 from collections.abc import Iterator
 from difflib import diff_bytes, unified_diff
@@ -71,6 +75,27 @@ def _diff_lines(path: str, before: bytes | None, after: bytes | None) -> Iterato
         tofile=new_name,
     ):
         yield line if line.endswith(b"\n") else line + b"\n\\ No newline at end of file\n"
+
+
+def syntax_problem(path: PurePosixPath, text: str) -> str | None:
+    """Say where a JSON, TOML or Python file cannot be read; None for a valid or other file."""
+    try:
+        # TypeScript allows comments in its own configuration files.
+        if path.suffix == ".json" and not path.name.startswith(("tsconfig", "jsconfig")):
+            json.loads(text)
+        elif path.suffix == ".toml":
+            tomllib.loads(text)
+        elif path.suffix == ".py":
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                ast.parse(text)
+    except SyntaxError as error:
+        return f"{path}:{error.lineno} is not valid Python: {error.msg}."
+    except json.JSONDecodeError as error:
+        return f"{path}:{error.lineno} is not valid JSON: {error.msg}."
+    except (ValueError, RecursionError):
+        return f"{path} is not valid {path.suffix[1:].upper()}."
+    return None
 
 
 def apply_candidate_patch(workspace: "ApprovedWorkspace", candidate: CandidatePatch) -> bytes:
@@ -167,6 +192,12 @@ def apply_candidate_patch(workspace: "ApprovedWorkspace", candidate: CandidatePa
                 raise CandidatePatchError("The review diff exceeds the 200 KiB limit.")
             diff.extend(line)
         writes.append((destination, edit.action, after))
+        path = PurePosixPath(edit.path)
+        if after is not None and (problem := syntax_problem(path, after.decode())):
+            # Code for another Python version may not have been readable before either.
+            old = before is not None and path.suffix == ".py"
+            if not (old and syntax_problem(path, before.decode())):
+                raise CandidatePatchError(problem)
 
     if not writes:
         raise CandidatePatchError("The approved candidate made no changes.")
