@@ -31,7 +31,6 @@ from refactra.models import (
 from refactra.publication_target import (
     PUBLICATION_APPROVED,
     PUBLICATION_PR_OPENED,
-    PUBLISH_CANDIDATE,
 )
 from refactra.publication_text import clean_title
 from refactra.refactoring_plan import GENERATE_PLAN, PLAN_FEEDBACK_REQUESTED, pair_plan_answers
@@ -40,11 +39,13 @@ from refactra.repository_analysis_worker import WORKFLOW
 from refactra.run_stages import (
     ANALYSIS_FAILURE_MESSAGES,
     CANDIDATE_STAGES,
-    PUBLICATION_FAILURE_MESSAGES,
+    STOP_EVENTS,
+    analysis_failure,
+    candidate_failure,
+    latest_events,
+    plan_failure,
 )
 from refactra.session_routes import is_trusted_mutation
-
-PLAN_FAILURE = "The worker could not generate a plan. Start the run again."
 
 Stage = Literal[
     "analyzing", "plan_ready", "generating", "ready_to_publish", "publishing", "published", "failed"
@@ -161,6 +162,16 @@ def _stage():
         )
         .exists()
     )
+    # A plan being updated waits for the worker, not for the owner.
+    updating_plan = (
+        select(1)
+        .where(
+            RunCommand.run_id == Run.id,
+            RunCommand.kind == GENERATE_PLAN,
+            RunCommand.status.in_(["PENDING", "CLAIMED"]),
+        )
+        .exists()
+    )
     failed_candidate = (
         select(1)
         .where(
@@ -182,7 +193,7 @@ def _stage():
         ),
         (select(1).where(RunCandidateResult.run_id == Run.id).exists(), "ready_to_publish"),
         (select(1).where(RunPlanApproval.run_id == Run.id).exists(), "generating"),
-        (plan, "plan_ready"),
+        (plan & ~updating_plan, "plan_ready"),
         else_="analyzing",
     )
 
@@ -278,16 +289,7 @@ def summarize_runs(session: Session, page: list[tuple[Run, Stage]]) -> list[RunS
             .group_by(RunEvent.run_id)
         ).all()
     )
-    events: dict[UUID, dict[str, dict]] = {}
-    for run_id, kind, payload in session.execute(
-        select(RunEvent.run_id, RunEvent.event_type, RunEvent.payload)
-        .where(
-            RunEvent.run_id.in_(ids),
-            RunEvent.event_type.in_(["RUN_STOPPED", "PUBLICATION_STOPPED", PUBLICATION_PR_OPENED]),
-        )
-        .order_by(RunEvent.id)
-    ):
-        events.setdefault(run_id, {})[kind] = payload if isinstance(payload, dict) else {}
+    events = latest_events(session, ids, [*STOP_EVENTS, PUBLICATION_PR_OPENED])
     # The most recent failed candidate step per run; later rows overwrite earlier ones.
     failed_commands = dict(
         session.execute(
@@ -313,20 +315,11 @@ def summarize_runs(session: Session, page: list[tuple[Run, Stage]]) -> list[RunS
             )
         elif stage == "failed":
             if run.status == "FAILED":
-                code = seen.get("RUN_STOPPED", {}).get("code")
-                stop_reason = ANALYSIS_FAILURE_MESSAGES.get(
-                    code, "Analysis could not be completed."
-                )
+                stop_reason = analysis_failure(seen.get("RUN_STOPPED", {}))[1]
             elif run.id in failed_commands:
-                stop_reason = CANDIDATE_STAGES[failed_commands[run.id]][1]
-                code = seen.get("PUBLICATION_STOPPED", {}).get("code")
-                if (
-                    failed_commands[run.id] == PUBLISH_CANDIDATE
-                    and code in PUBLICATION_FAILURE_MESSAGES
-                ):
-                    stop_reason = PUBLICATION_FAILURE_MESSAGES[code]
+                stop_reason = candidate_failure(failed_commands[run.id], seen)
             else:
-                stop_reason = PLAN_FAILURE
+                stop_reason = plan_failure(seen.get("PLAN_GENERATION_FAILED", {}))
         task = " ".join(run.task_text.split())
         summaries.append(
             RunSummary(
@@ -386,7 +379,7 @@ def _timeline_entry(kind: str, payload: dict, succeeded: bool) -> tuple[str, str
     if kind == "RUN_STOPPED":
         code = payload.get("code")
         if not succeeded and code in ANALYSIS_FAILURE_MESSAGES:
-            return f"Analysis stopped: {ANALYSIS_FAILURE_MESSAGES[code]}", None
+            return f"Analysis stopped: {analysis_failure(payload)[1]}", None
         return "Analysis finished", None
     if kind == "PUBLICATION_PR_OPENED":
         number, url = payload.get("pull_request_number"), payload.get("pull_request_url")

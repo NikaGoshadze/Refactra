@@ -34,6 +34,7 @@ GENERATE_CANDIDATE = "GENERATE_CANDIDATE"
 ACCESS_RETRY_ATTEMPTS = 3
 ACCESS_RETRY_DELAY = timedelta(seconds=15)
 ANALYSIS_ACCESS_RETRY = "ANALYSIS_ACCESS_RETRY"
+COMMAND_RETRY = "COMMAND_RETRY"  # Steps after the analysis; the payload's code names the step.
 
 
 def initial_plan_command_key(run_id: UUID) -> str:
@@ -68,8 +69,37 @@ def _claimed_command(session, command_id, worker_id):
     return command
 
 
+def _retry_later(session, command, code: str, event_type: str = COMMAND_RETRY) -> bool:
+    """Queue a claimed command again after a temporary failure; False once its tries are used.
+
+    The caller makes sure that running the step again cannot repeat a model call."""
+    if command.attempts >= ACCESS_RETRY_ATTEMPTS:
+        return False
+    now = session.scalar(select(func.now()))
+    command.status = "PENDING"
+    command.claimed_by = None
+    command.lease_until = None
+    command.available_at = now + ACCESS_RETRY_DELAY
+    session.add(
+        RunEvent(
+            run_id=command.run_id,
+            event_type=event_type,
+            payload={"code": code, "attempt": command.attempts},
+        )
+    )
+    return True
+
+
 def _finish(
-    session, command, run, now, *, code, result: AnalysisResult | None = None, queue_plan=False
+    session,
+    command,
+    run,
+    now,
+    *,
+    code,
+    limit=None,
+    result: AnalysisResult | None = None,
+    queue_plan=False,
 ):
     if result is not None:
         session.add(
@@ -95,7 +125,8 @@ def _finish(
     run.status = "NEEDS_HUMAN_REVIEW" if success else "FAILED"
     run.version += 1
     run.updated_at = now
-    session.add(RunEvent(run_id=run.id, event_type="RUN_STOPPED", payload={"code": code}))
+    payload = {"code": code, **({"limit": limit} if limit else {})}
+    session.add(RunEvent(run_id=run.id, event_type="RUN_STOPPED", payload=payload))
 
 
 def _access_outcome(authorize, run: Run) -> str | None:
@@ -116,21 +147,12 @@ def _stop_for_access(session_factory, command_id, worker_id, attempt, run_id, co
         command = _claimed_command(session, command_id, worker_id)
         if command is None or command.attempts != attempt:
             return False
-        now = session.scalar(select(func.now()))
-        if code == "analysis_access_unavailable" and attempt < ACCESS_RETRY_ATTEMPTS:
-            # GitHub may recover; no provider request has been made for this command.
-            command.status = "PENDING"
-            command.claimed_by = None
-            command.lease_until = None
-            command.available_at = now + ACCESS_RETRY_DELAY
-            session.add(
-                RunEvent(
-                    run_id=run_id,
-                    event_type=ANALYSIS_ACCESS_RETRY,
-                    payload={"code": code, "attempt": attempt},
-                )
-            )
+        # GitHub may recover; no provider request has been made for this command.
+        if code == "analysis_access_unavailable" and _retry_later(
+            session, command, code, ANALYSIS_ACCESS_RETRY
+        ):
             return True
+        now = session.scalar(select(func.now()))
         _finish(session, command, session.get(Run, run_id, with_for_update=True), now, code=code)
         return True
 
@@ -210,6 +232,7 @@ def process_repository_analysis(
         )
         finished = True
 
+    limit = None
     try:
         execute_read_only_analysis(
             session_factory,
@@ -223,8 +246,8 @@ def process_repository_analysis(
             return True
         # The claim changed before settlement; never report readiness without a saved result.
         code = "analysis_result_missing"
-    except BudgetExceeded:
-        code = "analysis_budget_exceeded"
+    except BudgetExceeded as error:
+        code, limit = "analysis_budget_exceeded", error.code
     except AnalysisProviderError:
         code = "analysis_provider_failed"
     except ValueError:
@@ -240,7 +263,8 @@ def process_repository_analysis(
             if receipt is not None and receipt.settled_at is None:
                 code = "analysis_outcome_unknown"
         run = session.get(Run, run_id, with_for_update=True)
-        _finish(session, command, run, session.scalar(select(func.now())), code=code)
+        now = session.scalar(select(func.now()))
+        _finish(session, command, run, now, code=code, limit=limit)
         return True
 
 

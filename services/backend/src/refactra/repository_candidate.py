@@ -25,7 +25,7 @@ from refactra.candidate_request import (
 from refactra.config import Settings
 from refactra.db import make_engine, sessions
 from refactra.diagnostics import workflow_log
-from refactra.github_app import GitHubAppError
+from refactra.github_app import GitHubAppError, is_temporary
 from refactra.models import ModelReservation, Run, RunCommand, RunEvent, RunGeneratedCandidate
 from refactra.openai_analysis import (
     AnalysisProviderError,
@@ -41,6 +41,7 @@ from refactra.refactoring_plan import (
 from refactra.repository_analysis_worker import (
     GENERATE_CANDIDATE,
     _claimed_command,
+    _retry_later,
     candidate_command_key,
 )
 from refactra.repository_workspace import WorkspacePreparationError, prepare_approved_workspace
@@ -289,9 +290,10 @@ def process_repository_candidate(
             raise CandidatePatchError("The candidate claim was lost before model admission.")
         command.lease_until = now + timedelta(seconds=120)
 
-    error_code = None
+    error_code = limit = None
     withheld_path = None
     rejection = None
+    temporary = False
     try:
         repair = None
         with session_factory() as session:
@@ -350,7 +352,7 @@ def process_repository_candidate(
                     repair_detail=str(error),
                 )
     except BudgetExceeded as error:
-        error_code = "candidate_budget_exceeded"
+        error_code, limit = "candidate_budget_exceeded", error.code
         workflow_log(
             "candidate_budget_rejected",
             warning=True,
@@ -390,18 +392,28 @@ def process_repository_candidate(
         ValueError,
     ) as error:
         error_code = "candidate_generation_failed"
+        temporary = is_temporary(error)
         workflow_log(
             "candidate_generation_failed",
             warning=True,
             run_id=run_id,
             command_id=command_id,
             error_type=type(error).__name__,
+            temporary=temporary,
         )
 
     with session_factory.begin() as session:
         command = _claimed_command(session, command_id, worker_id)
         if command is None or command.attempts != attempt:
             return False
+        # A receipt means this command's first model call was sent. Starting over would only be
+        # refused, so the step is tried again only without one.
+        if (
+            temporary
+            and session.get(ModelReservation, _attempt_id(run_id, plan.sha256, mode)) is None
+            and _retry_later(session, command, error_code)
+        ):
+            return True
         event_type = "CANDIDATE_GENERATION_FAILED" if error_code else "CANDIDATE_GENERATED"
         command.status = "FAILED" if error_code else "DONE"
         if error_code and repair is not None:
@@ -429,6 +441,7 @@ def process_repository_candidate(
                 payload={
                     "command_id": str(command_id),
                     **({"code": error_code} if error_code else {}),
+                    **({"limit": limit} if limit else {}),
                     **({"path": withheld_path} if withheld_path else {}),
                     **({"rejection": rejection} if rejection else {}),
                 },

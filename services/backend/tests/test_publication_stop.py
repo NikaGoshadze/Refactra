@@ -9,9 +9,9 @@ import refactra.publication_pr as draft
 from refactra.models import RunCommand, RunEvent
 from refactra.publication_target import PUBLISH_CANDIDATE, BaseBranchMoved
 from refactra.repository_analysis_worker import WORKFLOW
-from refactra.repository_routes import _candidate_progress, publication_stop_code
+from refactra.repository_routes import _candidate_progress
 from refactra.run_history import list_runs
-from refactra.run_stages import PUBLICATION_FAILURE_MESSAGES
+from refactra.run_stages import PUBLICATION_FAILURE_MESSAGES, STOP_EVENTS, latest_events
 from refactra.worker import claim_command
 
 from .test_analysis_context import prepare
@@ -64,17 +64,16 @@ def test_history_and_progress_explain_a_moved_base(session_factory):
     with session_factory() as session:
         [summary] = list_runs(session, 123).runs
         assert summary.stage == "failed" and summary.stop_reason == MOVED
-        code = publication_stop_code(session, run.id)
-    assert code == "publication_base_moved"
-    progress = _candidate_progress((PUBLISH_CANDIDATE, "FAILED"), None, MOVED, None, None, code)
+        events = latest_events(session, [run.id], STOP_EVENTS)[run.id]
+    code = events["PUBLICATION_STOPPED"]["code"]
+    progress = _candidate_progress((PUBLISH_CANDIDATE, "FAILED"), None, events, None, None, code)
     assert progress.status == "failed" and progress.message == MOVED
     assert progress.stop_code == "publication_base_moved"
     assert "Start a similar task" in MOVED
 
 
 def test_other_publication_stops_keep_the_general_message(session_factory):
-    run = stopped_publication(session_factory, "publication_push_failed")
+    stopped_publication(session_factory, "publication_push_failed")
     with session_factory() as session:
         [summary] = list_runs(session, 123).runs
         assert summary.stop_reason == "The worker could not finish publishing the draft PR."
-        assert publication_stop_code(session, run.id) is None

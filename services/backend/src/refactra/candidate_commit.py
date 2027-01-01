@@ -37,11 +37,15 @@ from refactra.repository_workspace import (
 class CandidateCommitError(ValueError):
     """An operator-safe reason the local commit could not be prepared."""
 
+    def __init__(self, message: str, *, temporary: bool = False):
+        super().__init__(message)
+        self.temporary = temporary  # See github_app.is_temporary.
+
 
 def _github_remote(run: Run) -> tuple[str, str]:
     """The run repository's HTTPS remote and a read token, after rechecking the run's access."""
     # Imported here: run access depends on modules that import this one.
-    from refactra.github_app import GitHubAppError
+    from refactra.github_app import GitHubAppError, is_temporary
     from refactra.repository_revision import resolve_revision
     from refactra.run_access import authorize_run_repository
 
@@ -50,7 +54,9 @@ def _github_remote(run: Run) -> tuple[str, str]:
         # The canonical name from GitHub; Git requests here never follow redirects.
         full_name = resolve_revision(reader, transport=app.transport).full_name
     except (GitHubAppError, OSError, ValueError) as error:
-        raise CandidateCommitError("GitHub did not allow reading the pinned revision.") from error
+        raise CandidateCommitError(
+            "GitHub did not allow reading the pinned revision.", temporary=is_temporary(error)
+        ) from error
     return f"https://github.com/{full_name}.git", reader.value
 
 
@@ -73,6 +79,22 @@ def commit_identity() -> tuple[str, str]:
             f"{BOT_ID_ENV} must be the bot account's numeric user ID, with {SLUG_ENV} set."
         )
     return f"{slug}[bot]", f"{bot_id}+{slug}[bot]@users.noreply.github.com"
+
+
+# Git's words for a refusal: no access, nothing at that address, or a branch GitHub keeps as is.
+_GIT_REFUSED = re.compile(
+    rb"(?i)returned error: (?!408|429)4\d\d|authentication failed|could not read username"
+    rb"|repository .*not found|not our ref|\[(?:remote )?rejected\](?!.*internal server error)"
+)
+
+
+def _git_failure(command: str, error: Exception) -> CandidateCommitError:
+    """Only a refusal is final. Anything else is a lost connection, a server error at GitHub or a
+    container that did not run: local commands read only files that Refactra wrote itself."""
+    return CandidateCommitError(
+        f"Git could not complete {command} for the saved candidate.",
+        temporary=_GIT_REFUSED.search(getattr(error, "stderr", None) or b"") is None,
+    )
 
 
 def _git(
@@ -125,10 +147,8 @@ def _git(
             timeout=60,
             env=env,
         ).stdout
-    except (OSError, subprocess.SubprocessError):
-        raise CandidateCommitError(
-            f"Git could not complete {args[0]} for the saved candidate."
-        ) from None
+    except (OSError, subprocess.SubprocessError) as error:
+        raise _git_failure(args[0], error) from None
 
 
 def _git_in_container(
@@ -164,12 +184,12 @@ def _git_in_container(
         ).stdout.strip()
         if status != b"0":
             _log_git_failure(args[0], status, stderr_file)
-            raise subprocess.CalledProcessError(int(status or b"1"), command)
+            raise subprocess.CalledProcessError(
+                int(status or b"1"), command, stderr=stderr_file.read_bytes()
+            )
         return stdout_file.read_bytes()
-    except (OSError, ValueError, subprocess.SubprocessError):
-        raise CandidateCommitError(
-            f"Git could not complete {args[0]} for the saved candidate."
-        ) from None
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise _git_failure(args[0], error) from None
     finally:
         # Always removed: after a timeout the container would otherwise keep running.
         subprocess.run(["docker", "rm", "--force", name], capture_output=True, check=False)

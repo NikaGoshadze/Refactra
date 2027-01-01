@@ -957,8 +957,9 @@ def check_branch_publication(
     assert len(requested_scope) == (2 if lost_response else 3)
     ref = f"refs/heads/{pushed['head_branch']}"
     git(upstream, "update-ref", ref, run.base_sha)
-    with pytest.raises(CandidateCommitError, match="Git could not complete push"):
+    with pytest.raises(CandidateCommitError, match="Git could not complete push") as refused:
         push(session_factory, run.id, artifact)
+    assert not refused.value.temporary  # The branch holds another commit; pushing again is no use.
     assert git(upstream, "rev-parse", ref).decode().strip() == run.base_sha
 
 
