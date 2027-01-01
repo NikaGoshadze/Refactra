@@ -77,6 +77,10 @@ class RepositoryValidationError(ValueError):
     """Safe message about unavailable or invalid validation setup."""
 
 
+class DockerUnavailableError(RepositoryValidationError):
+    """Docker gave no answer. It may only be starting, so trying again later can help."""
+
+
 class ValidationCleanupError(RepositoryValidationError):
     """The isolated runner could not be removed after use."""
 
@@ -98,8 +102,10 @@ def require_runtime_available() -> str | None:
         try:
             available = json.loads(_docker("info", "--format", "{{json .Runtimes}}"))
         except (RepositoryValidationError, ValueError):
-            raise RepositoryValidationError("Docker could not list its runtimes.") from None
-        if not isinstance(available, dict) or runtime not in available:
+            available = None
+        if not isinstance(available, dict):
+            raise DockerUnavailableError("Docker could not list its runtimes.")
+        if runtime not in available:
             raise RepositoryValidationError(
                 f"Docker has no {runtime} runtime; install it or unset {RUNTIME_ENV}."
             )

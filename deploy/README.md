@@ -78,7 +78,7 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
 
 ## 2. Code and settings
 
-CI, live E2E and the server use [the same gVisor installer](install-gvisor.sh). It checks the pinned Linux x86-64 archive against its SHA-512 before extracting `runsc` and its helpers, then restarts Docker. On an existing server, drain active runs and schedule downtime before rerunning the installer for a runtime update. Application rollback does not change the host runtime.
+CI, live E2E and the server use [the same gVisor installer](install-gvisor.sh). It checks the pinned Linux x86-64 archive against its SHA-512 before extracting `runsc` and its helpers, then restarts Docker. On an existing server, schedule downtime and run `sudo systemctl stop refactra-worker`, which waits for the current job, before rerunning the installer for a runtime update. Start the worker again afterwards. Application rollback does not change the host runtime.
 
 ```bash
 sudo useradd --system --create-home --home-dir /var/lib/refactra --shell /usr/sbin/nologin refactra
@@ -208,6 +208,10 @@ sudo docker compose -f deploy/compose.production.yaml --env-file /etc/refactra/r
 journalctl -u refactra-worker -n 50
 ```
 
+The worker does not restart after an invalid setting or a missing gVisor runtime (exit code 2): fix it, then run `sudo systemctl start refactra-worker`. If Docker does not answer, for example while the server boots, systemd tries again every 10 seconds.
+
+Stopping or restarting the worker waits for its current job, usually seconds to a few minutes and at most 15 minutes (`TimeoutStopSec`). A server reboot and a Docker restart wait for it too. To stop a stuck worker at once, run `sudo systemctl kill -s KILL refactra-worker`; the job is taken again after its lease ends. A killed worker can leave source folders and Git containers behind. The next worker removes the containers when it starts, and the folders once they are 2 hours old.
+
 ## Alerts
 
 `refactra-monitor.timer` runs a health check every 5 minutes. It checks:
@@ -280,8 +284,10 @@ sudo deploy/deploy.sh
 1. It takes a backup (`refactra-backup`), because migrations run when the API starts and this dump is the way back from one. If the backup fails, it stops before changing anything.
 2. It syncs the worker's Python environment and keeps the running images as `refactra-backend:previous`, `refactra-web:previous`, `refactra-validation:previous`, `refactra-caddy:previous` and `refactra-postgres:previous`. The worker starts the validation sandbox on demand.
 3. It gets the new images. With `REFACTRA_IMAGE_REGISTRY` set in `refactra.env`, it pulls the images the **Build and push images** job in **CI** built and checked for this exact commit. A failed pull leaves the running release in place. With the setting empty, the script builds the images on the server.
-4. It starts the stack, restarts the worker and runs a smoke test: `https://$REFACTRA_DOMAIN/sign-in` and `/api/v1/capabilities` must answer within a minute.
+4. It starts the stack and restarts the worker. The worker finishes its current job first, so this step can take up to 15 minutes while the new site is already up. Then it runs a smoke test: within a minute, `https://$REFACTRA_DOMAIN/sign-in` must answer and `/api/v1/capabilities` must report a working worker.
 5. If the start or the smoke test fails, it goes back to the previous release on its own: the previous commit is checked out (detached), the worker is synced to it and the `:previous` images are started again. Run `sudo git checkout main` before the next update. If the failed release ran a database migration, the previous code can't use the database and won't start; the script then says to restore the backup from step 1 (see [Backups and restore](#backups-and-restore)) or fix forward.
+
+The script doesn't install systemd units. When an update changes a `deploy/refactra-*.service` or `.timer` file, copy it to `/etc/systemd/system/` and run `sudo systemctl daemon-reload` before the deploy.
 
 To go back after a deploy that passed but misbehaves, run `sudo deploy/deploy.sh --rollback`. It keeps one previous release.
 

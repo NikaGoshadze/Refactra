@@ -22,13 +22,22 @@ EnvironmentFile=/etc/refactra/worker.env
 # Without --candidate-source the worker reads each run's pinned commit from GitHub.
 # Root syncs the environment at deploy time (deploy/README.md); the worker runs its Python directly.
 ExecStart=/opt/refactra/services/backend/.venv/bin/python -m refactra.worker --repository-workflow --candidate-artifacts /var/lib/refactra/artifacts
-# Exit code 2 means invalid settings, which a restart cannot fix.
+# Exit code 2 means invalid settings or a missing runtime, which a restart cannot fix. A Docker
+# that does not answer yet, such as at boot, exits with 1 and is tried again.
 Restart=on-failure
 RestartSec=10
 RestartPreventExitStatus=2
+# A stop or restart waits for the job in progress. Only the worker gets the stop signal: by
+# default systemd also signals the docker and git commands the job is running, and the worker
+# would record their broken results as real. Fifteen minutes cover preparing packages and three
+# checks at their time limits. After that systemd kills everything, and the next worker takes the
+# job again once its lease ends.
+KillMode=mixed
+TimeoutStopSec=15min
 # refactra/tmp is the worker's temp folder (TMPDIR below). Its workspaces and Git folders are
 # mounted into sandbox containers, and Docker mounts by host path, so they cannot live in the
-# private /tmp that PrivateTmp gives this service: Docker would not find them.
+# private /tmp that PrivateTmp gives this service: Docker would not find them. Keep it listed
+# here: the worker removes a killed worker's old folders only inside its StateDirectory.
 StateDirectory=refactra refactra/tmp
 Environment=TMPDIR=/var/lib/refactra/tmp
 # The worker process itself; each run's test container has its own 2 GB cap from Docker.
