@@ -15,7 +15,7 @@ from zlib import error as ZlibError
 
 import httpx
 
-from refactra.github_app import GitHubAppError, InstallationToken
+from refactra.github_app import GitHubAppError, InstallationToken, is_temporary
 from refactra.models import Run
 
 MAX_ARCHIVE_BYTES = 10 * 1024 * 1024
@@ -112,6 +112,7 @@ def fetch_source_snapshot(
                 },
             ) as response:
                 if response.status_code != 302:
+                    response.raise_for_status()
                     raise ValueError("Expected an archive redirect")
                 location = response.headers["Location"]
                 target = urlsplit(location)
@@ -121,6 +122,7 @@ def fetch_source_snapshot(
             with client.stream(
                 "GET", location, headers={"Accept-Encoding": "identity"}
             ) as response:
+                response.raise_for_status()
                 if (
                     response.status_code != 200
                     or response.headers.get("Content-Encoding", "identity") != "identity"
@@ -147,5 +149,8 @@ def fetch_source_snapshot(
         EOFError,
         RuntimeError,
         ZlibError,
-    ):
-        raise GitHubAppError("Repository source snapshot could not be retrieved safely.") from None
+    ) as error:
+        raise GitHubAppError(
+            "Repository source snapshot could not be retrieved safely.",
+            temporary=is_temporary(error),
+        ) from None

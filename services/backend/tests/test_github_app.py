@@ -140,14 +140,16 @@ def test_upstream_errors_are_sanitized_and_redirects_are_not_followed(private_ke
         app(private_key, handler).mint_read_token(7, 42)
     assert len(requests) == 1
     assert "sensitive" not in str(error.value)
+    assert error.value.temporary is (status == 500)
 
 
 def test_transport_failure_is_sanitized(private_key):
     def handler(request):
         raise httpx.ReadTimeout("sensitive transport details", request=request)
 
-    with pytest.raises(GitHubAppError, match="could not be completed"):
+    with pytest.raises(GitHubAppError, match="could not be completed") as error:
         app(private_key, handler).mint_read_token(7, 42)
+    assert error.value.temporary
 
 
 @pytest.mark.parametrize("installation,repository", [(0, 42), (7, -1), (True, 42), (7, "42")])

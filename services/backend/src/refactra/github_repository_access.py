@@ -10,7 +10,12 @@ import httpx
 from fastapi import HTTPException
 
 from refactra.auth_sessions import GitHubIdentity
-from refactra.github_app import GitHubAppClient, GitHubAppError, InstallationToken
+from refactra.github_app import (
+    GitHubAppClient,
+    GitHubAppError,
+    InstallationToken,
+    is_temporary,
+)
 
 
 def _denied() -> HTTPException:
@@ -75,5 +80,7 @@ def require_github_write_access(
             if result["permission"] not in {"write", "admin"}:
                 raise _denied()
         return token
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
-        raise GitHubAppError("GitHub repository permissions could not be verified.") from None
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+        raise GitHubAppError(
+            "GitHub repository permissions could not be verified.", temporary=is_temporary(error)
+        ) from None
