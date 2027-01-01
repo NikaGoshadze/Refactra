@@ -256,6 +256,55 @@ test("opens, revises, and approves a saved plan", async ({ page, authProxy }) =>
   await expect(plan).toHaveCount(0);
 });
 
+test("the step bar follows a run to its draft pull request", async ({ page }, testInfo) => {
+  let stage = "plan_ready";
+  await page.route("**/api/v1/runs", (route) => route.fulfill({ status: 202, json: receipt }));
+  await page.route(`**${RUN_PATH}`, (route) => route.fulfill({ json: { ...receipt, repository_id: REPOSITORY_ID,
+    status: "NEEDS_HUMAN_REVIEW", analysis_text: analysis, stop_reason: null } }));
+  await page.route(`**${RUN_PATH}/timeline`, (route) => route.fulfill({
+    json: { ...RUN_DETAIL, summary: { ...RUN_DETAIL.summary, stage, pull_request: null } },
+  }));
+  await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({
+    json: { ...PLAN, content: { ...PLAN.content, blocking_questions: [] }, approval: stage === "plan_ready" ? null : { revision: 1 } },
+  }));
+  await page.route(`**${PLAN_APPROVAL_PATH}`, (route) => { stage = "generating"; return route.fulfill({ json: { revision: 1 } }); });
+  await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({
+    json: { status: "idle", message: null, result: stage === "plan_ready" ? null : RESULT },
+  }));
+  const steps = page.getByRole("list", { name: "Progress" });
+  const current = steps.locator("[aria-current=step]");
+  const done = steps.locator(".step-done");
+  /** The run moved elsewhere; the page checks again when its tab is shown, and has the answer when this returns. */
+  async function move(next: string) {
+    stage = next;
+    const checked = page.waitForResponse((response) => response.url().endsWith(`${RUN_PATH}/timeline`));
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await (await checked).finished();
+  }
+  await expect(current).toHaveText("2Task");
+  await page.getByLabel("What would you like to refactor?").fill("Review cart");
+  await page.getByRole("button", { name: "Generate plan" }).click();
+  await expect(current).toHaveText("3Plan");
+  await page.getByRole("button", { name: "Approve plan revision 1" }).click();
+  await expect(current).toHaveText("4Draft PR");
+  await expect(done).toHaveText(["Repository", "Task", "Plan"]);
+  // A run that stops stays on the step it reached.
+  await move("failed");
+  await expect(current).toHaveText("4Draft PR");
+  await move("published");
+  await expect(done).toHaveText(["Repository", "Task", "Plan", "Draft PR"]);
+  await expect(current).toHaveCount(0);
+  await steps.screenshot({ path: testInfo.outputPath("steps-desktop.png") });
+  // A phone names only one step: the last, once all are done.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(steps.getByText("Draft PR")).toBeVisible();
+  await expect(steps.getByText("Plan", { exact: true })).toBeHidden();
+  await steps.screenshot({ path: testInfo.outputPath("steps-phone.png") });
+  // Another repository starts over.
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(current).toHaveText("1Repository");
+});
+
 test("a failed check keeps the diff reviewable and publication available", async ({ page }, testInfo) => {
   const failed = { ...RESULT, validation: [{ ...RESULT.validation[0], required: true,
     status: "FAILED", exit_code: 1, output: "AssertionError: expected 140, got 90" }] };

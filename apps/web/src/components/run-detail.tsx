@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import Link from "next/link";
 import { RichText } from "@/components/rich-text";
 import { RunTitle } from "@/components/run-title";
 import { IdChip } from "@/components/working";
-import { MOVING, STAGE_LABELS, STAGE_TONE, formatDate, knownRun, type RunSummary } from "@/components/run-history";
+import { MOVING, STAGE_LABELS, STAGE_TONE, formatDate, knownRun, type RunSummary, type Stage } from "@/components/run-history";
 import { SavedPlanPanel } from "@/components/saved-plan-panel";
 import { useSession } from "@/components/site-shell";
 import { ApiError, accessNotice, request } from "@/lib/api";
@@ -42,9 +42,13 @@ function useRunDetail(runId: string, { known, keepTrying = false }: { known?: Ru
   return { detail, setDetail, error, retry: () => setError(null) };
 }
 
-/** The plan, result and pull request of a run started on this page. */
-export function StartedRun({ runId }: { runId: string }) {
-  return <SavedPlanPanel runId={runId} detail={useRunDetail(runId, { keepTrying: true }).detail} />;
+/** The plan, result and pull request of a run started on this page, which hears about each stage it reaches. */
+export function StartedRun({ runId, onStage }: { runId: string; onStage?: (stage: Stage) => void }) {
+  const { detail } = useRunDetail(runId, { keepTrying: true });
+  const stage = detail?.summary.stage;
+  const report = useEffectEvent((reached: Stage) => onStage?.(reached));
+  useEffect(() => { if (stage) report(stage); }, [stage]);
+  return <SavedPlanPanel runId={runId} detail={detail} />;
 }
 
 function RunDetailBody({ runId, userId }: { runId: string; userId: number }) {

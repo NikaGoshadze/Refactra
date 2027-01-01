@@ -437,7 +437,8 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
   .workspace-main .repository-card { padding: 16px; }
   .workspace-steps { font-size: 12px; }
   .workspace-steps li:not(:last-child)::after { width: 12px; margin: 0 6px; }
-  .workspace-steps li:not(.step-current) .step-label { display: none; }
+  /* Only the current step is named, or the last one once every step is done. */
+  .workspace-steps li:not(.step-current, .step-done:last-child) .step-label { display: none; }
   .repo-list button { grid-template-columns: 16px minmax(0, 1fr) auto; padding: 12px; }
   .repo-list .repo-branch { display: none; }
   .task-footer span:first-child { display: none; }

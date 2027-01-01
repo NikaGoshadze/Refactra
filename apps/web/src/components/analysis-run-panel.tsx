@@ -3,6 +3,7 @@
 import { GitBranchIcon, LightBulbIcon, SparkleFillIcon } from "@primer/octicons-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { StartedRun } from "@/components/run-detail";
+import type { Stage } from "@/components/run-history";
 import { IdChip, queueNote, Working } from "@/components/working";
 import { request } from "@/lib/api";
 import { nextUnchanged, pollDelay } from "@/lib/polling";
@@ -31,10 +32,10 @@ function errorMessage(error: unknown, timeoutMessage: string, fallback: string) 
 
 export function AnalysisRunPanel({
   repositoryId, defaultBranch, branches = [], branchesTruncated = false, preferredBranch = null, initialTask = "",
-  onRunStarted,
+  onRunStage,
 }: {
   repositoryId: number; defaultBranch: string; branches?: string[]; branchesTruncated?: boolean;
-  preferredBranch?: string | null; initialTask?: string; onRunStarted?: () => void;
+  preferredBranch?: string | null; initialTask?: string; onRunStage?: (stage: Stage) => void;
 }) {
   // A complete list becomes a dropdown with the default branch first; otherwise type the name.
   const branchOptions = branchesTruncated || branches.length === 0 ? null
@@ -109,7 +110,7 @@ export function AnalysisRunPanel({
     setStatusError(null);
     setTarget(next);
     setRetry((value) => value + 1);
-    onRunStarted?.();
+    onRunStage?.("analyzing");
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -213,7 +214,7 @@ export function AnalysisRunPanel({
           </button>
         </div>}
         {run?.stop_reason && <p className="error-box" role="alert">{run.stop_reason.message}</p>}
-        {run?.status === "NEEDS_HUMAN_REVIEW" && <StartedRun key={runId} runId={runId} />}
+        {run?.status === "NEEDS_HUMAN_REVIEW" && <StartedRun key={runId} runId={runId} onStage={onRunStage} />}
       </>}
     </section>
   );

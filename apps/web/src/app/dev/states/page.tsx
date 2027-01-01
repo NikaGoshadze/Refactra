@@ -88,7 +88,7 @@ export default function StatesPage() {
     </section>
     <section className="repository-card" aria-labelledby="steps-preview">
       <h2 id="steps-preview">Workspace steps</h2>
-      {[0, 1, 2, 3].map((step) => <WorkspaceSteps key={step} current={step} />)}
+      {[0, 1, 2, 3, 4].map((step) => <WorkspaceSteps key={step} current={step} />)}
     </section>
     <section className="repository-card" aria-labelledby="allowance-preview">
       <h2 id="allowance-preview">Daily run limit</h2>
