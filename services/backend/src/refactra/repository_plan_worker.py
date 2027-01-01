@@ -15,7 +15,7 @@ from refactra.analysis_request import BudgetExceeded
 from refactra.config import Settings
 from refactra.db import make_engine, sessions
 from refactra.diagnostics import workflow_log
-from refactra.github_app import GitHubAppError, InstallationToken
+from refactra.github_app import GitHubAppError, InstallationToken, is_temporary
 from refactra.models import ModelReservation, Run, RunEvent
 from refactra.openai_analysis import (
     AnalysisProviderError,
@@ -38,6 +38,7 @@ from refactra.repository_analysis_worker import (
     GENERATE_PLAN,
     WORKFLOW,
     _claimed_command,
+    _retry_later,
     initial_plan_command_key,
 )
 from refactra.run_access import authorize_run_repository
@@ -179,6 +180,7 @@ def process_initial_plan(session_factory, command_id: UUID, worker_id: str, prov
             raise PlanGenerationError("Plan claim was lost before model admission.")
 
     code = None
+    temporary = False
     try:
         generate_initial_plan(
             session_factory,
@@ -189,13 +191,25 @@ def process_initial_plan(session_factory, command_id: UUID, worker_id: str, prov
         )
     except BudgetExceeded:
         code = "plan_budget_exceeded"
-    except (AnalysisProviderError, GitHubAppError, HTTPException, KeyError, OSError, ValueError):
+    except (
+        AnalysisProviderError,
+        GitHubAppError,
+        HTTPException,
+        KeyError,
+        OSError,
+        ValueError,
+    ) as error:
         code = "plan_generation_failed"
+        # Only GitHub's access check, before any model call, counts as temporary. A call an
+        # earlier claim sent is not repeated either: its receipt refuses that.
+        temporary = is_temporary(error)
 
     with session_factory.begin() as session:
         command = _claimed_command(session, command_id, worker_id)
         if command is None or command.attempts != attempt:
             return False
+        if temporary and _retry_later(session, command, code):
+            return True
         command.status = "FAILED" if code else "DONE"
         command.completed_at = session.scalar(select(func.now()))
         command.lease_until = None

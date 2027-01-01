@@ -8,14 +8,14 @@ from sqlalchemy import func, select
 import refactra.snapshot_preparation as preparation
 from refactra.analysis_context import load_analysis_context, save_analysis_context
 from refactra.github_app import GitHubAppError
+from refactra.github_webhooks import STOP_CODE, stop_runs
 from refactra.models import Run, RunCommand, RunEvent
-from refactra.repository_analysis_worker import WORKFLOW
+from refactra.repository_analysis_worker import ACCESS_RETRY_ATTEMPTS, WORKFLOW
 from refactra.run_access import RunAccessDenied
 from refactra.run_stages import ANALYSIS_FAILURE_MESSAGES
 from refactra.snapshot_preparation import (
     PREPARE_SNAPSHOT,
     SNAPSHOT_RETRY,
-    SNAPSHOT_RETRY_ATTEMPTS,
     enqueue_snapshot_preparation,
     process_snapshot_preparation,
 )
@@ -114,7 +114,7 @@ def test_failed_downloads_retry_then_recover_or_stop(
         raise GitHubAppError("Repository source snapshot could not be retrieved safely.")
 
     monkeypatch.setattr(preparation, "fetch_source_snapshot", fetch)
-    for _ in range(SNAPSHOT_RETRY_ATTEMPTS):
+    for _ in range(ACCESS_RETRY_ATTEMPTS):
         assert process(session_factory)
         with session_factory.begin() as session:
             command = session.scalar(select(RunCommand).where(RunCommand.kind == PREPARE_SNAPSHOT))
@@ -133,10 +133,32 @@ def test_failed_downloads_retry_then_recover_or_stop(
             assert len(attempts) == 2 and len(retries) == 1
             assert commands(session) == [(PREPARE_SNAPSHOT, "DONE"), ("START", "PENDING")]
         else:
-            assert len(attempts) == SNAPSHOT_RETRY_ATTEMPTS
-            assert len(retries) == SNAPSHOT_RETRY_ATTEMPTS - 1
+            assert len(attempts) == ACCESS_RETRY_ATTEMPTS
+            assert len(retries) == ACCESS_RETRY_ATTEMPTS - 1
             assert session.get(Run, run.id).status == "FAILED"
             assert stop_code(session) == "snapshot_unavailable"
+
+
+@pytest.mark.parametrize("downloaded", [True, False])
+def test_a_run_stopped_during_the_download_stays_stopped(
+    session_factory, pending, monkeypatch, downloaded
+):
+    run, snapshot, _, _ = pending
+
+    def fetch(*_, **__):
+        with session_factory.begin() as session:
+            assert stop_runs(session, run.github_installation_id, None) == 1
+        if downloaded:
+            return snapshot
+        raise ValueError("The archive is not supported.")
+
+    monkeypatch.setattr(preparation, "fetch_source_snapshot", fetch)
+    assert process(session_factory)
+    with session_factory() as session:
+        reasons = select(RunEvent.payload).where(RunEvent.event_type == "RUN_STOPPED")
+        assert session.scalars(reasons).all() == [{"code": STOP_CODE}]
+        assert session.get(Run, run.id).status == "FAILED"
+        assert commands(session) == [(PREPARE_SNAPSHOT, "DONE" if downloaded else "FAILED")]
 
 
 def test_oversized_context_stops_without_retrying(session_factory, pending, monkeypatch):

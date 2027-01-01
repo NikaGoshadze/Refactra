@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 import httpx
 
-from refactra.github_app import GitHubAppError, InstallationToken
+from refactra.github_app import GitHubAppError, InstallationToken, is_temporary
 
 
 @dataclass(frozen=True)
@@ -100,8 +100,10 @@ def resolve_revision(
             base_branch=branch,
             commit_sha=sha,
         )
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
-        raise GitHubAppError("Repository revision could not be verified.") from None
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+        raise GitHubAppError(
+            "Repository revision could not be verified.", temporary=is_temporary(error)
+        ) from None
 
 
 def resolve_default_revision(

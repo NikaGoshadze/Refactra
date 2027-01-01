@@ -19,12 +19,13 @@ from refactra.candidate_patch import (
 from refactra.candidate_request import MAX_REPAIR_DETAIL
 from refactra.candidate_results import load_validated_candidate, save_validated_candidate
 from refactra.diagnostics import diagnostic_id, workflow_log
-from refactra.github_app import GitHubAppError
+from refactra.github_app import GitHubAppError, is_temporary
 from refactra.models import Run, RunCandidateResult, RunCommand, RunEvent, RunGeneratedCandidate
 from refactra.refactoring_plan import PlanContent, approved_file_operation, load_approved_plan
 from refactra.repository_analysis_worker import (
     GENERATE_CANDIDATE,
     _claimed_command,
+    _retry_later,
     candidate_command_key,
 )
 from refactra.repository_candidate import (
@@ -152,6 +153,7 @@ def process_candidate_validation(
 
     code = "candidate_validation_failed"
     receipt = None
+    temporary = False
     detail = ""
     try:
         with session_factory() as session:
@@ -234,6 +236,7 @@ def process_candidate_validation(
             save_target=True,
         )
     except (GitHubAppError, HTTPException, KeyError, OSError, ValueError) as error:
+        temporary = is_temporary(error)
         workflow_log(
             "candidate_validation_stopped",
             warning=True,
@@ -241,12 +244,16 @@ def process_candidate_validation(
             command_id=command_id,
             code=code,
             error_type=type(error).__name__,
+            temporary=temporary,
         )
 
     with session_factory.begin() as session:
         command = _claimed_command(session, command_id, worker_id)
         if command is None or command.attempts != attempt:
             return False
+        # This step calls no model, and the next try starts from a saved result if there is one.
+        if temporary and _retry_later(session, command, code):
+            return True
         command.status = "DONE" if receipt else "FAILED"
         command.completed_at = session.scalar(select(func.now()))
         command.lease_until = None

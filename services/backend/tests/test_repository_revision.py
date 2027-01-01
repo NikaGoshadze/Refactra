@@ -125,6 +125,7 @@ def test_failures_do_not_follow_redirects_or_fall_back_to_another_ref(token, sta
         resolve_default_revision(token, transport=httpx.MockTransport(handler))
     assert len(paths) == 2
     assert token.value not in str(error.value) and "sensitive" not in str(error.value)
+    assert error.value.temporary is (status in {500, "timeout"})
 
 
 def test_expired_token_is_rejected_before_any_request():
