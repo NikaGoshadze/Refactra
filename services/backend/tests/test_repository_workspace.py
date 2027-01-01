@@ -134,12 +134,14 @@ def test_frontend_and_config_patch_uses_builtin_validation(tmp_path, proposal, c
         edits=[
             {"path": path, "action": "MODIFY", "content": text}
             for path, text in zip(
-                paths, ["export const title = <h1>After</h1>;\n", config], strict=True
+                paths, ["export const title = <h1>After</h1>;\n", '{"enabled":true}'], strict=True
             )
         ],
     )
     diff = workspace.apply_candidate_patch(approved, patch)
     assert all(path.encode() in diff for path in paths)
+    # A patch with broken JSON is refused before this, so break the file here.
+    (tmp_path / "settings.json").write_text(config)
     (result,) = validate_candidate(approved)
     assert (result.status, result.image_id) == (expected, "builtin")
 
