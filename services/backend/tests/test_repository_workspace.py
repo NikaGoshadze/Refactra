@@ -134,12 +134,14 @@ def test_frontend_and_config_patch_uses_builtin_validation(tmp_path, proposal, c
         edits=[
             {"path": path, "action": "MODIFY", "content": text}
             for path, text in zip(
-                paths, ["export const title = <h1>After</h1>;\n", config], strict=True
+                paths, ["export const title = <h1>After</h1>;\n", '{"enabled":true}'], strict=True
             )
         ],
     )
     diff = workspace.apply_candidate_patch(approved, patch)
     assert all(path.encode() in diff for path in paths)
+    # A patch with broken JSON is refused before this, so break the file here.
+    (tmp_path / "settings.json").write_text(config)
     (result,) = validate_candidate(approved)
     assert (result.status, result.image_id) == (expected, "builtin")
 
@@ -314,18 +316,19 @@ def test_workspace_requires_verified_approval_and_stages_pinned_source(
         if scenario.startswith("validation_") and retrying:
             assert "Startup requires GOOGLE_API_KEY" in prompt["repair_detail"]
             assert "synthetic-test-secret" not in payload["input"]
-            # The repair sees the test file its failed attempt wrote, exactly as written.
-            assert prompt["previous_attempt_tests"] == {
-                "tests/test_cart.py": edits["tests/test_cart.py"]
-            }
+            # The repair sees the test and the code its failed attempt wrote, exactly as written.
+            previous = prompt["previous_attempt_files"]
+            assert previous["tests/test_cart.py"] == edits["tests/test_cart.py"]
+            assert previous == {path: edits[path] for path in previous}
+            assert set(previous) == {path for path in edits if path.endswith(".py") and edits[path]}
             edits["tests/test_cart.py"] += (
                 "\n# Set any required fixture environment before imports.\n"
             )
             if scenario == "validation_repair_rejected":
                 edits["outside.py"] = "# Outside the approved scope.\n"
         else:
-            # Only a validation repair gets the previous attempt's tests.
-            assert "previous_attempt_tests" not in prompt
+            # Only a validation repair gets the previous attempt's files.
+            assert "previous_attempt_files" not in prompt
         result["output"][0]["content"][0]["text"] = json.dumps({"edits": edits})
         return httpx.Response(200, json=result)
 

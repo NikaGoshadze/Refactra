@@ -283,6 +283,27 @@ def test_generation_waits_for_github_before_its_model_call(
     assert calls == (CALL if status == "DONE" else [])
 
 
+def test_a_download_slower_than_the_lease_does_not_end_generation(
+    session_factory, github, proposal, monkeypatch
+):
+    approved(session_factory, proposal)
+    calls = []
+    provider = model(calls, {"edits": {"src/cart.py": NEW_CART}})
+    job = claim_command(session_factory, "worker", workflow=WORKFLOW, kind=GENERATE_CANDIDATE)
+    count = OpenAIAnalysisProvider.count_input_tokens
+
+    def count_after_the_lease(self, request):
+        with session_factory.begin() as session:
+            session.get(RunCommand, job).lease_until = datetime.now(UTC) - timedelta(seconds=5)
+        return count(self, request)
+
+    monkeypatch.setattr(OpenAIAnalysisProvider, "count_input_tokens", count_after_the_lease)
+    assert process_repository_candidate(session_factory, job, "worker", provider)
+    with session_factory() as session:
+        assert session.get(RunCommand, job).status == "DONE"
+    assert calls == CALL
+
+
 def test_generation_is_not_started_over_after_a_paid_reply(session_factory, github, proposal):
     approved(session_factory, proposal)
     calls = []

@@ -693,3 +693,34 @@ def test_typescript_checks_ignore_deprecated_tsconfig_options(tmp_path, source, 
     assert result.status == expected, result.output
     assert "TS5107" not in result.output and "TS5101" not in result.output
     assert baseline.status == "PASSED"
+
+
+def test_slow_checks_cannot_hold_the_worker(tmp_path, monkeypatch):
+    clock = [0.0]
+
+    def slow(_workspace, check, *_):
+        clock[0] += 170
+        return validation.ValidationResult(
+            check.check_id, check.paths, True, "PASSED", 0, 1, "", None, "image"
+        )
+
+    monkeypatch.setattr(validation, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(validation, "_docker", lambda *_, **__: "sha256:image")
+    monkeypatch.setattr(validation, "_validate_pytest", slow)
+    checks = []
+    for number in range(6):
+        path = f"test_{number}.py"
+        (tmp_path / path).write_text("def test_it(): pass\n")
+        checks.append(
+            ValidationCheck(
+                check_id="python.pytest", paths=[path], required=True, criteria_ids=["AC1"]
+            )
+        )
+    change = ProposedChange(path="test_0.py", action="MODIFY", intent="Update the test.")
+    workspace = ApprovedWorkspace(tmp_path, "a" * 40, 1, "b" * 64, 6, (change,), tuple(checks))
+    *results, patch = validation.validate_candidate(workspace)
+    assert [result.status for result in results] == ["PASSED"] * 3 + ["UNAVAILABLE"] * 3
+    assert "did not start" in results[-1].reason and "8 minutes" in results[-1].reason
+    assert patch.status == "PASSED"
+    # The last check may start just before the limit and run twice.
+    assert validation.ALL_CHECKS_TIMEOUT + 2 * validation.CHECK_TIMEOUT < 15 * 60

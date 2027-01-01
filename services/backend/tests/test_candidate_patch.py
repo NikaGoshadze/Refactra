@@ -132,6 +132,39 @@ def test_invalid_candidates_leave_the_whole_workspace_untouched(
     assert not (workspace.root / "tests").exists()
 
 
+@pytest.mark.parametrize(
+    ("path", "before", "after", "problem"),
+    [
+        ("data/items.json", '{"a": 1}', '{"a": 1,}', "data/items.json:1 is not valid JSON"),
+        ("settings.toml", "a = 1\n", "a = \n", "settings.toml is not valid TOML"),
+        ("app.py", "x = 1\n", "x = 1\ndef f(:\n", "app.py:2 is not valid Python"),
+        ("new.py", None, "def f(:\n", "new.py:1 is not valid Python"),
+        ("app.py", 'print "old"\n', 'print "new"\n', None),  # Another Python version.
+        ("tsconfig.json", "{}", '{\n  // Comments are allowed here.\n  "strict": true\n}', None),
+        ("README.md", "# A\n", "# {B\n", None),
+    ],
+)
+def test_a_file_that_cannot_be_read_is_rejected_before_it_is_checked(
+    tmp_path, path, before, after, problem
+):
+    action = "CREATE" if before is None else "MODIFY"
+    target = tmp_path / path
+    target.parent.mkdir(exist_ok=True)
+    if before is not None:
+        target.write_text(before)
+    change = ProposedChange(path=path, action=action, intent="Test action")
+    workspace = ApprovedWorkspace(tmp_path, BASE, 2, PLAN, 3, (change,))
+    edits = [{"path": path, "action": action, "content": after}]
+    candidate = CandidatePatch(base_sha=BASE, plan_sha256=PLAN, edits=edits)
+    if problem is None:
+        apply_candidate_patch(workspace, candidate)
+        assert target.read_text() == after
+        return
+    with pytest.raises(CandidatePatchError, match=problem):
+        apply_candidate_patch(workspace, candidate)
+    assert (target.read_text() if target.exists() else None) == before
+
+
 def test_candidate_rejects_a_linked_file(tmp_path, patch_fixture):
     workspace, edits = patch_fixture
     outside = tmp_path / "outside.py"
