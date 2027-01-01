@@ -28,3 +28,55 @@ def test_only_new_statically_missing_module_exports_are_reported(
         assert result is None
     else:
         assert expected in result
+
+
+@pytest.mark.parametrize(
+    "caller, expected",
+    [
+        ("api/src/shop/web.py", True),
+        ("api/tests/test_cart.py", True),
+        # Another project in the same repository may have its own shop package.
+        ("other/web.py", False),
+    ],
+)
+def test_importers_are_found_in_projects_below_the_root(tmp_path, caller, expected):
+    root = tmp_path.resolve()
+    edited = PurePosixPath("api/src/shop/cart.py")
+    for path, text in {
+        edited: "def total(): pass\n",
+        caller: "from shop.cart import total\n",
+    }.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(text, encoding="utf-8")
+    assert new_python_call_issue(root, {edited: b"def total(): return 1\n"}) is None
+    result = new_python_call_issue(root, {edited: b"def sum_up(): pass\n"})
+    assert (result is not None) == expected
+
+
+@pytest.mark.parametrize(
+    "helper, expected",
+    [
+        ("def find_books(): pass\n", "app/web.py:1 imports lookup_books, which is not defined"),
+        ("def lookup_books(limit): pass\n", "app/web.py:2 has an invalid call to lookup_books"),
+        ("def find_books(): pass\nlookup_books = find_books\n", None),
+        ("def lookup_books(limit=3): pass\n", None),
+    ],
+)
+def test_files_that_import_an_edited_module_are_checked_too(tmp_path, helper, expected):
+    root = tmp_path.resolve()
+    files = {
+        "app/search.py": "def lookup_books(): pass\n",
+        "app/web.py": "from app.search import lookup_books\nlookup_books()\n",
+        # Broken before the change, only mentioned in a comment, or installed packages.
+        "app/old.py": "from app.search import gone\n",
+        "app/notes.py": "# search\n",
+        ".venv/lib/web.py": "from app.search import lookup_books\n",
+    }
+    for path, text in files.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(text, encoding="utf-8")
+    result = new_python_call_issue(root, {PurePosixPath("app/search.py"): helper.encode()})
+    assert (result or "").startswith(expected or "") and bool(result) == bool(expected)
+    # A change that also updates the caller is fine.
+    fixed = {PurePosixPath("app/search.py"): helper.encode(), PurePosixPath("app/web.py"): b"\n"}
+    assert new_python_call_issue(root, fixed) is None

@@ -1,6 +1,7 @@
 """Check statically resolvable imports and calls in the staged repository."""
 
 import ast
+import os
 import warnings
 from collections import Counter
 from functools import lru_cache
@@ -8,6 +9,7 @@ from inspect import Parameter, Signature
 from pathlib import Path, PurePosixPath
 
 from refactra.python_symbols import MAX_NODES_PER_FILE, python_import_module
+from refactra.repository_snapshot import MAX_FILES, SKIP_DIRECTORIES
 
 MAX_SOURCE_BYTES = 64 * 1024
 MAX_IMPORTED_MODULES = 64
@@ -96,8 +98,12 @@ def _dynamic_exports(nodes: tuple[ast.AST, ...], bindings: Counter) -> bool:
 
 
 def _issues(
-    root: Path, paths: tuple[PurePosixPath, ...], overlay: dict[PurePosixPath, bytes | None]
+    root: Path,
+    paths: tuple[PurePosixPath, ...],
+    overlay: dict[PurePosixPath, bytes | None],
+    modules: set[PurePosixPath] | None = None,
 ):
+    """Yield unresolved imports and calls in paths, for all imported modules or only for some."""
     imported = set()
 
     @lru_cache(maxsize=MAX_IMPORTED_MODULES + 10)
@@ -154,6 +160,10 @@ def _issues(
             module = python_import_module(path, statement)
             if module is None or not module.parts:
                 continue
+            if modules is not None:
+                module = _edited_module(path, module, modules)
+                if module is None:
+                    continue
             names = {
                 item.asname or item.name: item.name
                 for item in statement.names
@@ -203,12 +213,61 @@ def _issues(
                 )
 
 
+def _edited_module(
+    importer: PurePosixPath, module: PurePosixPath, modules: set[PurePosixPath]
+) -> PurePosixPath | None:
+    """The edited module an import means, also in a project or src folder below the root."""
+    if module in modules:
+        return module
+    for edited in modules:
+        folder = PurePosixPath(*edited.parts[: -len(module.parts)])
+        project = folder.parent if folder.name == "src" else folder
+        if folder / module == edited and importer.is_relative_to(project):
+            return edited
+    return None
+
+
+def _importers(
+    root: Path, modules: set[PurePosixPath], edited: set[PurePosixPath]
+) -> tuple[PurePosixPath, ...]:
+    """Unedited Python files that mention the name of an edited module."""
+    names = [module.name.encode() for module in modules]
+    found, seen = [], 0
+    for folder, folders, files in os.walk(root):
+        folders[:] = sorted(set(folders) - SKIP_DIRECTORIES)
+        for name in sorted(files):
+            target = Path(folder, name)
+            path = PurePosixPath(target.relative_to(root).as_posix())
+            if target.suffix != ".py" or path in edited:
+                continue
+            seen += 1
+            if seen > MAX_FILES:
+                return tuple(found)
+            try:
+                if target.is_symlink() or target.stat().st_size > MAX_SOURCE_BYTES:
+                    continue
+                data = target.read_bytes()
+            except OSError:
+                continue
+            if any(name in data for name in names):
+                found.append(path)
+    return tuple(found)
+
+
 def new_python_call_issue(root: Path, overlay: dict[PurePosixPath, bytes | None]) -> str | None:
-    """Return the first newly introduced error, without importing the repository."""
-    paths = tuple(path for path, data in overlay.items() if data is not None)
-    before = Counter(key for key, _ in _issues(root, paths, {}))
-    for key, message in _issues(root, paths, overlay):
-        if before[key] == 0:
-            return message
-        before[key] -= 1
+    """Return the first newly introduced error, without importing the repository.
+
+    Besides the edited files this checks the files that import them: a renamed or removed
+    function breaks those, although the plan never mentions them.
+    """
+    edited = tuple(path for path, data in overlay.items() if data is not None)
+    modules = {
+        path.parent if path.name == "__init__.py" else path.with_suffix("") for path in edited
+    }
+    for paths, only in ((edited, None), (_importers(root, modules, set(overlay)), modules)):
+        before = Counter(key for key, _ in _issues(root, paths, {}, only))
+        for key, message in _issues(root, paths, overlay, only):
+            if before[key] == 0:
+                return message
+            before[key] -= 1
     return None

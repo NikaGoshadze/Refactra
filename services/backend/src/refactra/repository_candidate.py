@@ -19,8 +19,8 @@ from refactra.candidate_request import (
     CandidateSourceWithheld,
     patch_from_contents,
     prepare_candidate_context,
-    previous_attempt_tests,
-    without_candidate_references,
+    previous_attempt_files,
+    smaller_candidate_context,
 )
 from refactra.config import Settings
 from refactra.db import make_engine, sessions
@@ -155,9 +155,9 @@ def generate_candidate(
                 return CandidatePatch.model_validate_json(saved.document)
             if session.get(ModelReservation, attempt_id) is not None:
                 raise CandidatePatchError("A candidate attempt is already recorded for this plan.")
-            # A validation repair sees the tests its failed attempt wrote, not just the error line.
-            previous_tests = (
-                previous_attempt_tests(CandidatePatch.model_validate_json(saved.document))
+            # A validation repair sees the files its failed attempt wrote, not just the error line.
+            previous_files = (
+                previous_attempt_files(CandidatePatch.model_validate_json(saved.document))
                 if mode == "validation_repair"
                 else None
             )
@@ -167,7 +167,7 @@ def generate_candidate(
                 workspace,
                 retry=mode != "initial",
                 repair_detail=repair_detail,
-                previous_tests=previous_tests,
+                previous_files=previous_files,
             )
             output_limit = _output_limit(session, run_id, mode)
         patch = None
@@ -262,7 +262,7 @@ def generate_candidate(
                 "user_monthly_cost",
             }:
                 raise
-            smaller_context = without_candidate_references(context)
+            smaller_context = smaller_candidate_context(context)
             if smaller_context is None:
                 raise
             workflow_log("candidate_reference_budget", run_id=run_id, reason=error.code)

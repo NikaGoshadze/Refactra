@@ -4,7 +4,6 @@ import json
 import os
 import re
 import subprocess
-import tomllib
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -18,6 +17,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.engine import make_url
 
+from refactra.candidate_patch import syntax_problem
 from refactra.config import Settings
 from refactra.diagnostics import workflow_log
 from refactra.models import RunCommand
@@ -672,10 +672,8 @@ def _validate_text_patch(workspace: "ApprovedWorkspace", check: CandidateCheck) 
                     raise ValueError
                 continue
             text = target.read_text(encoding="utf-8")
-            if target.suffix == ".json":
-                json.loads(text)
-            elif target.suffix == ".toml":
-                tomllib.loads(text)
+            if target.suffix in (".json", ".toml") and syntax_problem(PurePosixPath(path), text):
+                raise ValueError
         except (ValueError, OSError):
             error = f"Could not verify the approved change to {path}."
             break

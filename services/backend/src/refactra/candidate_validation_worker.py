@@ -48,6 +48,9 @@ from refactra.repository_workspace import prepare_approved_workspace
 from refactra.text_review import read_originals
 
 FIRST_ERROR = re.compile(r"(?m)^E\s+([A-Z]\w{0,60}(?:Error|Exception)): (.{1,300})")
+# The lines pytest marks for one failure. Failed asserts, missing fixtures and exceptions such as
+# SystemExit name no Error type, so the whole block is used when FIRST_ERROR finds nothing in it.
+ERROR_BLOCK = re.compile(r"(?m)(?:^E[ \t]+\S.*\n?)+")
 # Identifiers, quotes, basic punctuation and arithmetic operators (errors such as
 # "unsupported operand type(s) for |" need them): enough to name what broke, nothing more.
 UNSAFE_DETAIL = re.compile(r"[^\w .,:'\"()\[\]=<>|+*/%-]")
@@ -79,10 +82,13 @@ def _failed_check_detail(checks: list[ValidationResult]) -> str:
         test = re.search(r"(?m)^(?:FAILED|ERROR) (?:[\w./-]+\.py::)(\w{1,80})", check.output)
         if test:
             details.append(f"Review {test[1]}.")
-        error = FIRST_ERROR.search(check.output)
-        if error and not environment:
-            message = UNSAFE_DETAIL.sub("", error[2])[:160].strip()
-            details.append(f"First error: {error[1]}: {message}")
+        block = ERROR_BLOCK.search(check.output)
+        if block and not environment:
+            error = FIRST_ERROR.search(block[0])
+            kind = f"{error[1]}: " if error else ""
+            message = error[2] if error else re.sub(r"(?m)^E[ \t]+|\s*\n", " ", block[0])
+            message = " ".join(UNSAFE_DETAIL.sub("", message).split())[:160].strip()
+            details.append(f"First error: {kind}{message}")
     return " ".join(dict.fromkeys(details))[:MAX_REPAIR_DETAIL]
 
 
