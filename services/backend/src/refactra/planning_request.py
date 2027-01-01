@@ -25,7 +25,7 @@ from refactra.refactoring_plan import (
     plan_edit_kind,
     plan_retry_attempt_id,
 )
-from refactra.request_coverage import requested_paths
+from refactra.request_coverage import names_file, requested_paths
 
 EXACT_DELETE_REQUEST = re.compile(
     r"(?:delete|remove) (?P<quote>`?)(?P<path>[\w./-]+?)(?P=quote)\.?"
@@ -42,8 +42,6 @@ def missing_delete_proposal(session: Session, run_id: UUID, task: str) -> PlanPr
     if match is None:
         return None
     path = match["path"]
-    if not match["quote"] and "/" not in path and "." not in path:
-        return None
     try:
         PLAN_PATH.validate_python(path)
     except ValidationError:
@@ -53,8 +51,10 @@ def missing_delete_proposal(session: Session, run_id: UUID, task: str) -> PlanPr
     context = load_analysis_context(session, run_id)
     if context is None:
         return None
-    tracked = json.loads(context.document)["inventory"]["file_paths"]
-    if any(candidate == path or candidate.startswith(f"{path}/") for candidate in tracked):
+    tracked = set(json.loads(context.document)["inventory"]["file_paths"])
+    if not names_file(path, bool(match["quote"]), tracked) or any(
+        candidate == path or candidate.startswith(f"{path}/") for candidate in tracked
+    ):
         return None
     return PlanProposal(
         summary=f"{path} is absent from the pinned source snapshot. There is nothing to delete.",
@@ -122,6 +122,7 @@ PLAN_INSTRUCTIONS = (
     "Use repository.patch on all proposed edit paths for scope and supported format checks. "
     "Use behavior checks to verify runtime criteria. A patch check cannot verify runtime results. "
     "Add python.pytest only for relevant test_*.py or *_test.py files. "
+    "Refactra always requires python.pytest and python.flask checks; set required to true. "
     "For behavior changes, include focused tests unless the request excludes them. Test defaults, "
     "valid bounds, and invalid values for configuration changes at the real entry point. "
     "Distinguish an unset value from an explicitly empty value when the default is only for unset. "

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from itertools import islice
 from pathlib import PurePosixPath
 from posixpath import normpath
+from unicodedata import category
 
 from refactra.repository_inventory import RepositoryInventory
 from refactra.repository_snapshot import SKIP_DIRECTORIES, SourceSnapshot
@@ -12,10 +13,13 @@ from refactra.repository_snapshot import SKIP_DIRECTORIES, SourceSnapshot
 MAX_FILES = 8
 MAX_FILE_BYTES = 64 * 1024
 MAX_TOTAL_BYTES = 128 * 1024
+MAX_TERMS = 100
 TABULAR_SUFFIXES = {".csv", ".tsv", ".jsonl", ".ndjson"}
 DATA_TERMS = {"csv", "tsv", "jsonl", "ndjson", "dataset", "datasets"}
 BROWSER_REQUEST = re.compile(r"\b(?:browser|frontend|html|page|web|form)\b", re.IGNORECASE)
 BROWSER_PATH_TERMS = {"template", "templates", "web"}
+# Backticked names, and unquoted paths and identifiers such as src/cart.py or parse_limit.
+CODE_NAME = re.compile(r"`[^`\n]+`|(?<!\S)\S*\w[./_]\w\S*")
 STOP_WORDS = frozenset(
     (
         "the and for from with into this that refactor extract change "
@@ -51,8 +55,16 @@ class FileSelection:
     used_fallback: bool
 
 
-def _words(text: str) -> set[str]:
-    return set(re.findall(r"[a-z0-9]{3,}", text.casefold())) - STOP_WORDS
+def _words(text: str) -> list[str]:
+    """Distinct words of any alphabet, in the order written."""
+    # Vowel signs in scripts such as Hindi are marks inside a word, not separators.
+    spaced = "".join(
+        char if char.isalnum() or category(char).startswith("M") else " "
+        for char in text.casefold()
+    )
+    return [
+        word for word in dict.fromkeys(spaced.split()) if len(word) >= 3 and word not in STOP_WORDS
+    ]
 
 
 def is_excluded_source_path(path: PurePosixPath) -> bool:
@@ -138,7 +150,8 @@ def select_task_files(
         raise ValueError("Snapshot and inventory must describe the same revision.")
     if not isinstance(task_text, str) or not 1 <= len(task_text) <= 4000 or not task_text.strip():
         raise ValueError("A nonblank task of at most 4000 characters is required.")
-    terms = set(sorted(_words(task_text))[:32])
+    # Names of code come first, so a very long request loses ordinary words before them.
+    terms = set(_words(" ".join([*CODE_NAME.findall(task_text), task_text]))[:MAX_TERMS])
     browser_request = bool(BROWSER_REQUEST.search(task_text))
     text_paths = set(inventory.text_paths)
     entry_paths = set(inventory.entry_point_candidates)

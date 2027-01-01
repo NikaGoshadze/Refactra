@@ -102,6 +102,50 @@ def test_explicit_path_precedes_lexical_matches():
     assert "explicit_path" in selected.files[0].reasons
 
 
+def test_long_requests_keep_their_subject_and_their_named_code(monkeypatch):
+    files = [
+        ("app/admin.py", b"# add any change command database every current\n"),
+        ("app/rounding.py", b"def round_amount(x): return round(x, 2)\n"),
+        ("app/weekly.py", b"from app.rounding import round_amount\n"),
+        ("app/a1.py", b"# add amounts assumption column command\n"),
+        ("app/a2.py", b"# database current explain export any\n"),
+    ]
+    request = (
+        "Users report that the weekly invoice export sometimes writes the wrong total. Please tidy "
+        "the rounding logic so that every amount uses the same helper, keep the public function "
+        "names, keep the column order, and keep the current messages. Do not change the database "
+        "schema or the command line options. Add focused tests for negative amounts, zero amounts, "
+        "large amounts and refunds. The export is started by the scheduler every Monday, so "
+        "startup must stay the same. Explain any assumption you make in the plan summary."
+    )
+    assert {file.path for file in choose(files, request).files[:2]} == {
+        "app/rounding.py",
+        "app/weekly.py",
+    }
+    # Past the limit, ordinary words go first, wherever the names of code were written.
+    monkeypatch.setattr(selection, "MAX_TERMS", 2)
+    for name in ("`round_amount`", "x.round_amount"):
+        selected = choose(files, f"{request} Start with {name}")
+        assert selected.files[0].path == "app/rounding.py"
+
+
+@pytest.mark.parametrize(
+    "task, word",
+    [
+        ("გადაიტანე შეჯამების ლოგიკა ცალკე ფუნქციაში", "შეჯამების"),
+        ("Вынеси расчёт скидки в отдельную функцию", "скидки"),
+        ("सारांश को अलग फलन में ले जाओ", "सारांश"),
+    ],
+)
+def test_requests_in_other_alphabets_find_matching_sources(task, word):
+    files = [("src/aaa.py", b"pass"), ("src/menu.py", f"# {word}\n".encode())]
+    result = choose(files, task)
+    assert not result.used_fallback
+    assert [(file.path, file.reasons) for file in result.files] == [
+        ("src/menu.py", ("task_content_match",))
+    ]
+
+
 def test_imports_from_a_secondary_route_are_available_to_the_planner():
     result = choose(
         [
