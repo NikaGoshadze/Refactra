@@ -1,17 +1,23 @@
 """Worker heartbeat, queue backlog and per-command failure isolation."""
 
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
+from time import monotonic
 from uuid import UUID
 
-from sqlalchemy import and_, delete, func, or_, select, union
+from sqlalchemy import and_, case, delete, func, or_, select, union
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from refactra.diagnostics import workflow_log
 from refactra.models import Run, RunCommand, RunEvent, WorkerHeartbeat
 
 HEARTBEAT_SLOT = "execution"
 HEARTBEAT_INTERVAL_SECONDS = 15
 HEARTBEAT_STALE_SECONDS = 60
+# Longer than a healthy job takes. A worker still busy after this is stuck and must show as stale.
+MAX_JOB_SECONDS = 1800
 # A pending command older than this while a worker is alive suggests the wrong mode is running.
 STALLED_QUEUE_SECONDS = 300
 # Reclaims beyond this mean the command keeps interrupting its worker (for example, a hard kill).
@@ -32,6 +38,34 @@ def record_heartbeat(session_factory, worker_id: str, mode: str, *, started: boo
         session.execute(
             statement.on_conflict_do_update(index_elements=[WorkerHeartbeat.slot], set_=values)
         )
+
+
+@contextmanager
+def heartbeat_during_job(session_factory, worker_id: str, mode: str):
+    """Keep the heartbeat fresh while the worker is busy with one command, which takes minutes.
+
+    The beats come from a thread with its own database sessions. They end with the job, or after
+    MAX_JOB_SECONDS if the job never ends.
+    """
+    finished = threading.Event()
+    deadline = monotonic() + MAX_JOB_SECONDS
+
+    def beat():
+        while not finished.wait(HEARTBEAT_INTERVAL_SECONDS) and monotonic() < deadline:
+            try:
+                record_heartbeat(session_factory, worker_id, mode)
+            except Exception as error:
+                # One missed beat is harmless. A lost database still stops the worker, because
+                # the job and the main loop run into it with their own queries.
+                workflow_log("heartbeat_failed", warning=True, error_type=type(error).__name__)
+
+    thread = threading.Thread(target=beat, name="heartbeat", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        finished.set()
+        thread.join()  # No late beat may follow the job, for example after clear_heartbeat.
 
 
 def clear_heartbeat(session_factory, worker_id: str) -> None:
@@ -65,8 +99,13 @@ def worker_status(session: Session) -> WorkerStatus:
         and_(RunCommand.status == "PENDING", RunCommand.available_at <= now),
         and_(RunCommand.status == "CLAIMED", RunCommand.lease_until <= now),
     )
+    # A job can outlast its lease, so an expired claim waits only since its lease ended: the
+    # worker is usually still busy with it.
+    waiting_since = case(
+        (RunCommand.status == "CLAIMED", RunCommand.lease_until), else_=RunCommand.available_at
+    )
     pending, oldest = session.execute(
-        select(func.count(), func.min(RunCommand.available_at)).where(claimable)
+        select(func.count(), func.min(waiting_since)).where(claimable)
     ).one()
     age = round((now - beat.beat_at).total_seconds()) if beat else None
     oldest_age = round((now - oldest).total_seconds()) if oldest else None
@@ -121,8 +160,10 @@ def runs_ahead(session: Session, run_id: UUID) -> int | None:
     """How many other runs the single worker is busy with or will reach first; None when this
     run has no queued work.
 
-    Counts runs whose command is running now, plus runs with queued work that became available
-    earlier than this run's, the worker's own claim order. Run IDs and details stay private.
+    Counts runs whose command is claimed, plus runs with queued work that became available
+    earlier than this run's, the worker's own claim order. A claim counts after its lease ended
+    too: the job is still running, or it is the next one reclaimed. Run IDs and details stay
+    private.
     """
     now = session.scalar(select(func.now()))
     mine = session.scalar(
@@ -133,7 +174,7 @@ def runs_ahead(session: Session, run_id: UUID) -> int | None:
     if mine is None:
         return None
     running = select(RunCommand.run_id).where(
-        RunCommand.status == "CLAIMED", RunCommand.lease_until > now, RunCommand.run_id != run_id
+        RunCommand.status == "CLAIMED", RunCommand.run_id != run_id
     )
     earlier = select(RunCommand.run_id).where(
         RunCommand.status == "PENDING",

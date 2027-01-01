@@ -1,9 +1,14 @@
+import threading
 from datetime import timedelta
+from time import monotonic, sleep
 from uuid import uuid4
 
+import pytest
+from sqlalchemy import exc as sa_exc
 from sqlalchemy import func, select
 
 import refactra.worker as worker
+import refactra.worker_health as worker_health
 from refactra.models import Run, RunCommand, RunEvent, WorkerHeartbeat
 from refactra.worker import claim_command
 from refactra.worker_health import (
@@ -52,8 +57,8 @@ def test_runs_ahead_counts_running_and_earlier_queued_runs_only(session_factory)
         delayed = session.scalar(select(RunCommand).where(RunCommand.run_id == second))
         delayed.available_at = session.scalar(select(func.now())) + timedelta(minutes=5)
     with session_factory() as session:
-        # An expired lease and work scheduled for later are not ahead of anyone.
-        assert runs_ahead(session, mine) == 0
+        # A job that outlasts its lease still runs; work scheduled for later is not ahead.
+        assert runs_ahead(session, mine) == 1
 
 
 def run_worker_once(monkeypatch, database):
@@ -109,6 +114,102 @@ def test_old_claimable_work_is_reported_as_a_stalled_queue(client, session_facto
     assert body["status"] == "running" and body["stalled"] is True
     assert body["pending_commands"] == 1 and body["oldest_pending_seconds"] >= 600
     assert "run_id" not in stalled.text
+
+
+def test_a_job_that_outlasts_its_lease_is_not_a_stalled_queue(session_factory):
+    _, command_id = mock_run(session_factory, age=timedelta(minutes=10))
+    claim_command(session_factory, "worker-a")
+    record_heartbeat(session_factory, "worker-a", "mock", started=True)
+
+    def stalled_after(lease_ended):
+        with session_factory.begin() as session:
+            session.get(RunCommand, command_id).lease_until = (
+                session.scalar(select(func.now())) - lease_ended
+            )
+        with session_factory() as session:
+            return worker_status(session).stalled
+
+    assert not stalled_after(timedelta(seconds=30))
+    assert stalled_after(timedelta(minutes=10))  # Nobody works on it or takes it again.
+
+
+def age_heartbeat(session_factory):
+    with session_factory.begin() as session:
+        beat = session.get(WorkerHeartbeat, HEARTBEAT_SLOT)
+        beat.beat_at = session.scalar(select(func.now())) - timedelta(minutes=2)
+
+
+def status_within(session_factory, seconds, wanted="running"):
+    """The worker's status as soon as it is the wanted one, or after the given time."""
+    end = monotonic() + seconds
+    while True:
+        with session_factory() as session:
+            status = worker_status(session).status
+        if status == wanted or monotonic() > end:
+            return status
+        sleep(0.05)
+
+
+@pytest.mark.parametrize(("max_job", "status"), [(1800, "running"), (0, "stale")])
+def test_the_heartbeat_stays_fresh_during_a_job_up_to_the_longest_one(
+    monkeypatch, database, session_factory, max_job, status
+):
+    mock_run(session_factory)
+    monkeypatch.setattr(worker_health, "HEARTBEAT_INTERVAL_SECONDS", 0.05)
+    monkeypatch.setattr(worker_health, "MAX_JOB_SECONDS", max_job)
+    seen = []
+
+    def long_job(factory, _command_id, _worker_id):
+        age_heartbeat(factory)  # As if the job had already run for two minutes.
+        seen.append(status_within(factory, 10 if status == "running" else 1))
+        return True
+
+    monkeypatch.setattr(worker, "process_command", long_job)
+    run_worker_once(monkeypatch, database)
+    assert seen == [status]
+    assert "heartbeat" not in {thread.name for thread in threading.enumerate()}
+    with session_factory() as session:
+        assert worker_status(session).status == "missing"  # No late beat after a clean exit.
+
+
+def test_a_failed_beat_does_not_disturb_the_job(monkeypatch, database, session_factory, caplog):
+    _, command_id = mock_run(session_factory)
+    monkeypatch.setattr(worker_health, "HEARTBEAT_INTERVAL_SECONDS", 0.05)
+    beats = threading.Semaphore(0)
+
+    def unavailable(*_args, **_kwargs):
+        beats.release()
+        raise sa_exc.OperationalError("SELECT secret_value", {}, Exception("password=hunter2"))
+
+    monkeypatch.setattr(worker_health, "record_heartbeat", unavailable)
+    real = worker.process_command
+
+    def job(*args):
+        # A second attempt proves that the first failure did not end the beats.
+        assert beats.acquire(timeout=10) and beats.acquire(timeout=10)
+        return real(*args)
+
+    monkeypatch.setattr(worker, "process_command", job)
+    run_worker_once(monkeypatch, database)
+    with session_factory() as session:
+        assert session.get(RunCommand, command_id).status == "DONE"
+    assert "heartbeat_failed" in caplog.text and "hunter2" not in caplog.text
+
+
+def test_beats_do_not_hide_a_database_failure_of_the_job(monkeypatch, database, session_factory):
+    mock_run(session_factory)
+    monkeypatch.setattr(worker_health, "HEARTBEAT_INTERVAL_SECONDS", 0.05)
+
+    def job(factory, *_):
+        age_heartbeat(factory)
+        assert status_within(factory, 10) == "running"
+        raise sa_exc.OperationalError("SELECT 1", {}, Exception("connection lost"))
+
+    monkeypatch.setattr(worker, "process_command", job)
+    with pytest.raises(SystemExit) as stopped:
+        run_worker_once(monkeypatch, database)
+    assert stopped.value.code == 1
+    assert "heartbeat" not in {thread.name for thread in threading.enumerate()}
 
 
 def test_a_failing_command_stops_only_its_run_and_the_worker_keeps_serving(
@@ -171,6 +272,8 @@ def test_capabilities_report_which_actions_a_running_worker_can_take(client, ses
     ]:
         record_heartbeat(session_factory, "worker-a", mode, started=True)
         assert capabilities() == (True, analysis, publication), mode
+    # The exact text that the smoke test in deploy/deploy.sh looks for.
+    assert '"publication_worker_available":true' in client.get("/api/v1/capabilities").text
     with session_factory.begin() as session:
         beat = session.get(WorkerHeartbeat, HEARTBEAT_SLOT)
         beat.beat_at = session.scalar(select(func.now())) - timedelta(minutes=2)

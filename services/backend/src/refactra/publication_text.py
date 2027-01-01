@@ -22,13 +22,18 @@ MAX_COMMIT_BODY = 2000
 MAX_TITLE = 100
 MAX_SUMMARY = 4000
 MAX_TEXT_NOTES = 5
+# refactoring_plan.PATCH_CHECK; that module imports this one.
+_PATCH_CHECK = "repository.patch"
+_RESULTS = {"PASSED": "passed", "FAILED": "**failed**", "UNAVAILABLE": "**did not run**"}
 
 INSTRUCTIONS = (
     "Also fill publication: a short lowercase branch_slug of a few words joined by hyphens, a "
     "commit_subject in the imperative mood under 72 characters, a commit_body of a few plain "
     "lines explaining what changed and why, a pr_title without a Draft or WIP prefix (GitHub "
     "already marks the pull request as a draft), and a "
-    "pr_summary in Markdown describing the change, the files touched and how it was checked. "
+    "pr_summary in Markdown describing the change and the files touched. Nothing has been run "
+    "yet, so never write that anything was checked, tested, verified or confirmed, and add no "
+    "section about checks: the server adds the real results. "
     "Describe only this patch; do not mention people, credentials or tools, and do not "
     "include links, images or HTML."
 )
@@ -146,26 +151,36 @@ def commit_message(run_id: UUID, revision: int, text: PublicationText | None) ->
     return f"{text.commit_subject}\n\n{body}\n" if body else f"{text.commit_subject}\n"
 
 
-def validation_warnings(validation: list[dict], diagnostic_id) -> list[str]:
-    """Markdown lines for required checks that could not run or failed."""
-    return [
-        f"- `{check_id}` · {check['status']}"
-        for check in validation
-        if check["status"] in {"UNAVAILABLE", "FAILED"}
-        and (check_id := diagnostic_id(check.get("check_id")))
+def _code(value: str) -> str:
+    return f"`{_CONTROL.sub('', value).replace('`', chr(39))}`"
+
+
+def check_notes(validation: list[dict], review: dict | None) -> str:
+    """Markdown with every saved check result and the criteria that no passing check covers."""
+    lines = []
+    for check in validation:
+        if check["check_id"] == _PATCH_CHECK:
+            name = "The patch applies to the pinned commit"
+        else:
+            name = ", ".join(map(_code, [check["check_id"], *check["paths"]]))
+        reason = plain_markdown(_text(check["reason"] or "", 200, single_line=True))
+        lines.append(f"- {name}: {_RESULTS[check['status']]}" + (f". {reason}" if reason else ""))
+    unverified = [
+        f"- {plain_markdown(_text(criterion['description'], 300, single_line=True))}"
+        for criterion in (review or {}).get("criteria", [])
+        if not criterion["passing_checks"]
     ]
+    if unverified:
+        lines += ["", "No passing check covers these, so review them yourself:", "", *unverified]
+    return "\n".join(lines)
 
 
 def text_change_notes(review: dict | None) -> list[str]:
     """Markdown lines for existing text the change reworded or deleted, as harmless code spans."""
-
-    def code(value: str) -> str:
-        return f"`{_CONTROL.sub('', value).replace('`', chr(39))}`"
-
     changes = (review or {}).get("text_changes", [])
     notes = [
-        f"- {code(change['path'])}: {code(change['before'])} "
-        + (f"is now {code(change['after'])}" if change["after"] else "was deleted")
+        f"- {_code(change['path'])}: {_code(change['before'])} "
+        + (f"is now {_code(change['after'])}" if change["after"] else "was deleted")
         for change in changes[:MAX_TEXT_NOTES]
     ]
     if len(changes) > MAX_TEXT_NOTES:
@@ -178,13 +193,13 @@ def pull_request_text(
     *,
     commit: str,
     base_sha: str,
-    warnings: list[str],
+    checks: str,
     text_changes: Sequence[str] = (),
 ) -> dict[str, str]:
     """The draft PR's title and body; the fixed sections are written by Refactra, not the model."""
     sections = [text.pr_summary] if text and text.pr_summary else []
-    if warnings:
-        sections.append("### Validation warnings\n\n" + "\n".join(warnings))
+    if checks:
+        sections.append(f"### Checks\n\n{checks}")
     if text_changes:
         sections.append("### Existing text changed\n\n" + "\n".join(text_changes))
     sections.append(

@@ -58,6 +58,20 @@ def test_the_container_is_locked_down_and_its_frames_are_used(monkeypatch):
     assert calls[1][:3] == ["docker", "rm", "--force"]
 
 
+def test_a_docker_that_hangs_on_removal_does_not_hold_the_worker(monkeypatch, caplog):
+    monkeypatch.setenv(isolation.ISOLATION_ENV, "docker")
+
+    def run(command, **kwargs):
+        if command[:2] == ["docker", "rm"]:
+            assert kwargs["timeout"] == isolation.REMOVE_SECONDS
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        return subprocess.CompletedProcess(command, 0, frames(EXPECTED), b"")
+
+    monkeypatch.setattr(isolation.subprocess, "run", run)
+    assert isolation.read_source_archive(ARCHIVE) == EXPECTED
+    assert "container_cleanup_failed" in caplog.text
+
+
 @pytest.mark.parametrize(
     "result",
     [

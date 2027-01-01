@@ -642,7 +642,7 @@ def test_typescript_feature_discovery_through_review_and_draft(
         receipt,
         monkeypatch,
         False,
-        expected_warning="`node.vitest` · UNAVAILABLE",
+        expected_warning="**did not run**",
     )
 
 
@@ -757,6 +757,9 @@ def test_prepares_the_saved_diff_as_one_pinned_commit(
         expected_pr = {
             "title": "Return two from the cart helper",
             "body": "Changes `cart()` to return 2 and removes `old.py`.\n\n"
+            "### Checks\n\n"
+            "- `python.pytest`, `tests/test_cart.py`: passed\n"
+            "- The patch applies to the pinned commit: passed\n\n"
             "### Existing text changed\n\n- `src/cart.py`: `Totals are in cents` was deleted\n\n"
             "---\nPrepared by "
             f"Refactra from approved commit `{commit}` on pinned base `{base}`.",
@@ -770,7 +773,8 @@ def test_prepares_the_saved_diff_as_one_pinned_commit(
         assert message == f"Refactra candidate {run.id} r1" and "publication" not in receipt
         expected_pr = {
             "title": f"Refactra candidate {commit[:12]}",
-            "body": "### Existing text changed\n\n"
+            "body": "### Checks\n\n- `python.pytest`, `tests/test_cart.py`: passed\n"
+            "- The patch applies to the pinned commit: passed\n\n### Existing text changed\n\n"
             "- `src/cart.py`: `Totals are in cents` was deleted\n\n---\nPrepared by "
             f"Refactra from approved commit `{commit}` on pinned base `{base}`.",
         }
@@ -1006,7 +1010,7 @@ def check_draft_publication(
         body = json.loads(request.content)
         assert (body["head"], body["base"], body["draft"]) == (head, "main", True)
         if expected_warning:
-            assert "Validation warnings" in body["body"] and expected_warning in body["body"]
+            assert "### Checks" in body["body"] and expected_warning in body["body"]
         if expected_pr:
             assert body["title"] == expected_pr["title"]
             if expected_pr["body"] is not None:

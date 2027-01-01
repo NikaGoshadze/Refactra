@@ -5,16 +5,19 @@ import pytest
 
 from refactra.candidate_request import CANDIDATE_INSTRUCTIONS, candidate_text_config
 from refactra.publication_text import (
+    _PATCH_CHECK,
     INSTRUCTIONS,
     MAX_SUBJECT,
     MAX_SUMMARY,
     PublicationText,
+    check_notes,
     clean_publication_text,
     commit_message,
     head_branch,
     pull_request_text,
     text_change_notes,
 )
+from refactra.refactoring_plan import PATCH_CHECK
 
 RUN = UUID("1234abcd-0000-4000-8000-000000000000")
 RAW = {
@@ -76,14 +79,46 @@ def test_names_and_messages_with_and_without_ai_text():
 
 def test_pull_request_text_adds_fixed_sections():
     text = clean_publication_text(RAW)
-    pr = pull_request_text(text, commit="c" * 40, base_sha="b" * 40, warnings=["- `x` · FAILED"])
+    pr = pull_request_text(text, commit="c" * 40, base_sha="b" * 40, checks="- `x`: **failed**")
     assert pr["title"] == "Extract summary lines"
     assert pr["body"].startswith("## Summary")
-    assert "### Validation warnings\n\n- `x` · FAILED" in pr["body"]
+    assert "### Checks\n\n- `x`: **failed**" in pr["body"]
     assert pr["body"].endswith(f"approved commit `{'c' * 40}` on pinned base `{'b' * 40}`.")
-    fallback = pull_request_text(None, commit="c" * 40, base_sha="b" * 40, warnings=[])
+    fallback = pull_request_text(None, commit="c" * 40, base_sha="b" * 40, checks="")
     assert fallback["title"] == f"Refactra candidate {'c' * 12}"
-    assert "Validation warnings" not in fallback["body"]
+    assert "### Checks" not in fallback["body"]
+
+
+def test_the_check_section_reports_saved_results_not_claims():
+    def check(check_id, paths, status, reason=None):
+        return {"check_id": check_id, "paths": paths, "status": status, "reason": reason}
+
+    validation = [
+        check("python.pytest", ["tests/test_a.py", "tests/test_`b`.py"], "PASSED"),
+        check("python.pytest", ["tests/test_c.py"], "FAILED"),
+        check("python.pytest", ["tests/test_d.py"], "UNAVAILABLE", "Every test was\nskipped."),
+        check(PATCH_CHECK, ["src/a.py", "tests/test_a.py"], "PASSED"),
+    ]
+    review = {
+        "criteria": [
+            {"description": "Totals stay the same.", "passing_checks": ["python.pytest"]},
+            {"description": "Ping @team at [docs](https://a.example)", "passing_checks": []},
+        ]
+    }
+    assert check_notes(validation, review).splitlines() == [
+        "- `python.pytest`, `tests/test_a.py`, `tests/test_'b'.py`: passed",
+        "- `python.pytest`, `tests/test_c.py`: **failed**",
+        "- `python.pytest`, `tests/test_d.py`: **did not run**. Every test was skipped.",
+        "- The patch applies to the pinned commit: passed",
+        "",
+        "No passing check covers these, so review them yourself:",
+        "",
+        "- Ping @\u2060team at docs",
+    ]
+    # Results saved before the review existed still list their checks.
+    assert check_notes(validation[:1], None).count("\n") == 0
+    assert _PATCH_CHECK == PATCH_CHECK
+    assert "never write that anything was checked" in INSTRUCTIONS
 
 
 def test_changed_text_is_listed_as_harmless_code():
@@ -102,7 +137,7 @@ def test_changed_text_is_listed_as_harmless_code():
         "- `src/a.py`: `Old note` was deleted",
     ]
     body = pull_request_text(
-        None, commit="c" * 40, base_sha="b" * 40, warnings=[], text_changes=notes
+        None, commit="c" * 40, base_sha="b" * 40, checks="", text_changes=notes
     )["body"]
     assert "### Existing text changed\n\n- `src/a.py`" in body
     many = text_change_notes({"text_changes": [change("Old note", None)] * 7})

@@ -7,15 +7,17 @@ import pytest
 from sqlalchemy import exc as sa_exc
 from sqlalchemy import func, select, text
 
+import refactra.repository_validation as validation
 import refactra.worker as worker
 from refactra.auth_sessions import GitHubIdentity, issue_session
-from refactra.models import AuthSession, Run
+from refactra.models import AuthSession, Run, RunCommand
 from refactra.publication_target import PUBLISH_CANDIDATE
 from refactra.refactoring_plan import APPLY_PLAN_APPROVAL, GENERATE_PLAN
 from refactra.repository_analysis_worker import GENERATE_CANDIDATE, WORKFLOW
 from refactra.repository_candidate import VALIDATE_CANDIDATE
 from refactra.snapshot_preparation import PREPARE_SNAPSHOT
-from refactra.worker_health import record_heartbeat
+from refactra.worker import claim_command
+from refactra.worker_health import record_heartbeat, runs_ahead
 
 
 def run_main(monkeypatch, engine, *args, lock=None):
@@ -78,6 +80,30 @@ def test_invalid_mode_and_directory_flags_exit_before_connecting(monkeypatch, ar
     with pytest.raises(SystemExit) as stopped:
         run_main(monkeypatch, None, *args)
     assert stopped.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("runtime", "docker", "code"),
+    [
+        ("runsc", None, 1),  # No answer, such as from a Docker that still starts at boot.
+        ("runsc", '{"runc": {}}', 2),
+        ("not a name", '{"runsc": {}}', 2),
+    ],
+)
+def test_only_a_docker_that_does_not_answer_is_worth_a_restart(
+    monkeypatch, tmp_path, runtime, docker, code
+):
+    def answer(*_args, **_kwargs):
+        if docker is None:
+            raise validation.RepositoryValidationError("Docker info failed.")
+        return docker
+
+    monkeypatch.setattr(validation, "_docker", answer)
+    monkeypatch.setenv(validation.RUNTIME_ENV, runtime)
+    flags = ["--repository-workflow", "--candidate-artifacts", str(tmp_path)]
+    with pytest.raises(SystemExit) as stopped:
+        run_main(monkeypatch, None, *flags)
+    assert stopped.value.code == code
 
 
 def test_an_invalid_bot_identity_stops_the_worker_before_it_connects(monkeypatch):
@@ -168,15 +194,54 @@ def test_health_flag_reports_the_heartbeat(monkeypatch, database, session_factor
         ),
     ],
 )
-def test_each_mode_claims_its_stages_in_order(
+def test_each_mode_claims_all_its_stages_together(
     monkeypatch, database, recorded, directories, flags, with_directories, mode, kinds
 ):
     run_main(monkeypatch, database, "--once", *flags, *(directories if with_directories else []))
     workflow = "mock-v0.1" if mode == "mock" else WORKFLOW
-    assert recorded["claims"] == [(workflow, kind) for kind in kinds]
+    assert recorded["claims"] == [(workflow, kinds)]
     assert recorded["modes"] == [mode]
     # Only workers with an artifact directory run validation, so only they reconcile runners.
     assert recorded["reconciled"] == (1 if with_directories else 0)
+
+
+def queue_command(session_factory, kind, age=timedelta(0), *, workflow=WORKFLOW):
+    with session_factory.begin() as session:
+        run = Run(workflow_version=workflow, task_text=kind)
+        session.add(run)
+        session.flush()
+        available_at = session.scalar(select(func.now())) - age
+        command = RunCommand(
+            run_id=run.id, kind=kind, dedupe_key=f"queued:{run.id}", available_at=available_at
+        )
+        session.add(command)
+        session.flush()
+        return run.id, command.id
+
+
+def test_the_worker_takes_runs_in_the_order_users_are_told(
+    monkeypatch, database, session_factory, recorded, directories
+):
+    """A new run that waited longest goes before later steps of other runs."""
+    waiting = ["START", VALIDATE_CANDIDATE, GENERATE_CANDIDATE, PREPARE_SNAPSHOT]
+    runs = [
+        queue_command(session_factory, kind, timedelta(minutes=9 - 2 * place))[0]
+        for place, kind in enumerate(waiting)
+    ]
+    with session_factory() as session:
+        assert [runs_ahead(session, run_id) for run_id in runs] == [0, 1, 2, 3]
+    monkeypatch.setattr(worker, "claim_command", claim_command)
+    taken = []
+    for name, kind in [
+        ("process_repository_analysis", "START"),
+        ("process_candidate_validation", VALIDATE_CANDIDATE),
+        ("process_repository_candidate", GENERATE_CANDIDATE),
+        ("process_snapshot_preparation", PREPARE_SNAPSHOT),
+    ]:
+        monkeypatch.setattr(worker, name, lambda *_, _kind=kind, **__: taken.append(_kind) or True)
+    for _ in waiting:
+        run_main(monkeypatch, database, "--once", "--repository-workflow", *directories)
+    assert taken == waiting
 
 
 def test_the_worker_loop_deletes_long_expired_sessions(
@@ -243,10 +308,11 @@ def test_the_workflow_worker_runs_without_a_local_clone(monkeypatch, database, r
     ],
 )
 def test_each_claimed_stage_reaches_its_processor(
-    monkeypatch, database, recorded, directories, caplog, flags, kind, processor
+    monkeypatch, database, session_factory, recorded, directories, caplog, flags, kind, processor
 ):
     caplog.set_level(logging.INFO, logger="refactra.worker")
-    command_id = uuid4()
+    workflow = WORKFLOW if flags else "mock-v0.1"
+    _, command_id = queue_command(session_factory, kind, workflow=workflow)
     routed = []
     names = [
         "process_command",
@@ -266,12 +332,7 @@ def test_each_claimed_stage_reaches_its_processor(
 
         monkeypatch.setattr(worker, name, record)
 
-    def claim(_session_factory, _worker_id, *, workflow, kind: str):
-        recorded["claims"].append((workflow, kind))
-        return command_id if kind == target else None
-
-    target = kind
-    monkeypatch.setattr(worker, "claim_command", claim)
+    monkeypatch.setattr(worker, "claim_command", claim_command)
     extra = directories if "--repository-workflow" in flags else []
     run_main(monkeypatch, database, "--once", *flags, *extra)
 

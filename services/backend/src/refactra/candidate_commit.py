@@ -17,11 +17,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from refactra import publication_text
-from refactra.archive_isolation import isolation_mode
+from refactra.archive_isolation import INSTANCE_LABEL, isolation_mode, remove_container
 from refactra.candidate_patch import MAX_EDIT_FILE_BYTES, CandidatePatch, apply_candidate_patch
 from refactra.config import Settings
 from refactra.db import make_engine, sessions
-from refactra.diagnostics import diagnostic_id
 from refactra.environment_template import append_template_entries
 from refactra.models import Run, RunCandidateResult
 from refactra.publication_target import PublicationTargetError, save_publication_target
@@ -192,7 +191,7 @@ def _git_in_container(
         raise _git_failure(args[0], error) from None
     finally:
         # Always removed: after a timeout the container would otherwise keep running.
-        subprocess.run(["docker", "rm", "--force", name], capture_output=True, check=False)
+        remove_container(name)
         for path in (stdin_file, stdout_file, stderr_file):
             path.unlink(missing_ok=True)
 
@@ -255,7 +254,12 @@ def _git_container_command(
     list. Git runs as the worker's own user, so the worker can still clean up what it writes.
     """
     # Imported here: repository_validation's imports lead back to this module.
-    from refactra.repository_validation import IMAGE, SECURITY_OPTIONS, validation_runtime
+    from refactra.repository_validation import (
+        IMAGE,
+        SECURITY_OPTIONS,
+        validation_instance,
+        validation_runtime,
+    )
 
     runtime = validation_runtime()
     mounts = [f"type=bind,source={repository.parent.resolve()},target=/git/repository"]
@@ -291,6 +295,7 @@ def _git_container_command(
         "--security-opt", SECURITY_OPTIONS[0], "--security-opt", SECURITY_OPTIONS[1],
         "--cpus", "1", "--memory", "512m", "--memory-swap", "512m", "--pids-limit", "128",
         "--log-driver", "none", "--label", "org.refactra.role=git",
+        "--label", f"{INSTANCE_LABEL}={validation_instance()}",
         *(argument for mount in mounts for argument in ("--mount", mount)),
         "--env", "HOME=/tmp", *(argument for key in names for argument in ("--env", key)),
         "--entrypoint", "/bin/sh", IMAGE, *redirect,
@@ -474,7 +479,7 @@ def prepare_candidate_commit(
                 text,
                 commit=receipt["commit_sha"],
                 base_sha=base,
-                warnings=publication_text.validation_warnings(saved["validation"], diagnostic_id),
+                checks=publication_text.check_notes(saved["validation"], saved.get("review")),
                 text_changes=publication_text.text_change_notes(saved.get("review")),
             )
             receipt["publication"] = {

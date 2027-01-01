@@ -24,7 +24,8 @@ POSTGRES = "refactra-postgres:production"
 IMAGES = (BACKEND, WEB, SANDBOX, CADDY, POSTGRES)
 
 # Images are files named after their reference; the content stands for the image ID. A web
-# image whose ID contains "bad" fails the smoke test.
+# image whose ID contains "bad" fails the smoke test, and the worker of a backend image whose ID
+# contains "idle" never starts.
 FAKE_DOCKER = r"""#!/usr/bin/env bash
 echo "docker $*" >>"$FAKE_LOG"
 store=$FAKE_STATE/images
@@ -69,6 +70,9 @@ exit 0
 FAKE_CURL = r"""#!/usr/bin/env bash
 echo "curl ${*: -1}" >>"$FAKE_LOG"
 grep -q bad "$FAKE_STATE/images/refactra-web:production" && exit 22
+worker=true
+grep -q idle "$FAKE_STATE/images/refactra-backend:local" && worker=false
+[[ ${*: -1} == */capabilities ]] && echo "{\"publication_worker_available\":$worker}"
 exit 0
 """
 FAKE_GIT = r"""#!/usr/bin/env bash
@@ -176,8 +180,9 @@ def test_deploy_pulls_this_commit_keeps_the_old_release_and_checks_the_site(depl
     assert image_id(deploy.tmp, "refactra-python-base:v1") == "v1"
 
 
-def test_a_failed_smoke_test_goes_back_to_the_previous_release(deploy):
-    result, log = deploy(new_id="v2-bad")
+@pytest.mark.parametrize("new_id", ["v2-bad", "v2-idle"])
+def test_a_failed_smoke_test_goes_back_to_the_previous_release(deploy, new_id):
+    result, log = deploy(new_id=new_id)
     assert result.returncode == 1
     assert "Smoke test failed" in result.stdout
     assert all(image_id(deploy.tmp, ref) == "v1" for ref in IMAGES)
@@ -185,6 +190,18 @@ def test_a_failed_smoke_test_goes_back_to_the_previous_release(deploy):
     assert log.count("systemctl restart refactra-worker") == 2
     assert (deploy.state / "current-commit").read_text().strip() == "aaa"
     assert "Back on aaa" in result.stdout
+
+
+def test_the_worker_unit_lets_a_job_finish_and_owns_its_temp_folder():
+    if ROOT is None:
+        pytest.skip("Requires the repository deploy files.")
+    unit = (ROOT / "deploy" / "refactra-worker.service").read_text(encoding="utf-8").splitlines()
+    # The stop signal reaches only the worker, never the docker and git commands of its job.
+    assert "KillMode=mixed" in unit and "TimeoutStopSec=15min" in unit
+    assert "RestartPreventExitStatus=2" in unit
+    # worker_leftovers cleans a temp folder only if systemd made it for this unit.
+    assert "StateDirectory=refactra refactra/tmp" in unit
+    assert "Environment=TMPDIR=/var/lib/refactra/tmp" in unit
 
 
 def test_rollback_from_first_patched_database_keeps_the_upstream_image(deploy):

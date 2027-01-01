@@ -7,7 +7,8 @@
 # With REFACTRA_IMAGE_REGISTRY set in /etc/refactra/refactra.env (for example ghcr.io/nikagoshadze),
 # it pulls the images CI built and pushed for this exact commit, so nothing compiles on the server.
 # Without it, it builds them here as before. Either way the running images are first kept as
-# :previous, so a failed start or smoke test puts the old release back within a minute.
+# :previous, so a failed start or smoke test puts the old site back within a minute. The worker
+# first finishes its current job (TimeoutStopSec in refactra-worker.service), up to 15 minutes.
 set -euo pipefail
 
 ENV_FILE=${REFACTRA_ENV_FILE:-/etc/refactra/refactra.env}
@@ -36,23 +37,30 @@ compose() {
   docker compose -f deploy/compose.production.yaml --env-file "$ENV_FILE" "$@"
 }
 
+# The worker restarts last, so the new site is already up while the old worker finishes its job.
 start_stack() {
-  compose up -d --no-build --wait && systemctl restart refactra-worker
+  compose up -d --no-build --wait || return 1
+  log "Restarting the worker. It finishes its current job first, which can take up to 15 minutes."
+  systemctl restart refactra-worker
 }
 
-# Through Caddy, as a visitor would: the page itself and an API call the website forwards.
+# Through Caddy, as a visitor would: the page itself and an API call the website forwards. That
+# call also answers 200 without a worker, so its answer must say that a worker with a fresh
+# heartbeat can take runs all the way to publication.
 smoke_test() {
-  local domain attempt
+  local domain attempt answer
   domain=$(setting REFACTRA_DOMAIN)
   for ((attempt = 1; attempt <= SMOKE_ATTEMPTS; attempt++)); do
     if curl -fsS --max-time 10 -o /dev/null "https://$domain/sign-in" \
-      && curl -fsS --max-time 10 -o /dev/null "https://$domain/api/v1/capabilities"; then
+      && answer=$(curl -fsS --max-time 10 "https://$domain/api/v1/capabilities") \
+      && [[ $answer == *'"publication_worker_available":true'* ]]; then
       log "Smoke test passed on https://$domain."
       return 0
     fi
     sleep "$SMOKE_DELAY"
   done
-  log "Smoke test failed: https://$domain did not answer correctly."
+  log "Smoke test failed: https://$domain did not answer correctly or reports no working worker."
+  log "For the worker, see: journalctl -u refactra-worker -n 50"
   return 1
 }
 
