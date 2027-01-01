@@ -210,6 +210,66 @@ def test_tracked_template_requirement_blocks_an_omission(session_factory, propos
         )
 
 
+def test_a_quoted_function_name_does_not_block_approval(session_factory, proposal):
+    run, _, context = prepare(
+        session_factory, task_text="Remove `unused_total` from `src/cart.py`."
+    )
+    with session_factory.begin() as session:
+        save_analysis_context(session, context)
+        enqueue_repository_analysis(session, run.id)
+    analyze_fixture_run(session_factory)
+    with session_factory.begin() as session:
+        assert "requested_file_actions" not in json.loads(
+            load_planning_context(session, run.id).document
+        )
+        plan = save_refactoring_plan(session, run.id, proposal, expected_revision=0)
+        assert approve_refactoring_plan(
+            session,
+            run.id,
+            plan_id=plan.id,
+            revision=1,
+            sha256=plan.sha256,
+            actor_id=run.requested_by,
+        )
+
+
+def test_python_checks_are_saved_as_required_and_older_plans_keep_their_flags(
+    session_factory, proposal
+):
+    run, _, context = prepare(session_factory)
+    with session_factory.begin() as session:
+        save_analysis_context(session, context)
+        enqueue_repository_analysis(session, run.id)
+    analyze_fixture_run(session_factory)
+    check = dict(proposal["validation_checks"][0], required=False)
+    checks = ["python.pytest", "python.flask", "typescript.tsc", "repository.patch"]
+    proposal["validation_checks"] = [dict(check, check_id=check_id) for check_id in checks]
+    with session_factory.begin() as session:
+        first = save_refactoring_plan(session, run.id, proposal, expected_revision=0)
+        saved = json.loads(first.document)
+        assert [(item["check_id"], item["required"]) for item in saved["validation_checks"]] == [
+            ("python.pytest", True),
+            ("python.flask", True),
+            ("typescript.tsc", False),
+            ("repository.patch", False),
+        ]
+        assert first.sha256 == sha256(first.document).hexdigest()
+        assert save_refactoring_plan(session, run.id, proposal, expected_revision=0).id == first.id
+
+        # A plan saved before this rule, with the model's own flags.
+        older = json.dumps(saved | {"validation_checks": proposal["validation_checks"]}).encode()
+        first.document, first.sha256 = older, sha256(older).hexdigest()
+        session.flush()
+        revised = dict(proposal, summary="Extract the cart calculation and its rounding.")
+        save_refactoring_plan(session, run.id, revised, expected_revision=1)
+    with session_factory() as session:
+        kept = load_refactoring_plan(session, run.id, revision=1)
+        assert (kept.document, kept.sha256) == (older, sha256(older).hexdigest())
+        content = PlanContent.model_validate_json(kept.document)
+        assert not any(item.required for item in content.validation_checks)
+        assert evaluate_plan_readiness(content).outcome == "ready"
+
+
 def test_edits_to_files_withheld_from_analysis_block_approval(session_factory, proposal):
     run, snapshot, _ = prepare(session_factory)
     secret = b'ACCESS_TOKEN = "synthetic-plan-secret"\n\ndef cart():\n    return 2\n'
@@ -256,6 +316,7 @@ def test_edits_to_files_withheld_from_analysis_block_approval(session_factory, p
         ),
         ("Delete src/cart.py.", False),
         ("Delete src/legacy-cart.py and update src/cart.py.", False),
+        ("Remove `unused_total`.", False),
     ],
 )
 def test_exact_missing_delete_saves_an_unapprovable_plan_without_a_model_call(
