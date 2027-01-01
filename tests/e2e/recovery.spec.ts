@@ -476,3 +476,22 @@ test("the keyboard stays with the pull request after its approval", async ({ pag
   await expect(head(page, "Pull request")).toContainText("Pushing the new branch…");
   await expect(head(page, "Pull request")).toBeFocused();
 });
+
+test("a plan names the criteria that no check covers, and why an update failed", async ({ page, authProxy }) => {
+  const reason = "This run has no model requests left for another plan update.";
+  const content = {
+    ...READY.content,
+    acceptance_criteria: [{ id: "AC-1", description: "Preserve totals" }, { id: "AC-2", description: "The page looks the same" }],
+    validation_checks: [
+      { ...READY.content.validation_checks[0], check_id: "python.pytest", criteria_ids: ["AC-1"] },
+      { ...READY.content.validation_checks[0], check_id: "repository.patch", criteria_ids: ["AC-1", "AC-2"] },
+    ],
+  };
+  await serve(page, { plan: { json: { ...READY, content, feedback_status: "failed", feedback_error: reason } } });
+  await openRun(page, authProxy.origin);
+  const plan = section(page, "Plan");
+  await expect(plan.getByRole("alert")).toHaveText(reason);
+  const note = "No check covers this. Review it yourself";
+  await expect(plan.getByText(note)).toHaveCount(1);
+  await expect(plan.getByRole("listitem").filter({ hasText: note })).toContainText("The page looks the same");
+});

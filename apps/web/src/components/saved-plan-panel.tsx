@@ -21,6 +21,7 @@ type SavedPlan = {
   artifact: { id: string; revision: number; sha256: string };
   approval: ApprovalReceipt | null;
   feedback_status?: "pending" | "failed" | "unchanged" | null;
+  feedback_error?: string | null;
   readiness: { unsupported_check_ids: string[]; scope_errors: string[];
     outcome?: "ready" | "needs_clarification" | "unsupported" };
   content: {
@@ -283,7 +284,7 @@ export function SavedPlanPanel({ runId, detail }: { runId: string; detail: Detai
             </fieldset>
           </form>
           {revising && <Working title="Updating the plan" detail="Applying your feedback to a new revision." />}
-          {plan.feedback_status === "failed" && <p role="alert">The worker could not update the plan. Revise your feedback and try again.</p>}
+          {plan.feedback_status === "failed" && <p role="alert">{plan.feedback_error ?? "The worker could not update the plan. Revise your feedback and try again."}</p>}
           {plan.feedback_status === "unchanged" && <p role="status">The worker returned the same plan.</p>}
           {checkProblem}
           {writeError && <div className="error-box">
@@ -320,6 +321,9 @@ export function SavedPlanPanel({ runId, detail }: { runId: string; detail: Detai
 function PlanReview({ plan: { artifact, approval, content, readiness } }: { plan: SavedPlan }) {
   const outcome = { ready: "Ready for review", needs_clarification: "Needs clarification", unsupported: "Unsupported" };
   const tone = { ready: "label-success", needs_clarification: "label-attention", unsupported: "label-danger" };
+  // The patch check only shows that the change applies, so these are left to the reader.
+  const checked = new Set(content.validation_checks
+    .filter((check) => check.check_id !== "repository.patch").flatMap((check) => check.criteria_ids));
   // Keyed by revision so each new plan revision slides in.
   return (
     <div className="plan-review appear" key={artifact.revision}>
@@ -350,7 +354,13 @@ function PlanReview({ plan: { artifact, approval, content, readiness } }: { plan
       <div className="plan-section">
         <h4>Acceptance criteria</h4>
         <ul className="plan-rows plan-criteria">{content.acceptance_criteria.map((criterion) => (
-          <li key={criterion.id}><span className="ref-chip">{criterion.id}</span><p><RichText text={criterion.description} /></p></li>
+          <li key={criterion.id}>
+            <span className="ref-chip">{criterion.id}</span>
+            <div>
+              <p><RichText text={criterion.description} /></p>
+              {!checked.has(criterion.id) && <span className="label coverage label-quiet">No check covers this. Review it yourself</span>}
+            </div>
+          </li>
         ))}</ul>
       </div>
       <div className="plan-section">
