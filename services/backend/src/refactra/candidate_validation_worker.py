@@ -44,6 +44,7 @@ from refactra.repository_validation import (
     validation_instance,
 )
 from refactra.repository_workspace import prepare_approved_workspace
+from refactra.text_review import read_originals
 
 FIRST_ERROR = re.compile(r"(?m)^E\s+([A-Z]\w{0,60}(?:Error|Exception)): (.{1,300})")
 # Identifiers, quotes, basic punctuation and arithmetic operators (errors such as
@@ -181,6 +182,7 @@ def process_candidate_validation(
             result = load_validated_candidate(session, run_id, candidate)
         if result is None:
             with prepare_approved_workspace(session_factory, run_id) as workspace:
+                originals = read_originals(workspace)
                 diff = apply_candidate_patch(workspace, candidate)
                 owner = ContainerOwner(validation_instance(), str(command_id), attempt)
                 checks = validate_candidate(workspace, owner)
@@ -218,7 +220,9 @@ def process_candidate_validation(
                         session, command, plan.revision, reservation_id, repair_detail
                     )
                     return True
-                result = save_validated_candidate(session, run_id, candidate, diff, checks)
+                result = save_validated_candidate(
+                    session, run_id, candidate, diff, checks, originals
+                )
 
         code = "candidate_commit_preparation_failed"
         receipt = prepare_candidate_commit(

@@ -713,7 +713,10 @@ def test_prepares_the_saved_diff_as_one_pinned_commit(
             "fixture",
         )
         patch_check = passing_patch(*(item.path for item in candidate.edits))
-        saved = save_validated_candidate(session, run.id, candidate, diff, [check, patch_check])
+        originals = {"src/cart.py": "# Totals are in cents\ndef cart(): return 1\n"}
+        saved = save_validated_candidate(
+            session, run.id, candidate, diff, [check, patch_check], originals
+        )
 
     output = tmp_path / f"{run.id}-r1"
     if text:  # With the bot account configured, commits are the App's; otherwise the fallback.
@@ -753,7 +756,9 @@ def test_prepares_the_saved_diff_as_one_pinned_commit(
         )
         expected_pr = {
             "title": "Return two from the cart helper",
-            "body": "Changes `cart()` to return 2 and removes `old.py`.\n\n---\nPrepared by "
+            "body": "Changes `cart()` to return 2 and removes `old.py`.\n\n"
+            "### Existing text changed\n\n- `src/cart.py`: `Totals are in cents` was deleted\n\n"
+            "---\nPrepared by "
             f"Refactra from approved commit `{commit}` on pinned base `{base}`.",
         }
         assert receipt["publication"] == {
@@ -763,7 +768,12 @@ def test_prepares_the_saved_diff_as_one_pinned_commit(
         }
     else:
         assert message == f"Refactra candidate {run.id} r1" and "publication" not in receipt
-        expected_pr = {"title": f"Refactra candidate {commit[:12]}", "body": None}
+        expected_pr = {
+            "title": f"Refactra candidate {commit[:12]}",
+            "body": "### Existing text changed\n\n"
+            "- `src/cart.py`: `Totals are in cents` was deleted\n\n---\nPrepared by "
+            f"Refactra from approved commit `{commit}` on pinned base `{base}`.",
+        }
     assert git(repository, "cat-file", "-p", commit).splitlines()[1] == f"parent {base}".encode()
     assert git(repository, "ls-tree", commit, "src/cart.py").startswith(b"100755 blob ")
     assert git(repository, "show", f"{commit}:src/cart.py") == b"def cart(): return 2\n"

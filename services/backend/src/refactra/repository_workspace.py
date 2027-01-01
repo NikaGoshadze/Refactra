@@ -47,6 +47,7 @@ from refactra.repository_validation import (
     blocks_candidate,
     validate_candidate,
 )
+from refactra.text_review import read_originals
 
 
 class WorkspacePreparationError(ValueError):
@@ -217,6 +218,7 @@ def main() -> None:
                 ],
             }
             if candidate is not None:
+                originals = read_originals(workspace)
                 diff = apply_candidate_patch(workspace, candidate)
                 report.update(diff=diff.decode("utf-8"), diff_sha256=sha256(diff).hexdigest())
                 if args.validate:
@@ -227,7 +229,9 @@ def main() -> None:
                     )
         if args.save_result and report["validation_passed"]:
             with session_factory.begin() as session:
-                result = save_validated_candidate(session, args.run_id, candidate, diff, checks)
+                result = save_validated_candidate(
+                    session, args.run_id, candidate, diff, checks, originals
+                )
                 report["validation"] = json.loads(result.document)["validation"]
                 report["result"] = {
                     "id": str(result.id),

@@ -11,6 +11,7 @@ feature have no text and keep the original names.
 """
 
 import re
+from collections.abc import Sequence
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -20,6 +21,7 @@ MAX_SUBJECT = 72
 MAX_COMMIT_BODY = 2000
 MAX_TITLE = 100
 MAX_SUMMARY = 4000
+MAX_TEXT_NOTES = 5
 
 INSTRUCTIONS = (
     "Also fill publication: a short lowercase branch_slug of a few words joined by hyphens, a "
@@ -154,13 +156,37 @@ def validation_warnings(validation: list[dict], diagnostic_id) -> list[str]:
     ]
 
 
+def text_change_notes(review: dict | None) -> list[str]:
+    """Markdown lines for existing text the change reworded or deleted, as harmless code spans."""
+
+    def code(value: str) -> str:
+        return f"`{_CONTROL.sub('', value).replace('`', chr(39))}`"
+
+    changes = (review or {}).get("text_changes", [])
+    notes = [
+        f"- {code(change['path'])}: {code(change['before'])} "
+        + (f"is now {code(change['after'])}" if change["after"] else "was deleted")
+        for change in changes[:MAX_TEXT_NOTES]
+    ]
+    if len(changes) > MAX_TEXT_NOTES:
+        notes.append(f"- and {len(changes) - MAX_TEXT_NOTES} more in the diff")
+    return notes
+
+
 def pull_request_text(
-    text: PublicationText | None, *, commit: str, base_sha: str, warnings: list[str]
+    text: PublicationText | None,
+    *,
+    commit: str,
+    base_sha: str,
+    warnings: list[str],
+    text_changes: Sequence[str] = (),
 ) -> dict[str, str]:
     """The draft PR's title and body; the fixed sections are written by Refactra, not the model."""
     sections = [text.pr_summary] if text and text.pr_summary else []
     if warnings:
         sections.append("### Validation warnings\n\n" + "\n".join(warnings))
+    if text_changes:
+        sections.append("### Existing text changed\n\n" + "\n".join(text_changes))
     sections.append(
         f"---\nPrepared by Refactra from approved commit `{commit}` on pinned base `{base_sha}`."
     )

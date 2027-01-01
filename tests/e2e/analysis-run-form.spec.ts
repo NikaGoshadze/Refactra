@@ -654,6 +654,44 @@ test("candidate review points out added lines that reach the network, run comman
   await notice.screenshot({ path: testInfo.outputPath("risky-lines-mobile.png") });
 });
 
+test("candidate review points out existing text that was reworded or deleted", async ({ page, authProxy }, testInfo) => {
+  const review = {
+    files: [{ path: "src/cart.py", action: "MODIFY", diff_line: 1 }], criteria: [], routes_to_review: [],
+    text_changes: [
+      { path: "src/cart.py", line: 86, kind: "text",
+        before: "Ask clarifying questions to better understand the user's vision.",
+        after: "Ask clarifying questions to better understand your vision." },
+      { path: "src/cart.py", line: 118, kind: "comment", before: "Save the <b>context</b> for the next turn", after: null },
+    ],
+  };
+  await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({ json: { ...PLAN, approval: { revision: 1 } } }));
+  await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({
+    json: { status: "idle", message: null, result: { ...RESULT, review } },
+  }));
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await page.goto(`${authProxy.origin}/runs/${RUN_ID}`);
+  const notice = page.getByRole("region", { name: "Read these lines before approving" });
+  await expect(notice).toContainText("rewords or removes text that was already in your code");
+  // Nothing in this change reaches the network or reads secrets, so that part stays away.
+  await expect(notice).not.toContainText("with its secrets");
+  const items = notice.getByRole("listitem");
+  await expect(items).toHaveCount(2);
+  await expect(items.nth(0)).toContainText("line 86");
+  await expect(items.nth(0)).toContainText("Text reworded");
+  await expect(items.nth(0).locator("del")).toHaveText("Ask clarifying questions to better understand the user's vision.");
+  await expect(items.nth(0).locator("del mark")).toHaveText("the user's");
+  await expect(items.nth(0).locator("ins")).toHaveText("Ask clarifying questions to better understand your vision.");
+  await expect(items.nth(0).locator("ins mark")).toHaveText("your");
+  await expect(items.nth(1)).toContainText("was line 118");
+  await expect(items.nth(1)).toContainText("Comment deleted");
+  await expect(items.nth(1)).toContainText("Save the <b>context</b> for the next turn");
+  await expect(items.nth(1).locator("ins, mark")).toHaveCount(0);
+  await notice.screenshot({ path: testInfo.outputPath("text-changes-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await notice.screenshot({ path: testInfo.outputPath("text-changes-mobile.png") });
+});
+
 test("an ordinary change shows no risky-lines notice", async ({ page, authProxy }) => {
   await page.route(`**${PLAN_PATH}`, (route) => route.fulfill({ json: { ...PLAN, approval: { revision: 1 } } }));
   await page.route(`**${RESULT_PATH}?progress=true`, (route) => route.fulfill({

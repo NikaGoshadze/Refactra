@@ -13,6 +13,7 @@ from refactra.publication_text import (
     commit_message,
     head_branch,
     pull_request_text,
+    text_change_notes,
 )
 
 RUN = UUID("1234abcd-0000-4000-8000-000000000000")
@@ -83,6 +84,30 @@ def test_pull_request_text_adds_fixed_sections():
     fallback = pull_request_text(None, commit="c" * 40, base_sha="b" * 40, warnings=[])
     assert fallback["title"] == f"Refactra candidate {'c' * 12}"
     assert "Validation warnings" not in fallback["body"]
+
+
+def test_changed_text_is_listed_as_harmless_code():
+    def change(before, after):
+        return {"path": "src/a.py", "line": 3, "kind": "text", "before": before, "after": after}
+
+    review = {
+        "text_changes": [
+            change("Ask `@team` at <b>https://a.example</b>", "Ask @team"),
+            change("Old note", None),
+        ]
+    }
+    notes = text_change_notes(review)
+    assert notes == [
+        "- `src/a.py`: `Ask '@team' at <b>https://a.example</b>` is now `Ask @team`",
+        "- `src/a.py`: `Old note` was deleted",
+    ]
+    body = pull_request_text(
+        None, commit="c" * 40, base_sha="b" * 40, warnings=[], text_changes=notes
+    )["body"]
+    assert "### Existing text changed\n\n- `src/a.py`" in body
+    many = text_change_notes({"text_changes": [change("Old note", None)] * 7})
+    assert len(many) == 6 and many[-1] == "- and 2 more in the diff"
+    assert text_change_notes(None) == text_change_notes({"files": []}) == []
 
 
 def test_saved_text_is_strictly_validated():
