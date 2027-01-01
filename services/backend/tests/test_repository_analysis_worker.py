@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from refactra import repository_analysis_worker as analysis_worker
 from refactra.analysis_context import save_analysis_context
 from refactra.github_app import GitHubAppError
+from refactra.github_webhooks import STOP_CODE, stop_runs
 from refactra.models import ModelReservation, Run, RunAnalysisResult, RunCommand, RunEvent
 from refactra.openai_analysis import (
     AnalysisProviderError,
@@ -313,6 +314,59 @@ def test_restart_advances_a_saved_result_without_resending(session_factory, queu
         assert session.get(RunCommand, command_id).status == "DONE"
         assert len(_plan_commands(session, run_id)) == 1
         assert _stop_code(session) == "analysis_ready"
+
+
+@pytest.mark.parametrize("outcome", ["complete", "timeout", "access_lost"])
+def test_a_run_stopped_while_the_worker_is_busy_stays_stopped(session_factory, queued, outcome):
+    run_id, command_id = queued
+    stopped = []
+
+    def remove_app():
+        # The webhook arrives after the worker claimed the command.
+        with session_factory.begin() as session:
+            assert stop_runs(session, 77, None) == 1
+        with session_factory() as session:
+            stopped.append(session.get(Run, run_id).version)
+
+    def handle(request):
+        if request.url.path.endswith("/input_tokens"):
+            return httpx.Response(
+                200, json={"object": "response.input_tokens", "input_tokens": 100}
+            )
+        remove_app()
+        if outcome == "timeout":
+            raise httpx.ReadTimeout("no provider response", request=request)
+        return httpx.Response(200, json=response())
+
+    def authorize(_run):
+        if outcome == "access_lost":
+            remove_app()
+            raise RunAccessDenied("The App was removed.")
+
+    assert claim_command(session_factory, "worker", workflow=WORKFLOW) == command_id
+    assert process_repository_analysis(
+        session_factory,
+        command_id,
+        "worker",
+        OpenAIAnalysisProvider("test", httpx.MockTransport(handle)),
+        queue_plan=True,
+        authorize=authorize,
+    )
+    with session_factory() as session:
+        run = session.get(Run, run_id)
+        assert (run.status, [run.version]) == ("FAILED", stopped)
+        reasons = select(RunEvent.payload).where(RunEvent.event_type == "RUN_STOPPED")
+        assert session.scalars(reasons).all() == [{"code": STOP_CODE}]
+        assert _plan_commands(session, run_id) == []
+        command = session.get(RunCommand, command_id)
+        assert command.completed_at is not None and command.lease_until is None
+        result = session.get(RunAnalysisResult, run_id)
+        if outcome == "complete":
+            # The call was paid for, so its text and cost are kept.
+            assert command.status == "DONE" and result.reservation_id == command_id
+            assert session.get(ModelReservation, command_id).actual_cost_usd > 0
+        else:
+            assert command.status == "FAILED" and result is None
 
 
 @pytest.mark.parametrize("settled", [True, False])
