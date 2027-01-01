@@ -18,9 +18,24 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 class GitHubAppError(Exception):
     """Sanitized integration failure; never include credentials or upstream bodies."""
 
+    def __init__(self, message: str, *, temporary: bool = False):
+        super().__init__(message)
+        self.temporary = temporary  # See is_temporary.
+
 
 class AppNotInstalled(GitHubAppError):
     """The App is not installed on the repository, or the installation cannot reach it."""
+
+
+def is_temporary(error: Exception) -> bool:
+    """Whether the same step may work later: GitHub did not answer, failed on its own side or
+    asked us to slow down. Any other answer is a refusal, which asking again does not change."""
+    if isinstance(error, httpx.HTTPStatusError):
+        status, headers = error.response.status_code, error.response.headers
+        # GitHub sends rate limits as 429 or 403; only these headers tell that 403 from no access.
+        limited = "retry-after" in headers or headers.get("x-ratelimit-remaining") == "0"
+        return status >= 500 or status in {408, 429} or (status == 403 and limited)
+    return isinstance(error, httpx.TransportError) or getattr(error, "temporary", False)
 
 
 @dataclass(frozen=True)
@@ -132,13 +147,16 @@ class GitHubAppClient:
                 )
             if response.status_code == 404:
                 raise AppNotInstalled("The App is not installed on this repository.")
+            response.raise_for_status()
             if response.status_code != 200:
                 raise ValueError("Installation lookup failed")
             installation_id = response.json()["id"]
             if type(installation_id) is not int or installation_id <= 0:
                 raise ValueError("Unexpected installation")
-        except (httpx.HTTPError, jwt.PyJWTError, ValueError, KeyError, TypeError):
-            raise GitHubAppError("GitHub App authentication could not be completed.") from None
+        except (httpx.HTTPError, jwt.PyJWTError, ValueError, KeyError, TypeError) as error:
+            raise GitHubAppError(
+                "GitHub App authentication could not be completed.", temporary=is_temporary(error)
+            ) from None
         if self.cache is not None:
             self.cache.remember_installation(self.client_id, repository_id, installation_id)
         return installation_id
@@ -191,6 +209,7 @@ class GitHubAppClient:
                     headers=self._headers(app_jwt),
                     json={"repository_ids": [repository_id], "permissions": permissions},
                 )
+            response.raise_for_status()
             if response.status_code != 201:
                 raise ValueError("Token request failed")
             data = response.json()
@@ -211,5 +230,7 @@ class GitHubAppClient:
             ):
                 raise ValueError("Unexpected token scope or expiry")
             return InstallationToken(token, repository_id, expires_at)
-        except (httpx.HTTPError, jwt.PyJWTError, ValueError, KeyError, TypeError):
-            raise GitHubAppError("GitHub App authentication could not be completed.") from None
+        except (httpx.HTTPError, jwt.PyJWTError, ValueError, KeyError, TypeError) as error:
+            raise GitHubAppError(
+                "GitHub App authentication could not be completed.", temporary=is_temporary(error)
+            ) from None
