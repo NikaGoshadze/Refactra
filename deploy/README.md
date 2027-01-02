@@ -24,6 +24,7 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
 | `worker.env.example` | the OpenAI key, which only the worker reads |
 | `connection-limit.sh`, `refactra-connection-limit.service` | at most 200 open connections to the website from one address |
 | `refactra-monitor.service`, `refactra-monitor.timer`, `monitor.env.example` | health check every 5 minutes, with push alerts |
+| `refactra-sandbox-cleanup.service`, `refactra-sandbox-cleanup.timer` | hourly removal of old sandbox dependency images |
 
 ## 1. Server and domain
 
@@ -192,11 +193,13 @@ sudo install -d -o root -g root -m 0700 /var/backups/refactra
 sudo cp deploy/refactra-docker-proxy.service deploy/refactra-worker.service \
   deploy/refactra-backup.service deploy/refactra-backup.timer \
   deploy/refactra-monitor.service deploy/refactra-monitor.timer \
-  deploy/refactra-connection-limit.service /etc/systemd/system/
+  deploy/refactra-connection-limit.service \
+  deploy/refactra-sandbox-cleanup.service deploy/refactra-sandbox-cleanup.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now refactra-docker-proxy
 sudo deploy/deploy.sh
-sudo systemctl enable --now refactra-connection-limit refactra-worker refactra-backup.timer refactra-monitor.timer
+sudo systemctl enable --now refactra-connection-limit refactra-worker \
+  refactra-backup.timer refactra-monitor.timer refactra-sandbox-cleanup.timer
 ```
 
 `deploy/deploy.sh` starts the containers and the worker, then opens the site through Caddy as a smoke test
@@ -289,7 +292,7 @@ sudo deploy/deploy.sh
 4. It starts the stack and restarts the worker. The worker finishes its current job first, so this step can take up to 15 minutes while the new site is already up. Then it runs a smoke test: within a minute, `https://$REFACTRA_DOMAIN/sign-in` must answer and `/api/v1/capabilities` must report a working worker.
 5. If the start or the smoke test fails, it goes back to the previous release on its own: the previous commit is checked out (detached), the worker is synced to it and the `:previous` images are started again. Run `sudo git checkout main` before the next update. If the failed release ran a database migration, the previous code can't use the database and won't start; the script then says to restore the backup from step 1 (see [Backups and restore](#backups-and-restore)) or fix forward.
 
-The script doesn't install systemd units. When an update changes a `deploy/refactra-*.service` or `.timer` file, copy it to `/etc/systemd/system/` and run `sudo systemctl daemon-reload` before the deploy.
+The script doesn't install systemd units. When an update changes a `deploy/refactra-*.service` or `.timer` file, copy it to `/etc/systemd/system/` and run `sudo systemctl daemon-reload` before the deploy. It doesn't restart the Docker policy proxy either: when an update changes `docker_proxy.py`, run `sudo systemctl restart refactra-docker-proxy` after the deploy, which also restarts the worker once its job is done. Until then the old proxy refuses the new worker's dependency installs.
 
 To go back after a deploy that passed but misbehaves, run `sudo deploy/deploy.sh --rollback`. It keeps one previous release.
 
@@ -300,6 +303,16 @@ After a successful deploy it frees disk space: registry images of other commits,
 To check a proxy update locally, run `docker build -t refactra-caddy:check deploy/caddy` from the repository root, then `docker run --rm refactra-caddy:check version`. The image runs Caddy directly. For a running deployment, use `docker compose exec caddy /usr/bin/caddy version` with the production Compose file and environment.
 
 A server set up from an earlier version of this guide gave `/opt/refactra` to the `refactra` user; run `sudo chown -R root:root /opt/refactra` once before updating. If the backup fails, stop and fix it before you go on. Migrations run automatically before the API starts.
+
+**Sandbox dependencies.** When a repository has a `requirements.lock`, the worker installs its packages into a Docker image of their own and reuses that image for the rest of the day (UTC). One install may take at most 1.5 GB and 60,000 files while it runs, and none starts or continues with less than 4 GB free on the disk. Every hour, `refactra-sandbox-cleanup.timer` removes the images more than 25 hours old and any build container left for over an hour. A server set up before this timer existed needs it once:
+
+```bash
+sudo cp deploy/refactra-sandbox-cleanup.service deploy/refactra-sandbox-cleanup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now refactra-sandbox-cleanup.timer
+```
+
+See what it removed with `sudo journalctl -u refactra-sandbox-cleanup -n 20`.
 
 Disk space: each container keeps at most five 10 MB log files (`logging` in the Compose file). The worker logs to the systemd journal, which Ubuntu caps at 10% of the disk (at most 4 GB). Check free space with `df -h /`.
 

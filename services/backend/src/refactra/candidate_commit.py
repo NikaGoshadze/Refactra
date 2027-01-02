@@ -37,6 +37,19 @@ from refactra.repository_workspace import (
     _workspace_files,
 )
 
+try:
+    import resource
+except ImportError:  # Windows has no file size limit; _require_small_base still applies there.
+    resource = None
+
+# The most the pinned commit may take in Git. Its source is at most 10 MB zipped, and a pack is
+# about as small, but `export-ignore` in .gitattributes keeps files out of GitHub's zip that a
+# fetch still downloads. Five times the zip limit leaves room for honest uses of that.
+MAX_BASE_BYTES = 50 * 1024 * 1024
+# The system stops Git at this size for any one file, and a fetch writes one file (see _git). The
+# room above MAX_BASE_BYTES is for the approved changes, which are fetched together with the base.
+MAX_GIT_FILE_BYTES = 64 * 1024 * 1024
+
 
 class CandidateCommitError(ValueError):
     """An operator-safe reason the local commit could not be prepared."""
@@ -44,6 +57,20 @@ class CandidateCommitError(ValueError):
     def __init__(self, message: str, *, temporary: bool = False):
         super().__init__(message)
         self.temporary = temporary  # See github_app.is_temporary.
+
+
+class BaseTooLarge(CandidateCommitError):
+    """The pinned commit takes more space in Git than Refactra allows. Retrying cannot help."""
+
+
+def _require_small_base(repository: Path) -> None:
+    """Check what a fetch wrote, finished or not. This does not rely on the system having stopped
+    Git: a container runtime could ignore the file size limit."""
+    size = sum(file.stat().st_size for file in repository.rglob("*") if file.is_file())
+    if size >= MAX_BASE_BYTES:
+        raise BaseTooLarge(
+            f"The pinned commit takes more than {MAX_BASE_BYTES // 1024**2} MB in Git."
+        )
 
 
 def _github_remote(run: Run) -> tuple[str, str]:
@@ -118,6 +145,11 @@ def _git(
         GIT_LITERAL_PATHSPECS="1",
         GIT_NO_REPLACE_OBJECTS="1",
         GIT_TERMINAL_PROMPT="0",
+        # Keep a fetch as the one pack that arrives. Unpacked, a few small deltas could become many
+        # full-size files, each below the file size limit.
+        GIT_CONFIG_COUNT="1",
+        GIT_CONFIG_KEY_0="fetch.unpackLimit",
+        GIT_CONFIG_VALUE_0="1",
     )
     if date:
         name, email = commit_identity()
@@ -134,14 +166,15 @@ def _git(
         credential = b64encode(f"x-access-token:{token}".encode()).decode()
         env.update(
             GIT_ALLOW_PROTOCOL="https",
-            GIT_CONFIG_COUNT="2",
-            GIT_CONFIG_KEY_0=f"http.{remote}.extraHeader",
-            GIT_CONFIG_VALUE_0=f"Authorization: Basic {credential}",
-            GIT_CONFIG_KEY_1="http.followRedirects",
-            GIT_CONFIG_VALUE_1="false",
+            GIT_CONFIG_COUNT="3",
+            GIT_CONFIG_KEY_1=f"http.{remote}.extraHeader",
+            GIT_CONFIG_VALUE_1=f"Authorization: Basic {credential}",
+            GIT_CONFIG_KEY_2="http.followRedirects",
+            GIT_CONFIG_VALUE_2="false",
         )
     if isolation_mode() == "docker":
         return _git_in_container(repository, args, env, data, network=https_auth is not None)
+    limit = (MAX_GIT_FILE_BYTES, MAX_GIT_FILE_BYTES)
     try:
         return subprocess.run(
             ["git", f"--git-dir={repository}", *args],
@@ -150,6 +183,7 @@ def _git(
             check=True,
             timeout=60,
             env=env,
+            preexec_fn=resource and partial(resource.setrlimit, resource.RLIMIT_FSIZE, limit),
         ).stdout
     except (OSError, subprocess.SubprocessError) as error:
         raise _git_failure(args[0], error) from None
@@ -299,6 +333,7 @@ def _git_container_command(
         "--cap-drop", "ALL",
         "--security-opt", SECURITY_OPTIONS[0], "--security-opt", SECURITY_OPTIONS[1],
         "--cpus", "1", "--memory", "512m", "--memory-swap", "512m", "--pids-limit", "128",
+        "--ulimit", f"fsize={MAX_GIT_FILE_BYTES}",
         "--log-driver", "none", "--label", "org.refactra.role=git",
         "--label", f"{INSTANCE_LABEL}={validation_instance()}",
         *(argument for mount in mounts for argument in ("--mount", mount)),
@@ -417,11 +452,14 @@ def prepare_candidate_commit(
             "--no-tags",
             "--no-recurse-submodules",
         )
-        if remote is None:
-            git(*fetch, "--", str(source), base)
-        else:
-            url, token = remote
-            git(*fetch, "--", url, base, https_auth=(url, token))
+        try:
+            if remote is None:
+                git(*fetch, "--", str(source), base)
+            else:
+                url, token = remote
+                git(*fetch, "--", url, base, https_auth=(url, token))
+        finally:  # A fetch that was stopped fails with an unclear error of its own.
+            _require_small_base(staging / "repository.git")
         if git("cat-file", "-t", base).strip() != b"commit":
             raise CandidateCommitError("The pinned revision is not a Git commit.")
 

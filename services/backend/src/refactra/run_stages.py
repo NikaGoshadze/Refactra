@@ -45,6 +45,13 @@ PUBLICATION_FAILURE_MESSAGES = {
     ),
 }
 
+# The code for a pinned commit that is too large in Git (candidate_commit.MAX_BASE_BYTES).
+BASE_TOO_LARGE = (
+    "The change could not be prepared, because this repository's files take more than 50 MB in "
+    "Git. Files that export-ignore keeps out of GitHub's zip download count too. Try a smaller "
+    "repository."
+)
+
 _RENEWS = "It renews on the first of next month (UTC)."
 _TOO_LARGE = (
     "The files this task needs are too large for one model request. Start a new run that names "
@@ -132,7 +139,10 @@ def candidate_failure(kind: str, events: dict[str, dict]) -> str:
         stop = events.get("PUBLICATION_STOPPED", {})
         return PUBLICATION_FAILURE_MESSAGES.get(stop.get("code"), message)
     if kind == VALIDATE_CANDIDATE:
-        detail = events.get("CANDIDATE_VALIDATION_STOPPED", {}).get("detail")
+        stop = events.get("CANDIDATE_VALIDATION_STOPPED", {})
+        if stop.get("code") == "candidate_base_too_large":
+            return BASE_TOO_LARGE
+        detail = stop.get("detail")
         if not detail or not isinstance(detail, str):
             return message
         repaired = VALIDATION_REPAIR_EVENT in events

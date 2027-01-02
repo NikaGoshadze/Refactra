@@ -235,7 +235,8 @@ jobs:
         # The same runners again, but every Docker call goes through refactra.docker_proxy, as in
         # production: if the proxy refused anything the worker legitimately needs, this fails.
         # The real-orphans reconcile test and the sandbox-contents probe start plain helper
-        # containers of their own, which the proxy rightly refuses, so they run only above.
+        # containers of their own, which the proxy rightly refuses, so they run only above. So does
+        # the locked install test: it lowers the limits that the proxy requires in the build.
         working-directory: services/backend
         env:
           REFACTRA_VALIDATION_RUNTIME: runsc
@@ -247,7 +248,7 @@ jobs:
           for _ in $(seq 1 50); do [ -S /tmp/refactra-docker.sock ] && break; sleep 0.2; done
           DOCKER_HOST=unix:///tmp/refactra-docker.sock uv run --no-sync pytest -q -rs \
             tests/test_repository_validation.py tests/test_candidate_commit.py tests/test_archive_isolation.py \
-            -k "not test_reconciliation_removes_real_orphans and not test_the_check_sandbox_holds_no_refactra" \
+            -k "not test_reconciliation_removes_real_orphans and not test_the_check_sandbox_holds_no_refactra and not test_a_real_locked_install" \
             | tee pytest-proxy.txt
           if grep -E "^SKIPPED" pytest-proxy.txt; then
             echo "Docker-gated tests were skipped." >&2

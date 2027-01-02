@@ -1228,6 +1228,7 @@ def test_git_in_a_container_is_locked_down_and_gets_a_network_only_for_github(
         "--detach", "--name refactra-git-x", "--network none", "--read-only", "--cap-drop ALL",
         "--security-opt no-new-privileges", "--memory 512m", "--pids-limit 128",
         "--runtime runsc", "--entrypoint /bin/sh", "--git-dir=/git/repository/repository.git",
+        f"--ulimit fsize={64 * 1024 * 1024}",
     ):  # fmt: skip
         assert flag in text, flag
     # No attach stream: input and output are files in the mounted folder, around Git.
@@ -1279,6 +1280,66 @@ def test_a_failed_container_git_logs_its_cleaned_explanation(tmp_path, caplog):
     with caplog.at_level("WARNING", logger="refactra.worker"):
         _log_git_failure("show", b"1", tmp_path / "missing.err")
     assert caplog.records[0].getMessage().endswith("(no output)")
+
+
+@pytest.mark.parametrize(
+    "isolation",
+    [
+        "",
+        pytest.param(
+            "docker",
+            marks=pytest.mark.skipif(
+                os.getenv("REFACTRA_TEST_PYTHON_DOCKER") != "1", reason="Requires Docker."
+            ),
+        ),
+    ],
+)
+def test_git_stops_at_the_size_limit_and_keeps_a_fetch_packed(
+    pinned_source, tmp_path, monkeypatch, isolation
+):
+    from refactra import candidate_commit
+
+    source, small = pinned_source
+    # GitHub's zip leaves this file out, but a fetch downloads it.
+    (source / ".gitattributes").write_text("video.bin export-ignore\n")
+    (source / "video.bin").write_bytes(os.urandom(3 * 1024**2))
+    git(source, "add", ".")
+    identity = ("-c", "user.name=F", "-c", "user.email=f@localhost", "-c", "commit.gpgsign=false")
+    git(source, *identity, "commit", "--no-verify", "-m", "Add a video")
+    large = git(source, "rev-parse", "HEAD").strip().decode()
+    monkeypatch.setenv("REFACTRA_REPOSITORY_ISOLATION", isolation)
+    monkeypatch.setattr(candidate_commit, "MAX_BASE_BYTES", 1024**2)
+    monkeypatch.setattr(candidate_commit, "MAX_GIT_FILE_BYTES", 2 * 1024**2)
+
+    def fetch(name, origin, commit):
+        repository = tmp_path / name / "repository.git"
+        repository.parent.mkdir()
+        candidate_commit._git(repository, "init", "--bare", "--template=", "--object-format=sha1")
+        arguments = ("fetch", "--depth=1", "--no-write-fetch-head", "--no-tags", "--")
+        try:
+            candidate_commit._git(repository, *arguments, str(origin), commit)
+        finally:
+            fetched.append([file for file in repository.rglob("*") if file.is_file()])
+        return repository
+
+    fetched = []
+    if isolation or os.name == "posix":
+        with pytest.raises(CandidateCommitError, match="complete fetch"):
+            fetch("large", source, large)
+        assert max(file.stat().st_size for file in fetched[0]) <= 2 * 1024**2
+    else:
+        fetch("large", source, large)  # Windows cannot stop it, so the check after it has to.
+    with pytest.raises(candidate_commit.BaseTooLarge, match="in Git"):
+        candidate_commit._require_small_base(tmp_path / "large" / "repository.git")
+
+    # Within the limits everything arrives as one pack, which the next folder can fetch again.
+    first = fetch("first", source, small)
+    candidate_commit._require_small_base(first)
+    second = fetch("second", first, small)
+    for files in fetched[1:]:
+        assert [file.suffix for file in files if "objects" in file.parts].count(".pack") == 1
+        assert all(file.parent.name == "pack" for file in files if "objects" in file.parts)
+    assert candidate_commit._git(second, "cat-file", "-t", small).strip() == b"commit"
 
 
 @pytest.mark.skipif(os.getenv("REFACTRA_TEST_PYTHON_DOCKER") != "1", reason="Requires Docker.")
