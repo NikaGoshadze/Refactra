@@ -1,0 +1,91 @@
+# Each task pins its AI-Hub commit to one where the files and names in the request exist.
+# The request is all the model sees of a task; hidden/<id>.py holds the tests it never sees.
+
+[[task]]
+id = "summary"
+source = "ai-hub"
+commit = "82b3f25a17cf72cf25d92e0e9726818fcec8831d"
+# The README's demo task, as in tests/e2e-live/full-workflow.spec.ts.
+request = """
+Extract the `!summary` display logic from `pizza_app/main.py` into a pure `summary_lines` helper \
+in `pizza_app/chat_summary.py` that returns a list of strings to print. Preserve the exact \
+Georgian messages, leading newlines, and summary text. Keep command detection and both script and \
+package startup intact. Treat a missing or empty summary the same way. Add offline tests in \
+`pizza_app/test_chat_summary.py` for missing, empty, and populated summaries. Use `python.pytest` \
+on that test file."""
+
+[[task]]
+id = "limit"
+source = "ai-hub"
+commit = "58877ab296e7ade1bbfe80b6d70b8eef8020ee46"
+request = """
+Make the browser and CLI book searches honor BOOK_SEARCH_LIMIT. Default to 3 when it is unset. \
+Accept integers from 1 through 10 and show a clear startup error for invalid values. Update the \
+tracked example environment file if one exists. Keep the current CLI output and change only the \
+search code, the example file, and focused tests if needed."""
+
+[[task]]
+id = "vague"
+source = "ai-hub"
+commit = "82b3f25a17cf72cf25d92e0e9726818fcec8831d"
+# Once answered with a draft that only removed a comment. No hidden tests: a question is fine too.
+request = "Refactor for better optimization"
+
+[[task]]
+id = "tests-only"
+source = "ai-hub"
+commit = "ca1cf1e718133be8a229522f6a435c26a4756a86"
+request = """
+Add tests for `books_app/book_search.py`. Cover a book without a title or authors, and the default \
+limit when the caller gives none. Add tests only and do not change `books_app/book_search.py`."""
+
+[[task]]
+id = "rename"
+source = "ai-hub"
+commit = "ca1cf1e718133be8a229522f6a435c26a4756a86"
+request = """
+Rename `lookup_books` in `books_app/book_search.py` to a clearer name that says it returns \
+structured results and their count. Change every file that uses it and do not keep the old name. \
+Everything the command line and the browser show stays the same."""
+
+[[task]]
+id = "type-hints"
+source = "ai-hub"
+commit = "ca1cf1e718133be8a229522f6a435c26a4756a86"
+request = """
+Add return type hints to all functions in `books_app/main.py`. Do not change what the code does."""
+
+[[task]]
+id = "browser-errors"
+source = "ai-hub"
+commit = "58877ab296e7ade1bbfe80b6d70b8eef8020ee46"
+request = """
+The book search page gives me no useful feedback when I submit a blank search or when the search \
+service fails. Fix both cases. A blank or whitespace-only query should tell me what to enter \
+without calling the search service. A service failure should show a friendly message and let me \
+try again. Keep the no-results message distinct and preserve the CLI behavior."""
+
+[[task]]
+id = "click-helper"
+source = "click"
+packages = ["click"]
+# One 19 KB module: close to the largest file that still fits in one model reply.
+request = """
+In `click/parser.py`, `_OptionParser._process_opts` splits an argument such as `--name=value` into \
+the option and its explicit value. Move that split into a small module-level helper function in \
+the same file. The helper takes the argument and returns a tuple of the option and the value, \
+with None as the value when there is no `=`. Add tests for the helper in \
+`tests/test_parser_helper.py`. Keep the parsing behaviour the same."""
+
+[[task]]
+id = "large"
+source = "sqlalchemy"
+# About 260 files: its function index and file list alone are over the limit of one request.
+# SQLAlchemy needs typing_extensions, which the sandbox does not have.
+packages = ["sqlalchemy", "typing_extensions"]
+request = """
+In `sqlalchemy/util/topological.py`, `sort_as_subsets` and `find_cycles` both build a dictionary \
+of edges from the tuples. Move that into one small module-level helper function in the same file \
+and use it in both places. `sort_as_subsets` maps each child to its parents and `find_cycles` \
+maps each parent to its children. Add tests for the helper in `tests/test_topological_helper.py`. \
+Sorting and finding cycles stay the same."""

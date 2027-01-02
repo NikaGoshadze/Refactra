@@ -228,6 +228,44 @@ def test_over_budget_read_only_request_recounts_a_pinned_excerpt(session_factory
         assert session.get(ModelReservation, attempt).settled_at is not None
 
 
+@pytest.mark.parametrize("planning", [False, True])
+def test_a_repository_with_hundreds_of_files_still_fits(session_factory, planning):
+    """Its function index and file list alone are longer than one request may be."""
+    run, snapshot, _ = prepare_run(session_factory)
+    functions = b"".join(
+        b"def total_for_group_%d(items):\n    return sum(item.price for item in items)\n\n\n" % n
+        for n in range(190)
+    )
+    files = [SourceFile(f"src/shop/orders/part_{n:03}/module.py", functions) for n in range(900)]
+    files.append(SourceFile("src/cart.py", functions))
+    snapshot = replace(snapshot, files=tuple(files))
+    with session_factory.begin() as session:
+        save_analysis_context(session, prepare_analysis_context(run, snapshot))
+        enqueue_repository_analysis(session, run.id)
+    sent = []
+
+    def handle(request):
+        body = json.loads(request.content)
+        if request.url.path.endswith("/input_tokens"):
+            tokens = len(body["input"]) // 3
+            answer = {"object": "response.input_tokens", "input_tokens": tokens}
+            return httpx.Response(200, json=answer)
+        sent.append(json.loads(body["input"]))
+        return httpx.Response(200, json=response())
+
+    provider = OpenAIAnalysisProvider("fixture", httpx.MockTransport(handle))
+    command = claim_command(session_factory, "fixture", workflow=WORKFLOW)
+    assert process_repository_analysis(
+        session_factory, command, "fixture", provider, authorize=lambda _run: None
+    )
+    if planning:
+        execute_read_only_analysis(session_factory, run.id, uuid4(), provider, planning=True)
+    payload = sent[-1]
+    assert payload["content"]["files"][0]["path"] == "src/cart.py"
+    assert "src/cart.py" in payload["inventory"]["file_paths"]
+    assert "more files exist that are not listed" in payload["inventory"]["unlisted"]
+
+
 @pytest.mark.parametrize(
     "status,content",
     [
