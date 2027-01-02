@@ -63,6 +63,46 @@ def test_save_retry_and_reload_through_new_connection_preserve_the_whole_context
         assert session.get(Run, run.id).status == "CREATED"
 
 
+def test_smaller_contexts_keep_what_the_request_needs(session_factory):
+    task = "Move the tax rate out of src/cart.py and delete docs/old-notes.md"
+    run, snapshot, _ = prepare(session_factory, task_text=task)
+    source = "".join(
+        f"def step_{n}():\n    return {n} * 1_000_000_000\n" for n in range(190)
+    ).encode()
+    far = [SourceFile(f"web/pages/page_{n}/index.html", b"<p>page</p>\n") for n in range(500)]
+    near = [SourceFile("src/prices.py", b"RATE = 1\n"), SourceFile("pyproject.toml", b"")]
+    notes = SourceFile("docs/old-notes.md", b"old\n")
+    files = (SourceFile("src/cart.py", source), *near, notes, *far)
+    context = contexts.prepare_analysis_context(run, replace(snapshot, files=files))
+    smaller = list(contexts.smaller_contexts(context))
+    assert smaller == list(contexts.smaller_contexts(context))
+    sizes = [len(item.document) for item in (context, *smaller)]
+    assert len(smaller) == 4 and sizes == sorted(set(sizes), reverse=True)
+    for item in smaller[1:]:
+        payload = json.loads(item.document)
+        assert payload["task_text"] == task and payload["base_sha"] == run.base_sha
+        (cart,) = [file for file in payload["content"]["files"] if file["path"] == "src/cart.py"]
+        assert cart["excerpt"]
+        # The first function that the excerpt does not show in full is named, those before are not.
+        first = cart["end_line"] // 2
+        names = payload["python"]["functions_and_classes_after_the_excerpts"]["src/cart.py"]
+        assert names[0] == f"step_{first} {2 * first + 1}-{2 * first + 2}"
+        inventory = payload["inventory"]
+        kept = set(inventory["file_paths"])
+        assert {"src/cart.py", "docs/old-notes.md", "pyproject.toml", "src/prices.py"} <= kept
+        assert inventory["manifest_paths"] == ["pyproject.toml"]
+        assert inventory["unlisted"].startswith(f"{504 - len(kept)} more files")
+
+
+def test_a_small_context_is_only_shortened_by_what_repeats(session_factory):
+    _, _, context = prepare(session_factory)
+    (smaller,) = contexts.smaller_contexts(context)
+    before, after = json.loads(context.document), json.loads(smaller.document)
+    assert after["content"] == before["content"]
+    assert after["inventory"]["file_paths"] == before["inventory"]["file_paths"]
+    assert "unlisted" not in after["inventory"]
+
+
 def test_caller_rollback_removes_context_and_event(session_factory):
     run, _, prepared = prepare(session_factory)
     with pytest.raises(RuntimeError):
