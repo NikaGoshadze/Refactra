@@ -57,6 +57,41 @@ def test_validation_refuses_to_start_with_network_access():
 
 
 @pytest.mark.parametrize(
+    ("ports", "accepted"), [({}, True), (None, True), ({"80/tcp": [{"HostPort": "80"}]}, False)]
+)
+def test_a_container_without_published_ports_passes_in_every_docker_version(
+    monkeypatch, ports, accepted
+):
+    monkeypatch.delenv(validation.RUNTIME_ENV, raising=False)
+    host = {
+        "NetworkMode": "none",
+        "ReadonlyRootfs": True,
+        "Privileged": False,
+        "CapDrop": ["ALL"],
+        "SecurityOpt": validation.SECURITY_OPTIONS,
+        "NanoCpus": 2_000_000_000,
+        "Memory": 2 * 1024**3,
+        "MemorySwap": 2 * 1024**3,
+        "PidsLimit": 128,
+        "Tmpfs": {"/tmp": validation.TMPFS},
+        "Init": True,
+        "PidMode": "",
+        "PortBindings": ports,
+        "LogConfig": {"Type": "none"},
+    }
+    info = {
+        "HostConfig": host,
+        "Mounts": [{"Type": "bind", "Destination": "/workspace", "RW": False}],
+        "Config": {"User": validation.USER},
+    }
+    if accepted:
+        validation._verify_isolation(info)
+    else:
+        with pytest.raises(validation.RepositoryValidationError, match="isolation"):
+            validation._verify_isolation(info)
+
+
+@pytest.mark.parametrize(
     ("contents", "secondary", "unavailable"),
     [
         ("import fixture_missing_dependency", None, "fixture-missing-dependency"),

@@ -38,10 +38,13 @@ compose() {
 }
 
 # The worker restarts last, so the new site is already up while the old worker finishes its job.
+# The Docker policy proxy gets this release's code too. Both go in one command: the worker's unit
+# is ordered after the proxy, so systemd stops the worker first, while the old proxy still serves
+# its last job, and starts the new proxy before the new worker.
 start_stack() {
   compose up -d --no-build --wait || return 1
   log "Restarting the worker. It finishes its current job first, which can take up to 15 minutes."
-  systemctl restart refactra-worker
+  systemctl restart refactra-docker-proxy refactra-worker
 }
 
 # Through Caddy, as a visitor would: the page itself and an API call the website forwards. That

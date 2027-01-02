@@ -14,7 +14,8 @@ User=root
 RuntimeDirectory=refactra-docker
 RuntimeDirectoryMode=0750
 Group=refactra
-ExecStart=/opt/refactra/services/backend/.venv/bin/python -m refactra.docker_proxy \
+# -P: Python never looks for modules in the current folder.
+ExecStart=/opt/refactra/services/backend/.venv/bin/python -P -m refactra.docker_proxy \
   --listen unix:///run/refactra-docker/docker.sock \
   --upstream unix:///var/run/docker.sock \
   --group refactra \
