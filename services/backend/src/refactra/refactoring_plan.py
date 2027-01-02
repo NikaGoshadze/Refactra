@@ -22,6 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, undefer
 
 from refactra.analysis_context import load_analysis_context
+from refactra.hidden_text import HIDDEN
 from refactra.models import Run, RunAnalysisResult, RunCommand, RunEvent, RunPlan, RunPlanApproval
 from refactra.publication_text import clean_title
 from refactra.repository_selection import BLOCKED_PARTS, is_excluded_source_path
@@ -122,6 +123,8 @@ def _relative_path(path: str) -> str:
         part in {"", ".", ".."} for part in path.split("/")
     ):
         raise ValueError("Use a repository-relative path.")
+    if HIDDEN.search(path):
+        raise ValueError("Use a path without hidden characters.")
     return path
 
 
