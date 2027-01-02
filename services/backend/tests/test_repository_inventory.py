@@ -101,6 +101,12 @@ def test_binary_and_non_utf8_files_are_listed_but_not_classified_as_source(conte
         ("pyproject.toml", b"project = 123"),
         ("pyproject.toml", b"[project]\ndependencies = [123]"),
         ("pyproject.toml", b'[project]\ndependencies = ["-r requirements.txt"]'),
+        # Escaped characters that PostgreSQL cannot store as text.
+        ("package.json", rb'{"dependencies": {"\u0000": "1"}}'),
+        ("package.json", rb'{"scripts": {"\ud800": "1"}}'),
+        ("pyproject.toml", rb'[tool."\u0000"]'),
+        # Parsing one key this long would take seconds.
+        ("pyproject.toml", b"a." * (MAX_MANIFEST_BYTES // 2 - 2) + b"a=1"),
     ],
 )
 def test_bad_manifests_add_sanitized_warnings_and_preserve_other_inventory(path, content):

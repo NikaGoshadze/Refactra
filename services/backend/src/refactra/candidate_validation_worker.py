@@ -54,6 +54,8 @@ ERROR_BLOCK = re.compile(r"(?m)(?:^E[ \t]+\S.*\n?)+")
 # Identifiers, quotes, basic punctuation and arithmetic operators (errors such as
 # "unsupported operand type(s) for |" need them): enough to name what broke, nothing more.
 UNSAFE_DETAIL = re.compile(r"[^\w .,:'\"()\[\]=<>|+*/%-]")
+# Tests print what they like. The message keeps 160 characters, so this much is plenty.
+MAX_ERROR_BLOCK = 2000
 
 
 def _failed_check_detail(checks: list[ValidationResult]) -> str:
@@ -86,7 +88,8 @@ def _failed_check_detail(checks: list[ValidationResult]) -> str:
         if block and not environment:
             error = FIRST_ERROR.search(block[0])
             kind = f"{error[1]}: " if error else ""
-            message = error[2] if error else re.sub(r"(?m)^E[ \t]+|\s*\n", " ", block[0])
+            lines = block[0][:MAX_ERROR_BLOCK]
+            message = error[2] if error else re.sub(r"(?m)^E[ \t]+|\s*\n", " ", lines)
             message = " ".join(UNSAFE_DETAIL.sub("", message).split())[:160].strip()
             details.append(f"First error: {kind}{message}")
     return " ".join(dict.fromkeys(details))[:MAX_REPAIR_DETAIL]

@@ -68,6 +68,7 @@ def test_unsigned_or_wrongly_signed_deliveries_are_refused(client, session_facto
     assert deliver(client, "installation", payload, signature="").status_code == 401
     assert deliver(client, "installation", payload, secret="other").status_code == 401
     assert deliver(client, "installation", payload, signature="sha1=abc").status_code == 401
+    assert deliver(client, "installation", payload, signature=b"sha256=\xe9").status_code == 401
     assert statuses(session_factory, run) == ["CREATED"]
 
 

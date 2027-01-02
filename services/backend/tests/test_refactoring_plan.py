@@ -549,10 +549,14 @@ def test_approval_worker_recovers_and_checks_the_saved_plan(
             }
 
 
-@pytest.mark.parametrize("invalid", ["traversal", "unknown_criterion", "supplied_identity"])
+@pytest.mark.parametrize(
+    "invalid", ["traversal", "hidden_character", "unknown_criterion", "supplied_identity"]
+)
 def test_untrusted_plan_validation_rejects_invalid_paths_and_references(proposal, invalid):
     if invalid == "traversal":
         proposal["changes"][0]["path"] = "src/../outside.py"
+    elif invalid == "hidden_character":
+        proposal["changes"][0]["path"] = "src/cart\u202eyp.exe"
     elif invalid == "unknown_criterion":
         proposal["validation_checks"][0]["criteria_ids"] = ["AC-99"]
     else:

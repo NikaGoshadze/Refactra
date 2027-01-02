@@ -157,6 +157,10 @@ export const test = base.extend<{}, { authProxy: Proxy }>({
           response.writeHead(400, { "Set-Cookie": CLEAR_OAUTH }).end(JSON.stringify({ error: { code: "oauth_denied" } }));
           return;
         }
+        if (new URL(request.url!, "http://fixture").searchParams.get("code") === "busy") {
+          response.writeHead(429, { "Retry-After": "5" }).end(JSON.stringify({ error: { code: "sign_in_busy" } }));
+          return;
+        }
         response.writeHead(302, { Location: `${origin}/`, "Set-Cookie": [SESSION_COOKIE, CLEAR_OAUTH] });
       } else if (route === "/api/v1/auth/session") {
         const authenticated = request.headers.cookie?.includes("refactra_session=fixture-session") ?? false;

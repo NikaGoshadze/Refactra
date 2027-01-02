@@ -115,3 +115,10 @@ def test_large_rewrites_stay_fast_and_bounded():
     started = time.perf_counter()
     assert len(find_text_changes({"a.py": source("old")}, {"a.py": source("new")}, "")) == 30
     assert time.perf_counter() - started < 20
+
+
+def test_a_long_run_of_zeros_after_a_percent_sign_stays_fast():
+    before = {"a.py": "message = 'Total %" + "0" * 60_000 + "'\n"}
+    started = time.perf_counter()
+    assert len(find_text_changes(before, {"a.py": "message = 'Something else'\n"}, "")) == 1
+    assert time.perf_counter() - started < 5

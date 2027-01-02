@@ -200,6 +200,28 @@ def test_expired_and_revoked_sessions_do_not_authenticate(session_factory):
         assert resolve_session(session, active) == identity
 
 
+def test_a_sign_in_revokes_the_users_oldest_sessions_over_ten(session_factory):
+    other = GitHubIdentity(user_id=999, login="someone-else")
+    identity = GitHubIdentity(user_id=12345, login="fixture-user")
+    with session_factory.begin() as session:
+        now = session.scalar(select(func.now()))
+        others = issue_session(session, other)
+        tokens = []
+        for age in range(12, 0, -1):  # Oldest first.
+            tokens.append(issue_session(session, identity))
+            stored = session.get(AuthSession, sha256(tokens[-1].encode("ascii")).hexdigest())
+            stored.created_at = now - timedelta(minutes=age)
+            stored.github_token_ciphertext = b"encrypted"
+            session.flush()
+    with session_factory() as session:
+        live = [resolve_session(session, token) is not None for token in tokens]
+        assert live == [False] * 2 + [True] * 10
+        assert resolve_session(session, others) == other
+        # Revoked like a sign-out: the GitHub token is wiped with the session.
+        kept = select(func.count()).where(AuthSession.github_token_ciphertext.is_not(None))
+        assert session.scalar(kept) == 10
+
+
 def test_purge_deletes_sessions_expired_or_revoked_over_an_hour_ago(session_factory):
     identity = GitHubIdentity(user_id=12345, login="fixture-user")
     digest = lambda token: sha256(token.encode("ascii")).hexdigest()  # noqa: E731
