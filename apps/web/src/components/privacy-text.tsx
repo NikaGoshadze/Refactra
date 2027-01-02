@@ -5,7 +5,7 @@ export const AGREED_COOKIE = "refactra_agreed";
 
 /** Where people can write to the owner. */
 export function ContactLink() {
-  return <a className="text-link" href="mailto:hello@refactra.dev">hello@refactra.dev</a>;
+  return <a className="text-link" href="mailto:support@refactra.dev">support@refactra.dev</a>;
 }
 
 /** `retentionDays` is how long run content is kept, as this deployment is configured; null when unknown. */
