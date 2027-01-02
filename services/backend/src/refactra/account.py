@@ -30,6 +30,7 @@ from refactra.diagnostics import workflow_log
 from refactra.github_auth import GitHubOAuthConfig
 from refactra.models import (
     AuthSession,
+    DeletedUsage,
     ModelReservation,
     Run,
     RunAnalysisContext,
@@ -99,6 +100,7 @@ def _clear_runs(session: Session, run_ids, note: str) -> None:
             repository_full_name=None,
             base_branch="deleted",
             base_sha="0" * 40,
+            title=None,
             task_text=note,
             status="FAILED",
             limits={},
@@ -194,6 +196,17 @@ def expire_inactive_runs(session: Session, days: int) -> int:
         .with_for_update(skip_locked=True)
     ).all()
     _clear_runs(session, run_ids, f"Removed after {days} days without activity.")
+    # Runs cleared by earlier releases kept their title.
+    session.execute(
+        update(Run)
+        .where(
+            Run.workflow_version == WORKFLOW,
+            Run.requested_by == 0,
+            Run.base_branch == "deleted",
+            Run.title.is_not(None),
+        )
+        .values(title=None)
+    )
     return len(run_ids)
 
 
@@ -215,8 +228,12 @@ def cost_retention_months() -> int:
 
 
 def prune_cost_ledger(session: Session, months: int) -> tuple[int, int]:
-    """Remove expired reservations and empty run stubs in the caller's transaction."""
+    """Remove expired reservations, empty run stubs and ended months' usage of deleted accounts.
+
+    The caller commits.
+    """
     month = month_start(session.scalar(select(func.timezone("UTC", func.now()))))
+    session.execute(delete(DeletedUsage).where(DeletedUsage.budget_month < month))
     months_since_year_one = (month.year - 1) * 12 + month.month - 1
     cutoff_index = max(0, months_since_year_one - max(0, months))
     year, month_index = divmod(cutoff_index, 12)
