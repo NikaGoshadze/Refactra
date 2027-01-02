@@ -226,6 +226,7 @@ test("a waitlisted user is sent to the waitlist page instead of repositories", a
   await page.goto(authProxy.origin);
   await expect(page).toHaveURL(`${authProxy.origin}/waitlist`);
   await expect(page.getByRole("heading", { name: "You're on the waitlist" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "support@refactra.dev" })).toBeVisible();
   await expect(page.getByRole("list", { name: "Your repositories" })).toHaveCount(0);
   await page.goto(`${authProxy.origin}/history`);
   await expect(page).toHaveURL(`${authProxy.origin}/waitlist`);

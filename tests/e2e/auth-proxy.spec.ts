@@ -249,6 +249,7 @@ test("the privacy page states how long run content is kept", async ({ authProxy:
   await expect(perRun).toContainText("Refactra deletes this content 90 days after a run's last activity");
   // The avatar comes from GitHub; the page says so.
   await expect(page.locator("dd", { hasText: "profile picture" })).toContainText("GitHub sees your IP address");
+  await expect(page.getByRole("link", { name: "support@refactra.dev" })).toHaveAttribute("href", "mailto:support@refactra.dev");
   await page.locator(".privacy-facts").screenshot({ path: testInfo.outputPath("privacy-retention-desktop.png") });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

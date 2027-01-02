@@ -282,6 +282,7 @@ footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 3
 .waitlist-card h1 { font-size: 24px; letter-spacing: -.4px; margin: 14px 0 12px; }
 .waitlist-card p { margin: 0 0 12px; color: var(--muted); font-size: 14px; line-height: 1.6; }
 .waitlist-card strong { color: var(--fg); }
+.waitlist-card .text-link { font-size: inherit; }
 
 @media (max-width: 960px) {
   .signin-grid { grid-template: "title" "card" "example" / minmax(0, 1fr); row-gap: 24px; padding: 40px 0 48px; }
