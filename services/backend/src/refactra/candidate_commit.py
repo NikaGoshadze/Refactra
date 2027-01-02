@@ -23,7 +23,12 @@ from refactra.config import Settings
 from refactra.db import make_engine, sessions
 from refactra.environment_template import append_template_entries
 from refactra.models import Run, RunCandidateResult
-from refactra.publication_target import PublicationTargetError, save_publication_target
+from refactra.publication_target import (
+    MAX_TARGET_BYTES,
+    PublicationTargetError,
+    save_publication_target,
+    target_document,
+)
 from refactra.refactoring_plan import PlanContent, load_approved_plan, plan_edit_kind
 from refactra.repository_snapshot import SourceFile, SourceSnapshot
 from refactra.repository_workspace import (
@@ -303,6 +308,33 @@ def _git_container_command(
     ]  # fmt: skip
 
 
+def _add_publication(receipt: dict, run_id: UUID, revision: int, text, saved: dict) -> None:
+    """Make the pull request text part of the target, so the owner approves the exact words.
+
+    A long summary is shortened until the target can be saved. The facts Refactra writes below
+    it stay whole.
+    """
+    checks = publication_text.check_notes(saved["validation"], saved.get("review"))
+    text_changes = publication_text.text_change_notes(saved.get("review"))
+    while True:
+        pull_request = publication_text.pull_request_text(
+            text,
+            commit=receipt["commit_sha"],
+            base_sha=receipt["destination"]["base_sha"],
+            checks=checks,
+            text_changes=text_changes,
+        )
+        receipt["publication"] = {
+            "commit_message": publication_text.commit_message(run_id, revision, text),
+            "pull_request_title": pull_request["title"],
+            "pull_request_body": pull_request["body"],
+        }
+        excess = len(target_document(receipt)) - MAX_TARGET_BYTES
+        if excess <= 0 or not text.pr_summary:
+            return
+        text = publication_text.shorter_summary(text, excess)
+
+
 def prepare_candidate_commit(
     session_factory,
     run_id: UUID,
@@ -474,19 +506,7 @@ def prepare_candidate_commit(
         )
         receipt["commit_sha"] = commit.strip().decode()
         if text is not None:
-            # Part of the approved target, so the owner approves the exact published text.
-            pull_request = publication_text.pull_request_text(
-                text,
-                commit=receipt["commit_sha"],
-                base_sha=base,
-                checks=publication_text.check_notes(saved["validation"], saved.get("review")),
-                text_changes=publication_text.text_change_notes(saved.get("review")),
-            )
-            receipt["publication"] = {
-                "commit_message": publication_text.commit_message(run_id, revision, text),
-                "pull_request_title": pull_request["title"],
-                "pull_request_body": pull_request["body"],
-            }
+            _add_publication(receipt, run_id, revision, text, saved)
         head_ref = f"refs/heads/{head_branch}"
         receipt_text = json.dumps(receipt, indent=2) + "\n"
         if reuse_output:

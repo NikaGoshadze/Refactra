@@ -18,6 +18,7 @@ MAX_WAIVER_REASON = 500
 PUBLICATION_BRANCH_PUSHED = "PUBLICATION_BRANCH_PUSHED"
 PUBLICATION_PR_OPENED = "PUBLICATION_PR_OPENED"
 PUBLISH_CANDIDATE = "PUBLISH_CANDIDATE"
+MAX_TARGET_BYTES = 8192  # RunPublicationTarget's size limit.
 
 
 def publication_command_key(run_id: UUID, target_sha256: str) -> str:
@@ -239,6 +240,24 @@ def approve_publication_target(
     return approval
 
 
+def target_document(receipt: dict) -> bytes:
+    """The saved form of a receipt.
+
+    Escaped ASCII where that fits, so targets saved earlier keep their hash. Georgian, for
+    example, needs six bytes a letter that way and three as UTF-8.
+    """
+    for ensure_ascii in (True, False):
+        document = json.dumps(
+            {"schema_version": "1", **receipt},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=ensure_ascii,
+        ).encode()
+        if len(document) <= MAX_TARGET_BYTES:
+            break
+    return document
+
+
 def save_publication_target(session: Session, receipt: dict) -> str:
     """The operator supplies a receipt recomputed from the pinned Git objects."""
     result_id = UUID(receipt["result_id"])
@@ -250,9 +269,9 @@ def save_publication_target(session: Session, receipt: dict) -> str:
     ):
         raise PublicationTargetError("The prepared commit does not match the saved result.")
 
-    document = json.dumps(
-        {"schema_version": "1", **receipt}, sort_keys=True, separators=(",", ":")
-    ).encode()
+    document = target_document(receipt)
+    if len(document) > MAX_TARGET_BYTES:
+        raise PublicationTargetError("The pull request text is too long to save.")
     digest = sha256(document).hexdigest()
     existing = session.get(RunPublicationTarget, result_id)
     if existing is not None:

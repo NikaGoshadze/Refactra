@@ -244,6 +244,45 @@ def test_a_failing_command_stops_only_its_run_and_the_worker_keeps_serving(
         assert worker_status(session).status == "missing"  # A clean exit clears the slot.
 
 
+def test_data_the_database_refuses_fails_only_its_own_command(
+    monkeypatch, database, session_factory
+):
+    run_id, command_id = mock_run(session_factory, "Poisoned")
+
+    def process(factory, _command_id, _worker_id):
+        with factory.begin() as session:
+            session.add(RunEvent(run_id=run_id, event_type="NOTE", payload={"name": "\0"}))
+
+    monkeypatch.setattr(worker, "process_command", process)
+    run_worker_once(monkeypatch, database)  # Ends normally instead of stopping the worker.
+    with session_factory() as session:
+        assert session.get(RunCommand, command_id).status == "FAILED"
+        assert session.get(Run, run_id).status == "FAILED"
+        assert stop_codes(session, run_id) == ["worker_command_failed"]
+
+
+def test_a_job_that_never_ends_is_failed_and_gives_up_the_worker(
+    monkeypatch, database, session_factory
+):
+    run_id, command_id = mock_run(session_factory)
+    monkeypatch.setattr(worker_health, "HEARTBEAT_INTERVAL_SECONDS", 0.05)
+    monkeypatch.setattr(worker_health, "STUCK_JOB_SECONDS", 0)
+    exits, ended = [], threading.Event()
+
+    def leave(code):
+        exits.append(code)
+        ended.set()
+
+    monkeypatch.setattr(worker.os, "_exit", leave)
+    # The real process is gone by now; here the job has to end for the test to go on.
+    monkeypatch.setattr(worker, "process_command", lambda *_: ended.wait(10))
+    run_worker_once(monkeypatch, database)
+    assert exits == [1]
+    with session_factory() as session:
+        assert session.get(RunCommand, command_id).status == "FAILED"
+        assert session.get(Run, run_id).status == "FAILED"
+
+
 def test_repeatedly_interrupted_commands_are_failed_instead_of_reclaimed(session_factory):
     run_id, command_id = mock_run(session_factory, attempts=MAX_COMMAND_ATTEMPTS)
     assert claim_command(session_factory, "worker") is None
