@@ -1,6 +1,6 @@
 # AI quality test
 
-Runs eight typical tasks through Refactra's real steps with the real model and grades the results,
+Runs nine typical tasks through Refactra's real steps with the real model and grades the results,
 so that a change to a prompt, a limit or a check can be compared with what was there before.
 
 It uses the worker's own functions: snapshot, analysis, plan, approval, change, tests in the
@@ -54,6 +54,7 @@ behaviour and accept any name or structure the request leaves open.
 | `type-hints` | Every function has a fitting return type, and the code is otherwise the same. |
 | `browser-errors` | Blank search, failure and no results show three different messages, without the raw error. The command line is unchanged. |
 | `click-helper` | A new function splits the argument, the parser uses it, and commands parse as before. |
+| `large` | In a project of 260 files, a new function builds the edges for both callers, and sorting works as before. |
 
 ## What it cannot tell
 

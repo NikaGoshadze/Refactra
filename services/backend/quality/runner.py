@@ -90,10 +90,13 @@ def read_tree(repository: Path, commit: str) -> dict[str, bytes]:
 
 
 def read_source(task: dict, ai_hub: Path) -> dict[str, bytes]:
-    if task["source"] == "click":
-        package = Path(importlib.util.find_spec("click").origin).parent
-        files = sorted(path for path in package.iterdir() if path.is_file())
-        return {f"click/{path.name}": path.read_bytes() for path in files}
+    if packages := task.get("packages"):  # Installed here, so their versions are in uv.lock.
+        found = [Path(importlib.util.find_spec(name).origin) for name in packages]
+        return {
+            path.relative_to(found[0].parents[1]).as_posix(): path.read_bytes()
+            for file in found
+            for path in (file.parent.rglob("*.py") if file.name == "__init__.py" else [file])
+        }
     files = read_tree(ai_hub, task["commit"])
     if git("-C", str(ai_hub), "ls-tree", "--name-only", task["commit"], "--", ".env"):
         files[".env"] = b""  # The model sees this name in production too, never the contents.

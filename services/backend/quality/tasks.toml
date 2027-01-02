@@ -68,6 +68,7 @@ try again. Keep the no-results message distinct and preserve the CLI behavior.""
 [[task]]
 id = "click-helper"
 source = "click"
+packages = ["click"]
 # One 19 KB module: close to the largest file that still fits in one model reply.
 request = """
 In `click/parser.py`, `_OptionParser._process_opts` splits an argument such as `--name=value` into \
@@ -75,3 +76,16 @@ the option and its explicit value. Move that split into a small module-level hel
 the same file. The helper takes the argument and returns a tuple of the option and the value, \
 with None as the value when there is no `=`. Add tests for the helper in \
 `tests/test_parser_helper.py`. Keep the parsing behaviour the same."""
+
+[[task]]
+id = "large"
+source = "sqlalchemy"
+# About 260 files: its function index and file list alone are over the limit of one request.
+# SQLAlchemy needs typing_extensions, which the sandbox does not have.
+packages = ["sqlalchemy", "typing_extensions"]
+request = """
+In `sqlalchemy/util/topological.py`, `sort_as_subsets` and `find_cycles` both build a dictionary \
+of edges from the tuples. Move that into one small module-level helper function in the same file \
+and use it in both places. `sort_as_subsets` maps each child to its parents and `find_cycles` \
+maps each parent to its children. Add tests for the helper in `tests/test_topological_helper.py`. \
+Sorting and finding cycles stay the same."""

@@ -414,6 +414,40 @@ CLICK = {
     ],
     "tests/test_parser_helper.py": CLICK_TEST,
 }
+LARGE_EDGES = """\
+    edges: DefaultDict[_T, Set[_T]] = util.defaultdict(set)
+    for parent, child in tuples:
+        edges[{key}].add({value})
+"""
+LARGE = {
+    "sqlalchemy/util/topological.py": [
+        (
+            "def sort_as_subsets(",
+            """\
+def _edges(tuples: Iterable[Tuple[_T, _T]]) -> DefaultDict[_T, Set[_T]]:
+    edges: DefaultDict[_T, Set[_T]] = util.defaultdict(set)
+    for left, right in tuples:
+        edges[left].add(right)
+    return edges
+
+
+def sort_as_subsets(""",
+        ),
+        (
+            LARGE_EDGES.format(key="child", value="parent"),
+            "    edges = _edges((child, parent) for parent, child in tuples)\n",
+        ),
+        (LARGE_EDGES.format(key="parent", value="child"), "    edges = _edges(tuples)\n"),
+    ],
+    "tests/test_topological_helper.py": """\
+from sqlalchemy.util.topological import _edges
+
+
+def test_edges():
+    assert _edges([("a", "b"), ("a", "c")]) == {"a": {"b", "c"}}
+    assert _edges([]) == {}
+""",
+}
 
 HIDDEN = frozenset({"hidden_tests"})
 ANSWERS = [
@@ -491,4 +525,6 @@ ANSWERS = [
         CLICK | {"click/parser.py": [CLICK_HELPER]},
         fails=HIDDEN,
     ),
+    # Its tests cover the helper alone, so the error message of a caller can change unnoticed.
+    Answer("large", "good", LARGE, fails=frozenset({"tests_notice"})),
 ]
