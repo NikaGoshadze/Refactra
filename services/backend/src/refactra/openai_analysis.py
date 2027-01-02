@@ -1,10 +1,13 @@
-"""Operator-invoked read-only analysis; no automatic retries or workflow scheduling."""
+"""Model calls within the saved budget. A request is sent again only after the provider turned it
+away as busy; any other failure ends the attempt."""
 
+import json
 import os
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
-from time import monotonic
+from itertools import islice
+from time import monotonic, sleep
 from typing import ClassVar
 from uuid import UUID
 
@@ -69,6 +72,28 @@ def pricing_from_env() -> ModelPricing:
     return ModelPricing(model, context, input_rate, output_rate)
 
 
+# Seconds to wait before each new try when the provider turned a request away unread and asks to
+# send it again later: no capacity (503), or requests coming too fast (429 with one of the codes).
+# Other errors are final, such as no credit left, or leave it open whether the call was paid.
+BUSY_WAITS = (2, 8, 20)
+BUSY_CODES = {"rate_limit_exceeded", "slow_down"}
+
+
+class _ProviderBusy(Exception):
+    def __init__(self, status: int, retry_after: str | None):
+        self.status = status
+        self.seconds = min(int(retry_after), 30) if (retry_after or "").isdecimal() else 0
+
+
+def _error_code(response: httpx.Response) -> str | None:
+    """The provider's short name for an error, such as credit_balance_exhausted."""
+    data = b"".join(islice(response.iter_bytes(4096), 4))
+    try:
+        return diagnostic_id(json.loads(data)["error"]["code"])
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+
+
 class AnalysisProviderError(RuntimeError):
     def __init__(
         self,
@@ -76,11 +101,13 @@ class AnalysisProviderError(RuntimeError):
         *,
         reason: str = "invalid_response",
         http_status: int | None = None,
+        provider_code: str | None = None,
     ):
         self.usage = usage
         self.reason = reason
         self.http_status = http_status
-        super().__init__("Read-only model analysis failed; no automatic retry was attempted.")
+        self.provider_code = provider_code
+        super().__init__("The model request failed.")
 
 
 @dataclass(frozen=True)
@@ -122,6 +149,18 @@ class OpenAIAnalysisProvider:
         return body
 
     def _post(self, path: str, body: dict) -> dict:
+        for wait in (*BUSY_WAITS, None):
+            try:
+                return self._send(path, body)
+            except _ProviderBusy as busy:
+                if wait is None:
+                    raise AnalysisProviderError(
+                        reason="http_error", http_status=busy.status
+                    ) from None
+                workflow_log("model_provider_busy", warning=True, http_status=busy.status)
+                sleep(max(wait, busy.seconds))
+
+    def _send(self, path: str, body: dict) -> dict:
         try:
             with httpx.Client(
                 transport=self.transport, timeout=90, trust_env=False, follow_redirects=False
@@ -132,6 +171,13 @@ class OpenAIAnalysisProvider:
                     headers={"Authorization": f"Bearer {self.api_key}"},
                     json=body,
                 ) as response:
+                    if response.is_error:
+                        status, code = response.status_code, _error_code(response)
+                        if status == 503 or (status == 429 and code in BUSY_CODES):
+                            raise _ProviderBusy(status, response.headers.get("retry-after"))
+                        raise AnalysisProviderError(
+                            reason="http_error", http_status=status, provider_code=code
+                        )
                     response.raise_for_status()
                     data = bytearray()
                     for chunk in response.iter_bytes():
@@ -335,6 +381,7 @@ def execute_model_request(
             **trace,
             reason=error.reason,
             http_status=error.http_status,
+            provider_code=error.provider_code,
             duration_ms=round((monotonic() - start) * 1000),
         )
         raise
@@ -357,6 +404,7 @@ def execute_model_request(
             **trace,
             reason=error.reason,
             http_status=error.http_status,
+            provider_code=error.provider_code,
             usage=error.usage,
             duration_ms=round((monotonic() - start) * 1000),
         )
