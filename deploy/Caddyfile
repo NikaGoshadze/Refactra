@@ -1,3 +1,19 @@
+{
+	servers {
+		# Visitors who send nothing, or a few bytes at a time, do not keep their connection.
+		timeouts {
+			read_header 10s
+			read_body 15s
+			idle 1m
+		}
+		max_header_size 32KB
+		# One request at a time per connection, so connection-limit.sh also limits the requests
+		# one address has open. HTTP/2 and 3 carry hundreds in one connection, and Caddy has no
+		# setting for that.
+		protocols h1
+	}
+}
+
 # Caddy obtains and renews the HTTPS certificate for the domain automatically.
 {$REFACTRA_DOMAIN} {
 	encode zstd gzip

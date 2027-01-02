@@ -132,13 +132,15 @@ services:
     deploy:
       resources:
         limits:
-          memory: 128m
+          memory: 256m
     environment:
+      GOMEMLIMIT: 200MiB
       REFACTRA_DOMAIN: ${REFACTRA_DOMAIN:?Set REFACTRA_DOMAIN in /etc/refactra/refactra.env}
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      # IPv4 only: Docker would pass IPv6 visitors on under its own address, past every limit
+      # per address.
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
