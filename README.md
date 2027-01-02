@@ -113,7 +113,8 @@ Refactra pins the branch commit, validates approved file actions, prepares the p
 ## Repository policy and sandbox
 
 - Repository submissions require an active session, Refactra access, and current GitHub write access to a repository covered by the App installation.
-- Source archives are bounded and policy-checked before model input.
+- Source archives are bounded and policy-checked before model input. The pinned commit may take at most 50 MB in Git, including files that `export-ignore` keeps out of GitHub's zip download.
+- Installing the packages in `requirements.lock` for the tests may take at most 1.5 GB and 60,000 files.
 - Sensitive paths and content that matches known secret patterns are excluded from model context.
 - Plans cannot edit CI, build, package, environment, or dot-directory files.
 - Candidate diffs are limited and must match the approved plan.

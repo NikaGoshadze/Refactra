@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
-from refactra.candidate_commit import prepare_candidate_commit
+from refactra.candidate_commit import BaseTooLarge, prepare_candidate_commit
 from refactra.candidate_patch import (
     MAX_EDIT_FILE_BYTES,
     CandidatePatch,
@@ -243,6 +243,8 @@ def process_candidate_validation(
         )
     except (GitHubAppError, HTTPException, KeyError, OSError, ValueError) as error:
         temporary = is_temporary(error)
+        if isinstance(error, BaseTooLarge):
+            code = "candidate_base_too_large"
         workflow_log(
             "candidate_validation_stopped",
             warning=True,
