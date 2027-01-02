@@ -429,7 +429,6 @@ def _verify_isolation(info: dict, tmpfs: str = TMPFS) -> None:
         "Tmpfs": {"/tmp": tmpfs},
         "Init": True,
         "PidMode": "",
-        "PortBindings": {},
     }
     host = info["HostConfig"]
     mounts = [(item["Type"], item["Destination"], item["RW"]) for item in info["Mounts"]]
@@ -438,7 +437,8 @@ def _verify_isolation(info: dict, tmpfs: str = TMPFS) -> None:
         any(host.get(key) != value for key, value in limits.items())
         # A configured runtime must really be in use, never a silent fallback to runc.
         or (runtime is not None and host.get("Runtime") != runtime)
-        or any(host.get(key) for key in ("CapAdd", "Devices", "DeviceRequests"))
+        # Docker reports these as null or empty, depending on its version.
+        or any(host.get(key) for key in ("CapAdd", "Devices", "DeviceRequests", "PortBindings"))
         or info["Config"]["User"] != USER
         or host["LogConfig"]["Type"] != "none"
         or mounts != [("bind", "/workspace", False)]
