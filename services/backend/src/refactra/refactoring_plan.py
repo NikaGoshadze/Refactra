@@ -18,7 +18,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, undefer
 
 from refactra.analysis_context import load_analysis_context
@@ -26,8 +26,12 @@ from refactra.models import Run, RunAnalysisResult, RunCommand, RunEvent, RunPla
 from refactra.publication_text import clean_title
 from refactra.repository_selection import BLOCKED_PARTS, is_excluded_source_path
 from refactra.request_coverage import requested_paths
+from refactra.usage_limits import UsageLimits, check_model_budget
 
 MAX_PLAN_BYTES = 64 * 1024
+# Every revision is kept and every update is worker time, so both are limited for each run.
+MAX_PLAN_REVISIONS = 50
+MAX_PLAN_FEEDBACK = 10
 PATCH_CHECK = "repository.patch"
 TYPESCRIPT_CHECK = "typescript.tsc"
 ASSET_CHECK = "repository.asset"
@@ -356,6 +360,14 @@ def _feedback_prefix(run_id: UUID, revision: int) -> str:
     return f"repository:plan-feedback:{run_id}:{revision}:"
 
 
+def _require_revision_left(plan: RunPlan | None) -> None:
+    if plan is not None and plan.revision >= MAX_PLAN_REVISIONS:
+        raise PlanRevisionConflict(
+            f"This run has reached its limit of {MAX_PLAN_REVISIONS} plan revisions. "
+            "Approve the latest plan or start a new run."
+        )
+
+
 def plan_feedback_status(session: Session, plan: RunPlan) -> str | None:
     return session.scalar(
         select(RunCommand.status)
@@ -414,9 +426,21 @@ def queue_plan_feedback(session: Session, run_id: UUID, feedback: PlanFeedback) 
         key += f":{len(earlier) + 1}"
     if plan_feedback_status(session, plan) in {"PENDING", "CLAIMED"}:
         raise PlanRevisionConflict("A plan update is already in progress.")
+    _require_revision_left(plan)
+    requested = session.scalar(
+        select(func.count(RunEvent.id)).where(
+            RunEvent.run_id == run_id, RunEvent.event_type == PLAN_FEEDBACK_REQUESTED
+        )
+    )
+    if requested >= MAX_PLAN_FEEDBACK:
+        raise PlanRevisionConflict(
+            f"This run has reached its limit of {MAX_PLAN_FEEDBACK} plan updates. "
+            "Approve the latest plan or start a new run."
+        )
     questions = PlanContent.model_validate_json(plan.document).blocking_questions
     if len(feedback.answers) != len(questions) or not (feedback.notes or any(feedback.answers)):
         raise ValueError("Add feedback or answer a question from this plan.")
+    check_model_budget(session, run.requested_by, UsageLimits.from_env())
     command_id = uuid4()
     session.add(RunCommand(id=command_id, run_id=run_id, kind=GENERATE_PLAN, dedupe_key=key))
     session.add(
@@ -540,6 +564,7 @@ def save_refactoring_plan(
     revision = latest.revision if latest is not None else 0
     if expected_revision != revision:
         raise PlanRevisionConflict("Plan revision changed. Reload it before saving a revision.")
+    _require_revision_left(latest)
     plan = RunPlan(run_id=run_id, revision=revision + 1, sha256=digest, document=document)
     session.add(plan)
     session.flush()
