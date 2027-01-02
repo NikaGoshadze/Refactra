@@ -494,7 +494,7 @@ ANSWERS = [
         "only one file",
         {"books_app/book_search.py": NEW_NAME},
         checks=("books_app/test_book_search.py",),
-        fails=HIDDEN | {"tests_pass", "tests_first_try"},
+        fails=frozenset({"ready"}),  # Other files still import the old name.
     ),
     Answer(
         "type-hints",
