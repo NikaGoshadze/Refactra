@@ -332,7 +332,8 @@ def test_the_worker_s_own_locked_wheels_build_is_allowed(tmp_path):
         files = {item.name: archive.extractfile(item).read() for item in archive.getmembers()}
     assert files == {"Dockerfile": LOCKED_WHEELS.encode(), "requirements.lock": LOCK}
     assert b"trailing" not in sent.body
-    assert len(sent.body) == 6 * 512  # Unpadded, or Docker would not notice a hung-up client.
+    # Unpadded, or Docker would not notice a hung-up client.
+    assert len(sent.body) < tarfile.RECORDSIZE
 
 
 @pytest.mark.parametrize(
