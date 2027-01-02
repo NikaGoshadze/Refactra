@@ -51,6 +51,7 @@ from refactra.repository_candidate import VALIDATE_CANDIDATE, process_repository
 from refactra.repository_plan_worker import process_initial_plan
 from refactra.repository_validation import ValidationResult, candidate_checks
 from refactra.run_access import RepositoryAuthorizer
+from refactra.run_history import list_runs
 from refactra.worker import claim_command
 from refactra.worker_health import MAX_COMMAND_ATTEMPTS
 
@@ -573,6 +574,30 @@ def test_github_refusing_a_draft_is_asked_once_more(
     code = None if status == "DONE" else "publication_draft_failed"
     assert publish(session_factory, tmp_path) == (status, [5], code)
     assert len(refused) == refusals
+
+
+def test_a_private_repository_without_drafts_says_so(
+    session_factory, github, approval, tmp_path, monkeypatch
+):
+    # GitHub's answer in a private repository on its Free and Pro plans.
+    git_answers(monkeypatch, None)
+    refusal = {
+        "message": "Validation Failed",
+        "errors": [{"message": "Draft pull requests are not supported in this repository."}],
+    }
+    github.faults = [(PULLS, None), (PULLS, None)]
+    answer = github.pulls
+    monkeypatch.setattr(
+        github,
+        "pulls",
+        lambda request: (
+            httpx.Response(422, json=refusal) if request.method == "POST" else answer(request)
+        ),
+    )
+    assert publish(session_factory, tmp_path) == ("FAILED", [], "publication_drafts_unsupported")
+    with session_factory() as session:
+        [summary] = list_runs(session, 123).runs
+    assert "Team and Enterprise plans" in summary.stop_reason
 
 
 def test_a_base_moved_after_the_push_says_so(

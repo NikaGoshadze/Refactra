@@ -63,6 +63,20 @@ def _draft_number(pr: dict, run: Run, head: str, commit: str) -> int:
     return number
 
 
+class DraftsUnsupported(GitHubAppError):
+    """A private repository on a GitHub plan without draft pull requests."""
+
+
+def _refuses_drafts(response: httpx.Response) -> bool:
+    """GitHub answers "Draft pull requests are not supported in this repository." """
+    try:
+        body = response.json()
+        problems = [body.get("message"), *(item.get("message") for item in body.get("errors", []))]
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return any("draft pull requests are not supported" in str(text).lower() for text in problems)
+
+
 def _open_or_find_draft(
     client: httpx.Client,
     repository: str,
@@ -103,8 +117,11 @@ def _open_or_find_draft(
         )
         if response.status_code == 201:
             return _draft_number(response.json(), run, head, commit)
-        if response.status_code == 422 and (number := existing_draft()):
-            return number
+        if response.status_code == 422:
+            if number := existing_draft():
+                return number
+            if _refuses_drafts(response):
+                raise DraftsUnsupported("GitHub does not offer draft pull requests here.")
         response.raise_for_status()
     except (httpx.HTTPError, KeyError, TypeError) as error:
         temporary = is_temporary(error)
@@ -236,6 +253,8 @@ def process_approved_publication(
             success = True
         except BaseBranchMoved:
             code = "publication_base_moved"  # Retrying cannot help; the user starts again.
+        except DraftsUnsupported:
+            code = "publication_drafts_unsupported"  # Nor here; the pushed branch stays.
         except (
             GitHubAppError,
             HTTPException,

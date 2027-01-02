@@ -179,7 +179,7 @@ def process_initial_plan(session_factory, command_id: UUID, worker_id: str, prov
         if command is None or command.attempts != attempt:
             raise PlanGenerationError("Plan claim was lost before model admission.")
 
-    code = None
+    code = limit = None
     temporary = False
     try:
         generate_initial_plan(
@@ -189,8 +189,8 @@ def process_initial_plan(session_factory, command_id: UUID, worker_id: str, prov
             check_admission=check_admission,
             feedback_id=None if initial else command_id,
         )
-    except BudgetExceeded:
-        code = "plan_budget_exceeded"
+    except BudgetExceeded as error:
+        code, limit = "plan_budget_exceeded", error.code
     except (
         AnalysisProviderError,
         GitHubAppError,
@@ -218,7 +218,11 @@ def process_initial_plan(session_factory, command_id: UUID, worker_id: str, prov
                 RunEvent(
                     run_id=run_id,
                     event_type="PLAN_GENERATION_FAILED",
-                    payload={"command_id": str(command_id), "code": code},
+                    payload={
+                        "command_id": str(command_id),
+                        "code": code,
+                        **({"limit": limit} if limit else {}),
+                    },
                 )
             )
         return True

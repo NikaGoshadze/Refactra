@@ -35,7 +35,7 @@ test("a run page shows its summary, requested changes and saved plan", async ({ 
   await expect(run.getByRole("link", { name: "Draft PR #7" })).toHaveAttribute("href", "https://github.com/fixture/example/pull/7");
   const similar = new URL(await run.getByRole("link", { name: "Start a similar task" }).getAttribute("href") ?? "", authProxy.origin);
   expect(Object.fromEntries(similar.searchParams)).toEqual({
-    repository: "1001132861", branch: "main", task: RUN_DETAIL.task_text,
+    repository: "1001132861", branch: "main", run: RUN_ID,
   });
   await expect(page.getByRole("region", { name: "Timeline" })).toHaveCount(0);
   // The plan waits for the owner, so it is open. What they asked for stays with it.

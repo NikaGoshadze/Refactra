@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "rea
 import type { Detail } from "@/components/run-detail";
 import { AlertIcon, CheckCircleFillIcon, ChevronDownIcon, DotIcon } from "@primer/octicons-react";
 import { Spinner } from "@/components/working";
+import { runChanges } from "@/lib/api";
 
 /** "off" has nothing to open yet, "turn" waits for the owner, "warn" needs their attention. */
 export type SectionTone = "off" | "busy" | "turn" | "warn" | "ok";
@@ -60,10 +61,19 @@ export function useRunMoved(detail: Detail | null, reload: () => void) {
   }, [position]);
 }
 
-/** Brings a section to the top of the window and moves the keyboard there. */
-export function revealSection(id: string) {
+/** The other way round: when a section sees something newer, the run's summary and the lists of runs reload too. */
+export function useTellRuns(seen: string | null) {
+  const last = useRef(seen);
+  useEffect(() => {
+    if (last.current && seen && last.current !== seen) runChanges.dispatchEvent(new Event("change"));
+    last.current = seen ?? last.current;
+  }, [seen]);
+}
+
+/** Brings a section to the top of the window, or with "nearest" only into view, and moves the keyboard there. */
+export function revealSection(id: string, block: ScrollLogicalPosition = "start") {
   const section = document.getElementById(`run-${id}`);
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   section?.querySelector("button")?.focus({ preventScroll: true });
-  section?.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
+  section?.scrollIntoView({ block, behavior: still ? "auto" : "smooth" });
 }

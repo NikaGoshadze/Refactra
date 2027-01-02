@@ -23,7 +23,6 @@ from refactra.models import (
     RunAnalysisContext,
     RunCandidateResult,
     RunCommand,
-    RunEvent,
     RunPlan,
     RunPlanApproval,
     RunPublicationTarget,
@@ -69,9 +68,14 @@ from refactra.repository_validation import ValidationResult
 from refactra.run_access import RepositoryAuthorizer, RepositoryGrant
 from refactra.run_history import RunDetail, load_run_detail
 from refactra.run_stages import (
-    ANALYSIS_FAILURE_MESSAGES,
     CANDIDATE_STAGES,
     PUBLICATION_FAILURE_MESSAGES,
+    STOP_EVENTS,
+    analysis_failure,
+    candidate_failure,
+    latest_event,
+    latest_events,
+    plan_failure,
 )
 from refactra.schemas import (
     RepositoryRunCreate,
@@ -88,16 +92,8 @@ RUN_NOT_FOUND = {"code": "not_found", "message": "Repository run not found."}
 
 
 def _analysis_stop_reason(session, run_id: UUID) -> StopReason:
-    payload = session.scalar(
-        select(RunEvent.payload)
-        .where(RunEvent.run_id == run_id, RunEvent.event_type == "RUN_STOPPED")
-        .order_by(RunEvent.id.desc())
-        .limit(1)
-    )
-    code = payload.get("code") if isinstance(payload, dict) else None
-    if isinstance(code, str) and code in ANALYSIS_FAILURE_MESSAGES:
-        return StopReason(code=code, message=ANALYSIS_FAILURE_MESSAGES[code])
-    return StopReason(code="analysis_failed", message="Analysis could not be completed.")
+    code, message = analysis_failure(latest_event(session, run_id, "RUN_STOPPED"))
+    return StopReason(code=code, message=message)
 
 
 BRANCH_PAGE_SIZE = 100
@@ -189,62 +185,10 @@ class CandidateProgressRead(BaseModel):
     result: CandidateResultRead | None
 
 
-def candidate_failure_message(session, run_id: UUID) -> str | None:
-    """Explain a policy stop using only the recorded path, never file contents."""
-    payload = session.scalar(
-        select(RunEvent.payload)
-        .where(RunEvent.run_id == run_id, RunEvent.event_type == "CANDIDATE_GENERATION_FAILED")
-        .order_by(RunEvent.id.desc())
-        .limit(1)
-    )
-    if isinstance(payload, dict) and payload.get("code") == "candidate_generation_failed":
-        rejection = payload.get("rejection")
-        if rejection == "The approved candidate made no changes.":
-            return (
-                "The model's change made no edits, twice. The plan may describe work that is "
-                "already done; start a new run with a more specific task."
-            )
-        if isinstance(rejection, str) and rejection:
-            return f"The model's change was rejected twice: {rejection}"
-        return None
-    if not isinstance(payload, dict) or payload.get("code") != "candidate_source_withheld":
-        return None
-    path = payload.get("path")
-    if not isinstance(path, str):
-        return None
-    return (
-        f"{path} may contain a credential, so it was not sent to the model. "
-        "Remove the credential from that file, then start a new run."
-    )
-
-
-def _latest_event_detail(session, run_id: UUID, event_type: str) -> str | None:
-    payload = session.scalar(
-        select(RunEvent.payload)
-        .where(RunEvent.run_id == run_id, RunEvent.event_type == event_type)
-        .order_by(RunEvent.id.desc())
-        .limit(1)
-    )
-    detail = payload.get("detail") if isinstance(payload, dict) else None
-    return detail if isinstance(detail, str) and detail else None
-
-
-def publication_stop_code(session, run_id: UUID) -> str | None:
-    """The latest publication stop, when it is one with its own explanation."""
-    payload = session.scalar(
-        select(RunEvent.payload)
-        .where(RunEvent.run_id == run_id, RunEvent.event_type == "PUBLICATION_STOPPED")
-        .order_by(RunEvent.id.desc())
-        .limit(1)
-    )
-    code = payload.get("code") if isinstance(payload, dict) else None
-    return code if code in PUBLICATION_FAILURE_MESSAGES else None
-
-
 def _candidate_progress(
     activity: tuple[str, str] | None,
     result: CandidateResultRead | None,
-    failure_message: str | None = None,
+    events: dict[str, dict] | None = None,
     repair_reason: str | None = None,
     ahead: int | None = None,
     stop_code: str | None = None,
@@ -254,13 +198,14 @@ def _candidate_progress(
     kind, status = activity
     if status == "DONE" or (result and result.publication_target and kind != PUBLISH_CANDIDATE):
         return CandidateProgressRead(status="idle", result=result)
-    stage, failure = CANDIDATE_STAGES[kind]
+    stage = CANDIDATE_STAGES[kind][0]
+    message = candidate_failure(kind, events or {})
     if kind == VALIDATE_CANDIDATE and result:
-        stage, failure = "preparing", "The worker could not prepare the reviewed commit."
+        stage, message = "preparing", "The worker could not prepare the reviewed commit."
     if status == "FAILED":
         return CandidateProgressRead(
             status="failed",
-            message=failure_message or failure,
+            message=message,
             stop_code=stop_code,
             result=result,
         )
@@ -290,6 +235,7 @@ class RepositoryPlanRead(BaseModel):
     readiness: PlanReadiness
     approval: PlanApprovalRead | None
     feedback_status: Literal["pending", "failed", "unchanged"] | None = None
+    feedback_error: str | None = None  # Why the last requested update failed.
 
 
 class PlanRevisionCreate(BaseModel):
@@ -340,6 +286,13 @@ def _plan_response(
             "FAILED": "failed",
             "DONE": "unchanged",
         }.get(feedback_status),
+        feedback_error=(
+            plan_failure(
+                latest_event(session, plan.run_id, "PLAN_GENERATION_FAILED"), updating=True
+            )
+            if feedback_status == "FAILED"
+            else None
+        ),
         approval=(
             PlanApprovalRead.model_validate(approval)
             if approval is not None
@@ -649,7 +602,9 @@ def create_repository_router(
                             409,
                             {
                                 "code": "plan_generation_failed",
-                                "message": "The worker could not generate a plan.",
+                                "message": plan_failure(
+                                    latest_event(session, run_id, "PLAN_GENERATION_FAILED")
+                                ),
                             },
                         )
                     return error(
@@ -686,30 +641,16 @@ def create_repository_router(
                 if row is not None:
                     activity = (row.kind, row.status)
             ahead = runs_ahead(session, run_id) if activity and activity[1] == "PENDING" else None
-            failure_message = (
-                candidate_failure_message(session, run_id)
-                if activity == (GENERATE_CANDIDATE, "FAILED")
-                else None
-            )
+            events = latest_events(session, [run_id], STOP_EVENTS).get(run_id, {}) if live else {}
             # The check summary sent to the repair attempt is already reduced to safe text.
-            repair_reason = (
-                _latest_event_detail(session, run_id, VALIDATION_REPAIR_EVENT) if live else None
-            )
+            repair_reason = events.get(VALIDATION_REPAIR_EVENT, {}).get("detail") or None
             stop_code = (
-                publication_stop_code(session, run_id)
+                events.get("PUBLICATION_STOPPED", {}).get("code")
                 if activity == (PUBLISH_CANDIDATE, "FAILED")
                 else None
             )
-            if stop_code:
-                failure_message = PUBLICATION_FAILURE_MESSAGES[stop_code]
-            if activity == (VALIDATE_CANDIDATE, "FAILED"):
-                stopped = _latest_event_detail(session, run_id, "CANDIDATE_VALIDATION_STOPPED")
-                if stopped:
-                    failure_message = (
-                        f"The change failed its checks after one automatic repair: {stopped}"
-                        if repair_reason
-                        else f"The change failed its checks: {stopped}"
-                    )
+            if stop_code not in PUBLICATION_FAILURE_MESSAGES:
+                stop_code = None  # Only these stops have their own explanation.
             query = select(RunCandidateResult).where(RunCandidateResult.run_id == run_id)
             if revision is not None:
                 query = query.where(RunCandidateResult.revision == revision)
@@ -718,7 +659,7 @@ def create_repository_router(
                 if live:
                     response.headers["Cache-Control"] = "no-store"
                     return _candidate_progress(
-                        activity, None, failure_message, repair_reason, ahead, stop_code
+                        activity, None, events, repair_reason, ahead, stop_code
                     )
                 return error(
                     404,
@@ -780,9 +721,7 @@ def create_repository_router(
                 )
             response.headers["Cache-Control"] = "no-store"
             return (
-                _candidate_progress(
-                    activity, payload, failure_message, repair_reason, ahead, stop_code
-                )
+                _candidate_progress(activity, payload, events, repair_reason, ahead, stop_code)
                 if live
                 else payload
             )

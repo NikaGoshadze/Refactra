@@ -13,7 +13,7 @@ Refactra helps you turn a small refactoring task into a GitHub draft pull reques
 
 The plan, the result and the pull request each have their own section. The one waiting for you opens by itself, and a closed section still shows where it stands, including checks that failed or could not run. Changes you ask for stay listed at the top of the plan.
 
-You can return to the run and pick up where you left off from **History**.
+You can return to the run and pick up where you left off from **History**. If your sign-in ends while a page is open, what you typed stays there while you sign in again in a new tab.
 
 ## Run locally
 
