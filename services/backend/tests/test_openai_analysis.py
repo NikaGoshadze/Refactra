@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from sqlalchemy import select
 
 from refactra.analysis_context import prepare_analysis_context, save_analysis_context
 from refactra.analysis_request import AnalysisModelInput, BudgetExceeded
@@ -287,6 +288,62 @@ def test_transport_failures_are_sanitized_and_never_retried(status, content):
     with pytest.raises(AnalysisProviderError) as error:
         provider.count_input_tokens(AnalysisModelInput(PRICING.model, "private source", "{}", 3000))
     assert "private" not in str(error.value) and len(calls) == 1
+
+
+BUSY = [
+    (503, {"error": {"type": "service_unavailable_error", "code": "server_is_overloaded"}}),
+    (429, {"error": {"type": "requests", "code": "rate_limit_exceeded"}}),
+    (429, {"error": {"type": "requests", "code": "slow_down"}}),
+]
+
+
+@pytest.mark.parametrize("busy", [1, 3, 4])
+def test_a_busy_provider_is_asked_again_within_one_reservation(session_factory, monkeypatch, busy):
+    run, _, context = prepare_run(session_factory)
+    with session_factory.begin() as session:
+        save_analysis_context(session, context)
+    waits, answers = [], [httpx.Response(status, json=body) for status, body in [*BUSY, BUSY[0]]]
+    answers[0].headers["retry-after"] = "5"
+    answers = [*answers[:busy], httpx.Response(200, json=response())]
+    monkeypatch.setattr("refactra.openai_analysis.sleep", waits.append)
+
+    def handle(request):
+        if request.url.path.endswith("/input_tokens"):
+            return httpx.Response(
+                200, json={"object": "response.input_tokens", "input_tokens": 100}
+            )
+        return answers.pop(0)
+
+    provider = OpenAIAnalysisProvider("fixture", httpx.MockTransport(handle))
+    attempt = uuid4()
+    if busy == 4:
+        with pytest.raises(AnalysisProviderError) as error:
+            execute_read_only_analysis(session_factory, run.id, attempt, provider)
+        assert error.value.http_status == 503
+    else:
+        execute_read_only_analysis(session_factory, run.id, attempt, provider)
+    assert waits == [5, 8, 20][: min(busy, 3)]
+    with session_factory() as session:
+        (reservation,) = session.scalars(select(ModelReservation)).all()
+        assert (reservation.settled_at is not None) is (busy < 4)
+
+
+@pytest.mark.parametrize(
+    "status,code", [(429, "insufficient_quota"), (429, "credit_balance_exhausted"), (500, None)]
+)
+def test_an_answer_that_may_be_final_or_paid_is_not_asked_again(monkeypatch, status, code):
+    monkeypatch.setattr("refactra.openai_analysis.sleep", lambda _: pytest.fail("waited"))
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(status, json={"error": {"code": code}})
+
+    provider = OpenAIAnalysisProvider("key", httpx.MockTransport(handle))
+    with pytest.raises(AnalysisProviderError) as error:
+        provider._generate(AnalysisModelInput(PRICING.model, "instructions", "{}", 3000))
+    assert (error.value.http_status, error.value.provider_code) == (status, code)
+    assert len(calls) == 1
 
 
 MODEL_SETTINGS = (

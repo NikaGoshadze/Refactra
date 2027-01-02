@@ -30,6 +30,51 @@ def test_only_new_statically_missing_module_exports_are_reported(
         assert expected in result
 
 
+SHOP = """\
+if __package__:
+    from .search import lookup_books
+else:
+    from search import lookup_books
+
+
+def lookup_database(query):
+    return lookup_books(query)
+"""
+
+
+@pytest.mark.parametrize(
+    "after, expected",
+    [
+        # A rename that makes the function below call itself.
+        (
+            SHOP.replace("lookup_books", "lookup_database"),
+            "app/shop.py:7 defines lookup_database, which replaces the lookup_database imported "
+            "on line 2. Use another name.",
+        ),
+        (
+            SHOP + "\n\ndef lookup_database(query, limit):\n    return query\n",
+            "app/shop.py:11 defines lookup_database, which replaces the lookup_database defined "
+            "on line 7. Use another name.",
+        ),
+        (SHOP.replace("lookup_books", "find_books"), None),
+        (
+            "import pytest\nfrom app.fixtures import store\n\n\n"
+            "@pytest.fixture\ndef store(store):\n    return store\n",
+            None,
+        ),
+    ],
+)
+def test_a_new_function_must_not_replace_an_earlier_name(tmp_path, after, expected):
+    root = tmp_path.resolve()
+    (root / "app").mkdir()
+    path = PurePosixPath("app/shop.py")
+    (root / path).write_text(SHOP, encoding="utf-8")
+    assert new_python_call_issue(root, {path: after.encode()}) == expected
+    # What the file did before is not the model's mistake.
+    (root / path).write_text(after, encoding="utf-8")
+    assert new_python_call_issue(root, {path: after.encode() + b"# Edited.\n"}) is None
+
+
 @pytest.mark.parametrize(
     "caller, expected",
     [
