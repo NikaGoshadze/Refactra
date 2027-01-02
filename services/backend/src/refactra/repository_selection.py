@@ -20,6 +20,10 @@ BROWSER_REQUEST = re.compile(r"\b(?:browser|frontend|html|page|web|form)\b", re.
 BROWSER_PATH_TERMS = {"template", "templates", "web"}
 # Backticked names, and unquoted paths and identifiers such as src/cart.py or parse_limit.
 CODE_NAME = re.compile(r"`[^`\n]+`|(?<!\S)\S*\w[./_]\w\S*")
+# Repository files choose the text these read, so each must stay fast on any input: the two
+# repeated parts next to each other share no character, and ^ never looks past its own line.
+RELATIVE_IMPORT = re.compile(r"\bfrom\s+(\.+)(\w[\w.]*)\s+import\b")
+MODULE_IMPORT = re.compile(r"^[ \t]*(?:from|import)\s+([\w.]+)\b", re.MULTILINE)
 STOP_WORDS = frozenset(
     (
         "the and for from with into this that refactor extract change "
@@ -106,7 +110,7 @@ def _local_imports(path: PurePosixPath, text: str) -> set[str]:
         normpath(str(path.parent / relative))
         for relative in re.findall(r"""['"](\.{1,2}/[^'"/][^'"\s]*)['"]""", text)
     }
-    for dots, module in re.findall(r"\bfrom\s+(\.+)([\w.]+)\s+import\b", text):
+    for dots, module in RELATIVE_IMPORT.findall(text):
         parent = path.parent
         for _ in dots[1:]:
             parent = parent.parent
@@ -114,7 +118,7 @@ def _local_imports(path: PurePosixPath, text: str) -> set[str]:
     if path.suffix == ".py":
         targets.update(
             module.replace(".", "/")
-            for module in re.findall(r"^\s*(?:from|import)\s+([\w.]+)\b", text, re.MULTILINE)
+            for module in MODULE_IMPORT.findall(text)
             if not module.startswith(".")
         )
     return targets

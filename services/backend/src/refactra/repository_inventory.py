@@ -10,6 +10,8 @@ from pathlib import PurePosixPath
 from refactra.repository_snapshot import SourceSnapshot
 
 MAX_MANIFEST_BYTES = 64 * 1024
+# The TOML parser needs quadratic time for one key of very many dotted parts.
+MAX_MANIFEST_LINE_DOTS = 1000
 LANGUAGES = {
     ".py": "Python",
     ".pyi": "Python",
@@ -80,13 +82,20 @@ class RepositoryInventory:
     warnings: tuple[str, ...]
 
 
+def _names(values) -> tuple[str, ...]:
+    """Sorted names. Escapes can hide characters in them that the database cannot store."""
+    if any(not value.isprintable() for value in values):
+        raise ValueError("Expected printable names")
+    return tuple(sorted(values))
+
+
 def _string_mapping(value) -> tuple[str, ...]:
     if not isinstance(value, dict) or any(
         not isinstance(key, str) or not key or not isinstance(item, str)
         for key, item in value.items()
     ):
         raise ValueError("Expected a string mapping")
-    return tuple(sorted(value))
+    return _names(value)
 
 
 def _manifest(path: str, text: str) -> ManifestSummary:
@@ -100,6 +109,8 @@ def _manifest(path: str, text: str) -> ManifestSummary:
         return ManifestSummary(
             path, tuple(sorted(dependencies)), _string_mapping(data.get("scripts", {})), ()
         )
+    if any(line.count(".") > MAX_MANIFEST_LINE_DOTS for line in text.splitlines()):
+        raise ValueError("Expected shorter lines")
     data = tomllib.loads(text)
     project, tools = data.get("project", {}), data.get("tool", {})
     if not isinstance(project, dict) or not isinstance(tools, dict):
@@ -119,7 +130,7 @@ def _manifest(path: str, text: str) -> ManifestSummary:
         path,
         tuple(sorted(names)),
         _string_mapping(project.get("scripts", {})),
-        tuple(sorted(tools)),
+        _names(tools),
     )
 
 
