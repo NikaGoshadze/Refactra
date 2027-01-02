@@ -1,6 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from hashlib import sha256
 from threading import Barrier
 from uuid import UUID, uuid4
@@ -19,7 +20,7 @@ from refactra.auth_sessions import GitHubIdentity, issue_session, revoke_session
 from refactra.candidate_patch import CandidatePatch
 from refactra.candidate_results import save_validated_candidate
 from refactra.config import Settings
-from refactra.models import Run, RunAnalysisContext, RunCommand, RunEvent
+from refactra.models import ModelReservation, Run, RunAnalysisContext, RunCommand, RunEvent
 from refactra.openai_analysis import OpenAIAnalysisProvider
 from refactra.publication_target import (
     PUBLICATION_APPROVED,
@@ -55,6 +56,7 @@ APP_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048).private
     serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
 )
 ARCHIVE_PATH = f"/repositories/42/zipball/{PIN}"
+TRUSTED = {"Origin": "https://refactra.example", "X-Refactra-CSRF": "1"}
 NO_QUESTIONS = (
     "None. The provided inventory is sufficient to propose the refactor "
     "without additional scope clarification."
@@ -620,6 +622,95 @@ def test_revising_a_plan_appends_once_and_preserves_previous_revision(
     historical = client.get(f"{url}?revision=1").json()
     assert historical["artifact"]["sha256"] == initial.sha256
     assert historical["content"]["blocking_questions"] == previous["blocking_questions"]
+
+
+def test_a_run_keeps_at_most_fifty_plan_revisions(browser, session_factory, proposal):
+    client, _, _, _ = browser
+    receipt = submit(client)
+    url = f"{receipt.headers['Location']}/plan"
+    run_id = UUID(receipt.json()["run_id"])
+    analyze_fixture_run(session_factory)
+    with session_factory.begin() as session:
+        for revision in range(49):
+            draft = dict(proposal, summary=f"Draft {revision}")
+            save_refactoring_plan(session, run_id, draft, expected_revision=revision)
+    last = {"expected_revision": 49, "proposal": proposal}
+    saved = client.post(url, json=last, headers=TRUSTED)
+    assert saved.status_code == 200 and saved.json()["artifact"]["revision"] == 50
+    for body in (
+        {"expected_revision": 50, "proposal": dict(proposal, summary="One more")},
+        # The worker could not save what this asks for.
+        {"expected_revision": 50, "notes": "One more", "answers": []},
+    ):
+        refused = client.post(url, json=body, headers=TRUSTED)
+        assert refused.status_code == 409
+        assert refused.json()["error"] == {
+            "code": "plan_revision_conflict",
+            "message": "This run has reached its limit of 50 plan revisions. "
+            "Approve the latest plan or start a new run.",
+        }
+    artifact = client.get(url).json()["artifact"]
+    approval = {"plan_id": artifact["id"], "revision": 50, "sha256": artifact["sha256"]}
+    assert client.post(f"{url}/approve", json=approval, headers=TRUSTED).status_code == 200
+
+
+def test_a_run_accepts_at_most_ten_plan_updates(browser, session_factory, proposal):
+    client, _, _, _ = browser
+    receipt = submit(client)
+    url = f"{receipt.headers['Location']}/plan"
+    analyze_fixture_run(session_factory)
+    with session_factory.begin() as session:
+        save_refactoring_plan(
+            session, UUID(receipt.json()["run_id"]), proposal, expected_revision=0
+        )
+
+    def ask(index):
+        body = {"expected_revision": 1, "notes": f"Change {index}", "answers": []}
+        return client.post(url, json=body, headers=TRUSTED)
+
+    for index in range(10):
+        assert ask(index).status_code == 200
+        with session_factory.begin() as session:
+            queued = session.scalar(select(RunCommand).where(RunCommand.status == "PENDING"))
+            queued.status = "DONE" if index % 2 else "FAILED"
+    refused = ask(10)
+    assert refused.status_code == 409
+    assert refused.json()["error"] == {
+        "code": "plan_revision_conflict",
+        "message": "This run has reached its limit of 10 plan updates. "
+        "Approve the latest plan or start a new run.",
+    }
+    # Sending an accepted one again still answers with the plan.
+    assert ask(9).status_code == 200
+
+
+@pytest.mark.parametrize("used_up", ["REFACTRA_USER_MONTHLY_USD", "REFACTRA_MONTHLY_USD"])
+def test_plan_feedback_is_refused_like_a_new_run_once_the_budget_is_used_up(
+    browser, session_factory, proposal, monkeypatch, used_up
+):
+    client, _, _, _ = browser
+    receipt = submit(client)
+    url = f"{receipt.headers['Location']}/plan"
+    analyze_fixture_run(session_factory)
+    with session_factory.begin() as session:
+        save_refactoring_plan(
+            session, UUID(receipt.json()["run_id"]), proposal, expected_revision=0
+        )
+        session.scalar(select(ModelReservation)).actual_cost_usd = Decimal("1")
+    monkeypatch.setenv(used_up, "1")
+    body = {"expected_revision": 1, "notes": "Smaller, please.", "answers": []}
+    refused = client.post(url, json=body, headers=TRUSTED)
+    new_run = submit(client, prepare=False)
+    assert refused.status_code == new_run.status_code == 429
+    assert refused.json() == new_run.json()
+    assert int(refused.headers["retry-after"]) > 0
+    with session_factory() as session:
+        assert not session.scalar(select(RunCommand).where(RunCommand.kind == GENERATE_PLAN))
+    # The daily number of runs does not stop work on a run that has started.
+    monkeypatch.delenv(used_up)
+    monkeypatch.setenv("REFACTRA_USER_DAILY_RUNS", "1")
+    assert submit(client, prepare=False).json()["error"]["code"] == "daily_run_limit"
+    assert client.post(url, json=body, headers=TRUSTED).status_code == 200
 
 
 @pytest.mark.parametrize("old_feedback", [False, True])
