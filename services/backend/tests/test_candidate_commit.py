@@ -6,7 +6,7 @@ import subprocess
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from types import SimpleNamespace
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -20,7 +20,11 @@ import refactra.repository_validation as validation
 import refactra.repository_workspace as workspace
 from refactra.analysis_context import prepare_analysis_context, save_analysis_context
 from refactra.auth_sessions import GitHubIdentity
-from refactra.candidate_commit import CandidateCommitError, prepare_candidate_commit
+from refactra.candidate_commit import (
+    CandidateCommitError,
+    _add_publication,
+    prepare_candidate_commit,
+)
 from refactra.candidate_patch import CandidatePatch, CandidatePatchError, apply_candidate_patch
 from refactra.candidate_results import save_validated_candidate
 from refactra.models import (
@@ -33,13 +37,15 @@ from refactra.models import (
 )
 from refactra.openai_analysis import OpenAIAnalysisProvider
 from refactra.publication_target import (
+    MAX_TARGET_BYTES,
     PUBLISH_CANDIDATE,
     PublicationTargetError,
     approve_publication_target,
     save_publication_target,
+    target_document,
     waive_publication_check,
 )
-from refactra.publication_text import PublicationText
+from refactra.publication_text import PublicationText, clean_publication_text
 from refactra.refactoring_plan import (
     APPLY_PLAN_APPROVAL,
     ASSET_CHECK,
@@ -653,6 +659,31 @@ AI_TEXT = PublicationText(
     pr_title="Return two from the cart helper",
     pr_summary="Changes `cart()` to return 2 and removes `old.py`.",
 )
+
+
+@pytest.mark.parametrize(
+    ("summary", "whole"),
+    [
+        ("Totals. " * 400, True),
+        ("ჯამი სწორია. " * 120, True),  # Too long only while every letter is escaped.
+        ("ჯამი სწორია. " * 300, False),
+        ("```python\n" + "ჯამი = 1\n" * 400 + "```", False),
+    ],
+)
+def test_long_pull_request_text_is_shortened_until_the_target_can_be_saved(summary, whole):
+    text = clean_publication_text(
+        {**AI_TEXT.model_dump(), "commit_body": "ცვლის ჯამს. " * 160, "pr_summary": summary}
+    )
+    check = {"check_id": "python.pytest", "paths": ["tests/test_cart.py"], "status": "PASSED"}
+    receipt = {"commit_sha": "b" * 40, "destination": {"base_sha": "a" * 40}}
+    _add_publication(receipt, uuid4(), 1, text, {"validation": [{**check, "reason": None}]})
+    document = target_document(receipt)
+    assert len(document) <= MAX_TARGET_BYTES
+    assert json.loads(document) == {"schema_version": "1", **receipt}
+    body = receipt["publication"]["pull_request_body"]
+    assert (text.pr_summary in body) is whole and ("…" in body) is not whole
+    assert body.count("```") % 2 == 0
+    assert "### Checks\n\n- `python.pytest`, `tests/test_cart.py`: passed" in body
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="Requires local Git.")

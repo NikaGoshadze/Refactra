@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 MAX_SLUG = 40
 MAX_SUBJECT = 72
 MAX_COMMIT_BODY = 2000
+MAX_COMMIT_BODY_BYTES = 3000  # Leaves room for the pull request text in the publication target.
 MAX_TITLE = 100
 MAX_SUMMARY = 4000
 MAX_TEXT_NOTES = 5
@@ -125,10 +126,30 @@ def clean_publication_text(raw: object) -> PublicationText | None:
     return PublicationText(
         branch_slug=slug,
         commit_subject=subject,
-        commit_body=_text(raw["commit_body"], MAX_COMMIT_BODY),
+        commit_body=_first_bytes(_text(raw["commit_body"], MAX_COMMIT_BODY), MAX_COMMIT_BODY_BYTES),
         pr_title=title,
         pr_summary=_text(plain_markdown(raw["pr_summary"]), MAX_SUMMARY),
     )
+
+
+def _first_bytes(text: str, size: int) -> str:
+    """At most `size` bytes of whole words, with a mark where the rest was left out."""
+    raw = text.encode()
+    if len(raw) <= size:
+        return text
+    words = raw[: max(0, size - 3)].decode(errors="ignore")
+    kept = re.sub(r"(?<!\s)\s+\S*$", "", words)
+    return f"{kept}…" if kept else ""
+
+
+def shorter_summary(text: PublicationText, less: int) -> PublicationText:
+    """The same text with a pull request summary at least `less` bytes shorter."""
+    fence = "\n```"
+    size = len(text.pr_summary.encode()) - less - len(fence) - 1
+    summary = _first_bytes(text.pr_summary, size)
+    if summary.count("```") % 2:
+        summary += fence  # Otherwise the sections that follow would be part of the code.
+    return text.model_copy(update={"pr_summary": summary})
 
 
 def publication_from_candidate(candidate: dict) -> PublicationText | None:

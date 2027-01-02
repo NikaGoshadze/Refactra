@@ -18,6 +18,8 @@ HEARTBEAT_INTERVAL_SECONDS = 15
 HEARTBEAT_STALE_SECONDS = 60
 # Longer than a healthy job takes. A worker still busy after this is stuck and must show as stale.
 MAX_JOB_SECONDS = 1800
+# A job that still has not ended by now never will, so it must give its place to other runs.
+STUCK_JOB_SECONDS = 2700
 # A pending command older than this while a worker is alive suggests the wrong mode is running.
 STALLED_QUEUE_SECONDS = 300
 # Reclaims beyond this mean the command keeps interrupting its worker (for example, a hard kill).
@@ -41,17 +43,23 @@ def record_heartbeat(session_factory, worker_id: str, mode: str, *, started: boo
 
 
 @contextmanager
-def heartbeat_during_job(session_factory, worker_id: str, mode: str):
+def heartbeat_during_job(session_factory, worker_id: str, mode: str, on_stuck=None):
     """Keep the heartbeat fresh while the worker is busy with one command, which takes minutes.
 
     The beats come from a thread with its own database sessions. They end with the job, or after
-    MAX_JOB_SECONDS if the job never ends.
+    MAX_JOB_SECONDS if the job never ends. `on_stuck` runs once if it passes STUCK_JOB_SECONDS.
     """
     finished = threading.Event()
-    deadline = monotonic() + MAX_JOB_SECONDS
+    started = monotonic()
 
     def beat():
-        while not finished.wait(HEARTBEAT_INTERVAL_SECONDS) and monotonic() < deadline:
+        while not finished.wait(HEARTBEAT_INTERVAL_SECONDS):
+            if monotonic() - started >= STUCK_JOB_SECONDS:
+                if on_stuck is not None:
+                    on_stuck()
+                return
+            if monotonic() - started >= MAX_JOB_SECONDS:
+                continue
             try:
                 record_heartbeat(session_factory, worker_id, mode)
             except Exception as error:

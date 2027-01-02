@@ -9,12 +9,13 @@ import sys
 import threading
 from collections.abc import Sequence
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from time import monotonic
 from uuid import UUID, uuid4
 
 from sqlalchemy import and_, func, or_, select, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 
 from refactra.account import (
     clean_deleted_artifacts,
@@ -105,6 +106,22 @@ def claim_command(
         command.lease_until = now + timedelta(seconds=60)
         command.attempts += 1
         return command.id
+
+
+def end_stuck_job(session_factory, command_id: UUID, worker_id: str) -> None:
+    """Fail the command and end this process; the service manager starts a new worker.
+
+    Python cannot interrupt another thread, so this is the only way to free the single worker.
+    """
+    logger.error(json.dumps({"event": "worker_stopped", "reason": "job_stuck"}))
+    # The job may hold the lock that failing its command needs. It ends either way.
+    last_resort = threading.Timer(30, os._exit, (1,))
+    last_resort.daemon = True
+    last_resort.start()
+    try:
+        fail_claimed_command(session_factory, command_id, worker_id, "JobStuck")
+    finally:
+        os._exit(1)
 
 
 def process_command(session_factory, command_id: UUID, worker_id: str) -> bool:
@@ -397,12 +414,16 @@ def main():
                     started = monotonic()
                     event = "command_processed"
                     try:
-                        with heartbeat_during_job(session_factory, worker_id, mode):
+                        stuck = partial(end_stuck_job, session_factory, command_id, worker_id)
+                        with heartbeat_during_job(session_factory, worker_id, mode, stuck):
                             if not dispatch(claimed_kind, command_id):
                                 event = "command_claim_lost"
-                    except SQLAlchemyError:
-                        raise
                     except Exception as error:
+                        # Values PostgreSQL refuses belong to this command. Any other database
+                        # error, such as a lost connection, stops the worker.
+                        refused = isinstance(error, DataError | IntegrityError)
+                        if isinstance(error, SQLAlchemyError) and not refused:
+                            raise
                         # Isolate a deterministic failure to its command; keep serving others.
                         event = "command_failed"
                         fail_claimed_command(
