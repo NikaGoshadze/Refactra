@@ -30,7 +30,8 @@ MIN_LENGTH = 10
 SIMILAR = 0.6
 EXCERPT = 160
 # %s, {name} and f-string values all read as "{}", so a new formatting style is not new wording.
-_PLACEHOLDER = re.compile(r"%(?:\(\w+\))?[-#0 +]*\d*(?:\.\d+)?[a-zA-Z]|\{[^{}]*\}")
+# The flags keep every 0 they take (*+), or a long run of zeros would be split in every way.
+_PLACEHOLDER = re.compile(r"%(?:\(\w+\))?[-#0 +]*+\d*(?:\.\d+)?[a-zA-Z]|\{[^{}]*\}")
 
 
 class TextChange(BaseModel):

@@ -1,4 +1,6 @@
+import time
 from dataclasses import FrozenInstanceError, replace
+from pathlib import PurePosixPath
 
 import pytest
 
@@ -159,6 +161,30 @@ def test_imports_from_a_secondary_route_are_available_to_the_planner():
     assert [(file.path, file.reasons) for file in result.files if file.path == "app/main.py"] == [
         ("app/main.py", ("local_import",))
     ]
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("from .cart import total", {"shop/app/cart"}),
+        ("    from ..models.user import User", {"shop/models/user"}),
+        ("\n\n  import shop.cart as cart", {"shop/cart"}),
+        ("from shop.cart import total", {"shop/cart"}),
+        ("import { total } from './cart'", {"shop/app/cart"}),
+    ],
+)
+def test_imports_name_the_files_they_can_mean(line, expected):
+    path = "shop/app/view.js" if "'" in line else "shop/app/view.py"
+    assert expected <= selection._local_imports(PurePosixPath(path), line)
+
+
+@pytest.mark.parametrize("unit", [".", "\n", "from ", "from .", "import\n", "'./", "a."])
+@pytest.mark.parametrize("start", ["", "from "])
+def test_import_search_stays_fast_on_repeated_text(start, unit):
+    text = start + unit * (selection.MAX_FILE_BYTES // len(unit))
+    started = time.perf_counter()
+    selection._local_imports(PurePosixPath("src/app.py"), text)
+    assert time.perf_counter() - started < 2
 
 
 def test_prose_search_bug_prefers_code_to_incidental_tabular_data():

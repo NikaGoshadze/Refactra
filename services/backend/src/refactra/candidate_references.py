@@ -65,7 +65,10 @@ def is_pytest_file(path: str) -> bool:
 
 def _named_files(plan: dict) -> set[str]:
     """Python files the plan mentions, by path or name. A test_cart.py also stands for cart.py."""
-    named = set(re.findall(r"[\w./-]+\.py\b", json.dumps(plan, ensure_ascii=False)))
+    # Starting only where a name can begin keeps a long run without .py from being read again
+    # from each of its characters.
+    names = r"(?<![\w./-])[\w./-]+\.py\b"
+    named = set(re.findall(names, json.dumps(plan, ensure_ascii=False)))
     for change in plan["changes"]:
         if is_pytest_file(change["path"]):
             stem = PurePosixPath(change["path"]).stem
