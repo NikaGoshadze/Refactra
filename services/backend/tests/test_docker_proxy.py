@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import io
 import json
 import os
@@ -62,6 +63,12 @@ def decide(req, tmp_path):
         ("POST", "/v1.51/containers/abc123/wait?condition=removed"),
         ("DELETE", "/v1.51/containers/refactra-archive-1?force=1"),
         ("POST", f"/v1.51/images/sha256:{HEX}/tag?repo=refactra-python-base&tag={HEX}"),
+        # Newer docker commands send the repository's full name.
+        (
+            "POST",
+            f"/v1.51/images/sha256:{HEX}/tag?repo=docker.io%2Flibrary%2Frefactra-python-base"
+            f"&tag={HEX}",
+        ),
     ],
 )
 def test_the_worker_s_own_requests_are_allowed(tmp_path, method, target):
@@ -217,6 +224,7 @@ class FakeDocker:
         if "/attach" in lines[0]:
             writer.write(b"HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
             data = await reader.read()  # Until the client half-closes.
+            gc.collect()  # The proxy must still hold the connection that waits for this answer.
             writer.write(data.upper())
         elif "/containers/create" in lines[0]:
             writer.write(b"HTTP/1.1 201 Created\r\nTransfer-Encoding: chunked\r\n\r\n"

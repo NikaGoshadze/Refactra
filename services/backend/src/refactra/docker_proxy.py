@@ -113,6 +113,8 @@ def decide(request: Request, policy: Policy) -> None:
         return
     if method == "POST" and (match := re.fullmatch(rf"/images/(sha256:{_HEX})/tag", path)):
         repo, tag = _single(request, "repo"), _single(request, "tag")
+        # Newer docker commands send the repository's full name.
+        repo = (repo or "").removeprefix("docker.io/library/")
         if repo == "refactra-python-base" and re.fullmatch(_HEX, tag or "") and match:
             return
         raise Denied("Only the validation image's refactra-python-base tag is allowed.")
@@ -416,8 +418,14 @@ async def handle(client_reader, client_writer, policy: Policy, upstream: str) ->
 
 
 async def serve(listen: str, upstream: str, policy: Policy, group: str | None = None):
+    connections = set()
+
     def connected(reader, writer):
-        return handle(reader, writer, policy, upstream)
+        # asyncio itself only keeps weak references: once a client has half-closed, its connection
+        # could be garbage collected and the attached container's last output lost.
+        connection = asyncio.ensure_future(handle(reader, writer, policy, upstream))
+        connections.add(connection)
+        connection.add_done_callback(connections.discard)
 
     if listen.startswith("unix://"):
         path = listen.removeprefix("unix://")
