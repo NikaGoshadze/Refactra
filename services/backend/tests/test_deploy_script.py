@@ -219,6 +219,22 @@ def test_the_worker_stops_before_the_docker_proxy_and_starts_after_it():
     assert "/python -P -m refactra.docker_proxy" in proxy
 
 
+def test_the_cleanup_unit_leaves_running_jobs_alone():
+    from refactra.repository_validation import _CACHE_LABEL, ALL_CHECKS_TIMEOUT, CONTAINER_DEADLINE
+
+    if ROOT is None:
+        pytest.skip("Requires the repository deploy files.")
+    unit = (ROOT / "deploy" / "refactra-sandbox-cleanup.service").read_text(encoding="utf-8")
+    containers, images = (line for line in unit.splitlines() if line.startswith("ExecStart="))
+    for command in (containers, images):
+        assert f" --filter label={_CACHE_LABEL} " in command  # Never anything else in Docker.
+    # An image is used on the day it is made, and by a job that began before midnight.
+    assert " container prune " in containers and containers.endswith(" until=1h")
+    assert CONTAINER_DEADLINE < 3600
+    assert " image prune --all " in images and images.endswith(" until=25h")
+    assert ALL_CHECKS_TIMEOUT + 2 * CONTAINER_DEADLINE < 3600
+
+
 def test_rollback_from_first_patched_database_keeps_the_upstream_image(deploy):
     image(deploy.tmp, POSTGRES).unlink()
     image(deploy.tmp, "upstream").write_text("v1\n")

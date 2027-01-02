@@ -214,6 +214,15 @@ def check_new_run(session: Session, user_id: int, limits: UsageLimits) -> None:
             "You can start more after midnight UTC.",
             usage.day_resets_at,
         )
+    check_model_budget(session, user_id, limits)
+
+
+def check_model_budget(session: Session, user_id: int, limits: UsageLimits) -> None:
+    """Raise UsageLimitReached when this month's budget, the user's or the overall one, is used up.
+
+    The worker checks it again before each model call; refusing here saves queueing the work.
+    """
+    usage = read_usage(session, user_id, limits)
     if Decimal(usage.month_cost_usd) >= limits.user_monthly_usd:
         raise UsageLimitReached(
             "user_monthly_cost",

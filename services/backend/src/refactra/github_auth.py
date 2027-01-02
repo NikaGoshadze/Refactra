@@ -6,6 +6,7 @@ from base64 import urlsafe_b64encode
 from dataclasses import dataclass, field
 from hashlib import sha256
 from secrets import compare_digest, token_urlsafe
+from threading import BoundedSemaphore
 from urllib.parse import urlencode, urlsplit
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
@@ -22,6 +23,10 @@ from refactra.models import UserAccess
 from refactra.repository_access import RepositoryAccessPolicy
 
 OAUTH_TTL_SECONDS = 600
+# Each exchange holds one of the API's 40 threads while GitHub answers, which can take seconds.
+# This keeps the others free whoever is signing in. Alone it would let one person lock others
+# out by always holding these few, so rate_limits also limits sign-in requests per address.
+MAX_GITHUB_EXCHANGES = 5
 CALLBACK_PATH = "/api/v1/auth/github/callback"
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 
@@ -237,6 +242,7 @@ def create_github_auth_router(
     # Read once at startup so an invalid key stops the API instead of failing each sign-in.
     cipher = TokenCipher.from_env()
     invitations_enabled = InvitationMailer.from_env() is not None
+    exchanges = BoundedSemaphore(MAX_GITHUB_EXCHANGES)
     router = APIRouter(prefix="/api/v1/auth/github", tags=["GitHub sign-in"])
 
     @router.get("/login", response_class=RedirectResponse, status_code=302)
@@ -292,7 +298,20 @@ def create_github_auth_router(
                         "message": "GitHub sign-in was declined or incomplete.",
                     },
                 )
-            identity, user_token = _github_identity(config, code, verifier)
+            if not exchanges.acquire(blocking=False):
+                raise HTTPException(
+                    429,
+                    {
+                        "code": "sign_in_busy",
+                        "message": "Many people are signing in right now. "
+                        "Wait a few seconds, then start again.",
+                    },
+                    headers={"Retry-After": "5"},
+                )
+            try:
+                identity, user_token = _github_identity(config, code, verifier)
+            finally:
+                exchanges.release()
             email_requested_at = None
             with session_factory.begin() as session:
                 revoke_session(session, request.cookies.get(config.session_cookie_name))
@@ -335,7 +354,9 @@ def create_github_auth_router(
                 samesite="lax",
             )
         except HTTPException as exc:
-            response = JSONResponse({"error": exc.detail}, status_code=exc.status_code)
+            response = JSONResponse(
+                {"error": exc.detail}, status_code=exc.status_code, headers=exc.headers
+            )
         except SQLAlchemyError as error:
             request_id = getattr(request.state, "request_id", None)
             workflow_log(

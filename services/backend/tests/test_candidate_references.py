@@ -1,4 +1,10 @@
-from refactra.candidate_references import collect_candidate_references, valid_candidate_references
+import time
+
+from refactra.candidate_references import (
+    _named_files,
+    collect_candidate_references,
+    valid_candidate_references,
+)
 
 PLAN = {"summary": "Edit the page.", "changes": [{"path": "library/ui.py", "action": "MODIFY"}]}
 
@@ -22,6 +28,14 @@ def test_references_follow_local_dependencies_without_including_unrelated_files(
     assert not valid_candidate_references(
         {"library/formatting.py": references["library/formatting.py"]}, source, editable, PLAN
     )
+
+
+def test_named_files_are_found_quickly_in_a_long_plan():
+    plan = {"summary": "See a.b/utils.py, lib/cart.py and notes.pyc.", "changes": []}
+    assert _named_files(plan) == {"a.b/utils.py", "lib/cart.py"}
+    started = time.perf_counter()
+    assert _named_files({"summary": "a." * 32_000, "changes": []}) == set()
+    assert time.perf_counter() - started < 2
 
 
 def write(root, files):

@@ -142,6 +142,17 @@ def test_invalid_candidates_leave_the_whole_workspace_untouched(
         ("app.py", 'print "old"\n', 'print "new"\n', None),  # Another Python version.
         ("tsconfig.json", "{}", '{\n  // Comments are allowed here.\n  "strict": true\n}', None),
         ("README.md", "# A\n", "# {B\n", None),
+        # Shown as text or a comment that goes on, but the code returns or runs at once.
+        ("app.py", "x = 1\n", '"""a \u2067""" ;f()\n', r"app\.py:1 contains .* U\+2067"),
+        ("app.py", "x = 1\n", "x = 1\n# a\rimport os\n", r"app\.py:2 contains .* U\+000D"),
+        ("a.js", "f()\n", "f(\u3164)\n", r"a\.js:1 contains .* U\+3164"),
+        ("a.js", "user\n", "user\u200d\n", r"a\.js:1 contains .* U\+200D"),
+        ("a.js", "user\n", "user\ufe0f\n", r"a\.js:1 contains .* U\+FE0F"),
+        ("new.js", None, "// a\u2028f()\n", r"new\.js:1 contains .* U\+2028"),
+        # Ordinary: emoji, other alphabets, Windows lines, a byte order mark and old lines.
+        ("a.md", "a\n", "👨\u200d💻 ⚠\ufe0f 1\ufe0f\u20e3 می\u200cخواهم გამარჯობა\n", None),
+        ("a.md", "\ufeffa\r\nb\r\n", "\ufeffc\r\nb\r\n", None),
+        ("a.md", "a\u200b\nb\n", "a\u200b\nc\n", None),
     ],
 )
 def test_a_file_that_cannot_be_read_is_rejected_before_it_is_checked(
@@ -151,18 +162,18 @@ def test_a_file_that_cannot_be_read_is_rejected_before_it_is_checked(
     target = tmp_path / path
     target.parent.mkdir(exist_ok=True)
     if before is not None:
-        target.write_text(before)
+        target.write_bytes(before.encode())
     change = ProposedChange(path=path, action=action, intent="Test action")
     workspace = ApprovedWorkspace(tmp_path, BASE, 2, PLAN, 3, (change,))
     edits = [{"path": path, "action": action, "content": after}]
     candidate = CandidatePatch(base_sha=BASE, plan_sha256=PLAN, edits=edits)
     if problem is None:
         apply_candidate_patch(workspace, candidate)
-        assert target.read_text() == after
+        assert target.read_bytes().decode() == after
         return
     with pytest.raises(CandidatePatchError, match=problem):
         apply_candidate_patch(workspace, candidate)
-    assert (target.read_text() if target.exists() else None) == before
+    assert (target.read_bytes().decode() if target.exists() else None) == before
 
 
 def test_candidate_rejects_a_linked_file(tmp_path, patch_fixture):

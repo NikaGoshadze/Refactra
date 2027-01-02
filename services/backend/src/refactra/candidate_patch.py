@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from refactra.environment_template import append_template_entries
+from refactra.hidden_text import new_hidden_character
 from refactra.publication_text import PublicationText
 from refactra.python_calls import new_python_call_issue
 from refactra.refactoring_plan import PlanPath, approved_file_operation, plan_edit_kind
@@ -192,6 +193,11 @@ def apply_candidate_patch(workspace: "ApprovedWorkspace", candidate: CandidatePa
                 raise CandidatePatchError("The review diff exceeds the 200 KiB limit.")
             diff.extend(line)
         writes.append((destination, edit.action, after))
+        old_text = before.decode() if before is not None else None
+        if after is not None and (
+            hidden := new_hidden_character(edit.path, old_text, after.decode())
+        ):
+            raise CandidatePatchError(hidden)
         path = PurePosixPath(edit.path)
         if after is not None and (problem := syntax_problem(path, after.decode())):
             # Code for another Python version may not have been readable before either.

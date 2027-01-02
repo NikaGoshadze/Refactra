@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from refactra.candidate_validation_worker import _failed_check_detail
@@ -84,6 +86,16 @@ def test_every_kind_of_failure_names_what_broke(output, expected):
     detail = _failed_check_detail([failed(printed + output + printed)])
     assert f"First error: {expected}" in detail
     assert "abc123" not in detail and "later" not in detail
+
+
+def test_a_very_long_line_does_not_hold_up_the_worker():
+    started = time.perf_counter()
+    detail = _failed_check_detail([failed("E   a" + " " * 250_000 + "b\n")])
+    assert time.perf_counter() - started < 2
+    assert "First error: a" in detail
+    # The type is still found behind a long start.
+    detail = _failed_check_detail([failed("E   " + "x" * 3000 + "\nE   KeyError: 'total'\n")])
+    assert "First error: KeyError: 'total'" in detail
 
 
 def test_the_known_environment_hint_adds_no_error_line():

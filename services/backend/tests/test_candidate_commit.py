@@ -6,7 +6,7 @@ import subprocess
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from types import SimpleNamespace
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -20,7 +20,11 @@ import refactra.repository_validation as validation
 import refactra.repository_workspace as workspace
 from refactra.analysis_context import prepare_analysis_context, save_analysis_context
 from refactra.auth_sessions import GitHubIdentity
-from refactra.candidate_commit import CandidateCommitError, prepare_candidate_commit
+from refactra.candidate_commit import (
+    CandidateCommitError,
+    _add_publication,
+    prepare_candidate_commit,
+)
 from refactra.candidate_patch import CandidatePatch, CandidatePatchError, apply_candidate_patch
 from refactra.candidate_results import save_validated_candidate
 from refactra.models import (
@@ -33,13 +37,15 @@ from refactra.models import (
 )
 from refactra.openai_analysis import OpenAIAnalysisProvider
 from refactra.publication_target import (
+    MAX_TARGET_BYTES,
     PUBLISH_CANDIDATE,
     PublicationTargetError,
     approve_publication_target,
     save_publication_target,
+    target_document,
     waive_publication_check,
 )
-from refactra.publication_text import PublicationText
+from refactra.publication_text import PublicationText, clean_publication_text
 from refactra.refactoring_plan import (
     APPLY_PLAN_APPROVAL,
     ASSET_CHECK,
@@ -655,6 +661,31 @@ AI_TEXT = PublicationText(
 )
 
 
+@pytest.mark.parametrize(
+    ("summary", "whole"),
+    [
+        ("Totals. " * 400, True),
+        ("ჯამი სწორია. " * 120, True),  # Too long only while every letter is escaped.
+        ("ჯამი სწორია. " * 300, False),
+        ("```python\n" + "ჯამი = 1\n" * 400 + "```", False),
+    ],
+)
+def test_long_pull_request_text_is_shortened_until_the_target_can_be_saved(summary, whole):
+    text = clean_publication_text(
+        {**AI_TEXT.model_dump(), "commit_body": "ცვლის ჯამს. " * 160, "pr_summary": summary}
+    )
+    check = {"check_id": "python.pytest", "paths": ["tests/test_cart.py"], "status": "PASSED"}
+    receipt = {"commit_sha": "b" * 40, "destination": {"base_sha": "a" * 40}}
+    _add_publication(receipt, uuid4(), 1, text, {"validation": [{**check, "reason": None}]})
+    document = target_document(receipt)
+    assert len(document) <= MAX_TARGET_BYTES
+    assert json.loads(document) == {"schema_version": "1", **receipt}
+    body = receipt["publication"]["pull_request_body"]
+    assert (text.pr_summary in body) is whole and ("…" in body) is not whole
+    assert body.count("```") % 2 == 0
+    assert "### Checks\n\n- `python.pytest`, `tests/test_cart.py`: passed" in body
+
+
 @pytest.mark.skipif(shutil.which("git") is None, reason="Requires local Git.")
 @pytest.mark.parametrize(
     "lost_response,text", [(False, None), (True, None), (False, AI_TEXT)], ids=["", "lost", "ai"]
@@ -1197,6 +1228,7 @@ def test_git_in_a_container_is_locked_down_and_gets_a_network_only_for_github(
         "--detach", "--name refactra-git-x", "--network none", "--read-only", "--cap-drop ALL",
         "--security-opt no-new-privileges", "--memory 512m", "--pids-limit 128",
         "--runtime runsc", "--entrypoint /bin/sh", "--git-dir=/git/repository/repository.git",
+        f"--ulimit fsize={64 * 1024 * 1024}",
     ):  # fmt: skip
         assert flag in text, flag
     # No attach stream: input and output are files in the mounted folder, around Git.
@@ -1248,6 +1280,66 @@ def test_a_failed_container_git_logs_its_cleaned_explanation(tmp_path, caplog):
     with caplog.at_level("WARNING", logger="refactra.worker"):
         _log_git_failure("show", b"1", tmp_path / "missing.err")
     assert caplog.records[0].getMessage().endswith("(no output)")
+
+
+@pytest.mark.parametrize(
+    "isolation",
+    [
+        "",
+        pytest.param(
+            "docker",
+            marks=pytest.mark.skipif(
+                os.getenv("REFACTRA_TEST_PYTHON_DOCKER") != "1", reason="Requires Docker."
+            ),
+        ),
+    ],
+)
+def test_git_stops_at_the_size_limit_and_keeps_a_fetch_packed(
+    pinned_source, tmp_path, monkeypatch, isolation
+):
+    from refactra import candidate_commit
+
+    source, small = pinned_source
+    # GitHub's zip leaves this file out, but a fetch downloads it.
+    (source / ".gitattributes").write_text("video.bin export-ignore\n")
+    (source / "video.bin").write_bytes(os.urandom(3 * 1024**2))
+    git(source, "add", ".")
+    identity = ("-c", "user.name=F", "-c", "user.email=f@localhost", "-c", "commit.gpgsign=false")
+    git(source, *identity, "commit", "--no-verify", "-m", "Add a video")
+    large = git(source, "rev-parse", "HEAD").strip().decode()
+    monkeypatch.setenv("REFACTRA_REPOSITORY_ISOLATION", isolation)
+    monkeypatch.setattr(candidate_commit, "MAX_BASE_BYTES", 1024**2)
+    monkeypatch.setattr(candidate_commit, "MAX_GIT_FILE_BYTES", 2 * 1024**2)
+
+    def fetch(name, origin, commit):
+        repository = tmp_path / name / "repository.git"
+        repository.parent.mkdir()
+        candidate_commit._git(repository, "init", "--bare", "--template=", "--object-format=sha1")
+        arguments = ("fetch", "--depth=1", "--no-write-fetch-head", "--no-tags", "--")
+        try:
+            candidate_commit._git(repository, *arguments, str(origin), commit)
+        finally:
+            fetched.append([file for file in repository.rglob("*") if file.is_file()])
+        return repository
+
+    fetched = []
+    if isolation or os.name == "posix":
+        with pytest.raises(CandidateCommitError, match="complete fetch"):
+            fetch("large", source, large)
+        assert max(file.stat().st_size for file in fetched[0]) <= 2 * 1024**2
+    else:
+        fetch("large", source, large)  # Windows cannot stop it, so the check after it has to.
+    with pytest.raises(candidate_commit.BaseTooLarge, match="in Git"):
+        candidate_commit._require_small_base(tmp_path / "large" / "repository.git")
+
+    # Within the limits everything arrives as one pack, which the next folder can fetch again.
+    first = fetch("first", source, small)
+    candidate_commit._require_small_base(first)
+    second = fetch("second", first, small)
+    for files in fetched[1:]:
+        assert [file.suffix for file in files if "objects" in file.parts].count(".pack") == 1
+        assert all(file.parent.name == "pack" for file in files if "objects" in file.parts)
+    assert candidate_commit._git(second, "cat-file", "-t", small).strip() == b"commit"
 
 
 @pytest.mark.skipif(os.getenv("REFACTRA_TEST_PYTHON_DOCKER") != "1", reason="Requires Docker.")

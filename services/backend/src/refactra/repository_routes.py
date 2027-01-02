@@ -825,6 +825,8 @@ def create_repository_router(
             )
         except PlanRevisionConflict as exc:
             return error(409, {"code": "plan_revision_conflict", "message": str(exc)})
+        except UsageLimitReached as reached:
+            return limit_response(reached, datetime.now(UTC))
         except ValueError:
             return error(
                 422, {"code": "plan_unavailable", "message": "The draft could not be saved."}

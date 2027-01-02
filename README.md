@@ -113,13 +113,17 @@ Refactra pins the branch commit, validates approved file actions, prepares the p
 ## Repository policy and sandbox
 
 - Repository submissions require an active session, Refactra access, and current GitHub write access to a repository covered by the App installation.
-- Source archives are bounded and policy-checked before model input.
+- Source archives are bounded and policy-checked before model input. The pinned commit may take at most 50 MB in Git, including files that `export-ignore` keeps out of GitHub's zip download.
+- Installing the packages in `requirements.lock` for the tests may take at most 1.5 GB and 60,000 files.
 - Sensitive paths and content that matches known secret patterns are excluded from model context.
 - Plans cannot edit CI, build, package, environment, or dot-directory files.
 - Candidate diffs are limited and must match the approved plan.
 - Validation executes untrusted repository tests with no network, read-only root filesystem, dropped capabilities, resource limits, and gVisor in production.
 - The built-in patch or asset check must pass. When a repository check runs and fails, Refactra tries once to fix its change, even if the plan marks that check as optional. If the check still fails, the failure is shown before you approve. The draft lists the saved result of every check and the criteria that no passing check covers, so its text never claims a check that did not run. The pytest and Flask checks are always required. If a required check could not run, publication requires a waiver with a reason for that check on the exact result revision.
 - Publishing refuses to proceed if the pinned base branch has moved.
+- A run keeps at most 50 plan revisions and accepts 10 requested plan updates. Updates, like new runs, stop once the monthly model budget is used up.
+- A user can stay signed in on 10 devices or browsers at once. Signing in on another one ends the oldest session.
+- Requests are limited per session and, behind Caddy, per visitor address. A limited request answers 429 with the time to wait.
 
 Production requires `REFACTRA_VALIDATION_RUNTIME=runsc`, secure secrets, public HTTPS URLs, a private key, allowlisted users, and a configured GitHub App webhook.
 

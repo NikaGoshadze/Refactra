@@ -1,6 +1,25 @@
+{
+	servers {
+		# Visitors who send nothing, or a few bytes at a time, do not keep their connection.
+		timeouts {
+			read_header 10s
+			read_body 15s
+			idle 1m
+		}
+		max_header_size 32KB
+		# One request at a time per connection, so connection-limit.sh also limits the requests
+		# one address has open. HTTP/2 and 3 carry hundreds in one connection, and Caddy has no
+		# setting for that.
+		protocols h1
+	}
+}
+
 # Caddy obtains and renews the HTTPS certificate for the domain automatically.
 {$REFACTRA_DOMAIN} {
 	encode zstd gzip
+
+	# The visitor's address, which the API counts requests by. Both proxies below set it, and that
+	# replaces whatever the visitor sent under this name.
 
 	# Request bodies are capped here, before they reach the website or API (413 above the cap).
 	# The largest legitimate bodies are a webhook (the API accepts 1 MiB) and a plan edit (128 KiB).
@@ -10,7 +29,9 @@
 		request_body {
 			max_size 1MiB
 		}
-		reverse_proxy api:8000
+		reverse_proxy api:8000 {
+			header_up X-Refactra-Client-IP {remote_host}
+		}
 	}
 
 	# Everything else, including /api/v1/*, goes through the website's own API proxy.
@@ -18,7 +39,9 @@
 		request_body {
 			max_size 256KiB
 		}
-		reverse_proxy web:3000
+		reverse_proxy web:3000 {
+			header_up X-Refactra-Client-IP {remote_host}
+		}
 	}
 
 	header {

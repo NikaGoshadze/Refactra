@@ -1,0 +1,15 @@
+[Unit]
+Description=Limit connections from one address to the Refactra website
+# Docker creates the chain the rules live in, so they are set again whenever it restarts.
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/refactra/deploy/connection-limit.sh start
+ExecStop=/opt/refactra/deploy/connection-limit.sh stop
+
+[Install]
+WantedBy=multi-user.target docker.service

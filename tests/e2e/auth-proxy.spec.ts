@@ -16,6 +16,19 @@ test("login redirects reach the browser with the OAuth cookie", async ({ authPro
   expect(proxy.calls[0].headers.cookie).toBeUndefined();
 });
 
+test("only the address Caddy sets reaches the API, and a limit's waiting time reaches the browser", async ({ authProxy: proxy, request }) => {
+  const forwarded = { "X-Forwarded-For": "6.6.6.6", "X-Real-IP": "6.6.6.6", Forwarded: "for=6.6.6.6" };
+  await request.get(`${proxy.origin}/api/v1/auth/session`, { headers: { ...forwarded, "X-Refactra-Client-IP": "8.8.8.8" } });
+  await request.get(`${proxy.origin}/api/v1/auth/session`, { headers: forwarded });
+  expect(proxy.calls.map((call) => call.headers["x-refactra-client-ip"])).toEqual(["8.8.8.8", undefined]);
+  for (const { headers } of proxy.calls) {
+    expect(Object.keys(headers).filter((name) => /forwarded|real-ip/.test(name))).toEqual([]);
+  }
+  const busy = await request.get(`${proxy.origin}/api/v1/auth/github/callback?code=busy`, { maxRedirects: 0 });
+  expect(busy.status()).toBe(429);
+  expect(busy.headers()["retry-after"]).toBe("5");
+});
+
 for (const [name, cookie] of [["no agreement", ""], ["an older agreement", `${AGREED.name}=2020-01-01`]]) {
   test(`opening the GitHub sign-in address with ${name} leads to the sign-in page`, async ({ authProxy: proxy, request }) => {
     for (const [query, page] of [

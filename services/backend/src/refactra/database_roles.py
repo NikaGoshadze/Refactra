@@ -20,7 +20,8 @@ GRANT SELECT, UPDATE ON run_analysis_contexts TO refactra_api;
 GRANT SELECT, DELETE ON run_analysis_results, run_plans, run_generated_candidates,
     run_candidate_results, run_publication_targets TO refactra_api;
 
-GRANT SELECT ON deleted_usage, user_access TO refactra_worker;
+GRANT SELECT ON user_access TO refactra_worker;
+GRANT SELECT, DELETE ON deleted_usage TO refactra_worker;
 GRANT SELECT, UPDATE, DELETE ON runs TO refactra_worker;
 GRANT SELECT, INSERT, UPDATE, DELETE ON run_commands, run_analysis_contexts, model_reservations,
     run_generated_candidates, worker_heartbeats TO refactra_worker;

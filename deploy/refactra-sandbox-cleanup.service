@@ -1,0 +1,19 @@
+# Removes what preparing a repository's locked Python packages leaves in Docker: stopped build
+# containers and the images of past days. Started every hour by refactra-sandbox-cleanup.timer.
+# It runs as root because the worker's policy proxy does not allow pruning.
+[Unit]
+Description=Refactra sandbox package cleanup
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+# Builds and tests end within minutes, so a stopped container this old belongs to neither.
+ExecStart=/usr/bin/docker container prune --force --filter label=org.refactra.python-lock-cache --filter until=1h
+# Docker knows when an image was made, not when it was last used. The worker makes a new one every
+# day (repository_validation.py), so no job still needs an image that is more than 25 hours old.
+ExecStart=/usr/bin/docker image prune --all --force --filter label=org.refactra.python-lock-cache --filter until=25h
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

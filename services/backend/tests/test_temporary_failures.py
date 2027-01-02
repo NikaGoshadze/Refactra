@@ -439,6 +439,23 @@ def test_preparing_the_commit_retries_github_only_while_it_may_recover(
     assert generated.checked == [1]
 
 
+def test_a_commit_that_is_too_large_in_git_stops_at_once(
+    session_factory, generated, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(commit, "MAX_BASE_BYTES", 100)  # Less than any fetch writes.
+    monkeypatch.setattr(commit, "MAX_GIT_FILE_BYTES", 200)  # Linux stops the fetch itself.
+    before = set(tmp_path.iterdir())
+    assert validate_all(session_factory, generated, tmp_path, source=generated.source) == (
+        "FAILED",
+        [],
+        "candidate_base_too_large",
+    )
+    with session_factory() as session:
+        [summary] = list_runs(session, 123).runs
+    assert "more than 50 MB in Git" in summary.stop_reason
+    assert set(tmp_path.iterdir()) == before  # Nothing of the fetch stays.
+
+
 REMOTE = "https://github.com/fixture/repo.git"
 UNAVAILABLE = b"fatal: unable to access 'https://github.com/fixture/repo.git/': "
 

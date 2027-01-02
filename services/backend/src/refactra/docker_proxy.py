@@ -58,9 +58,17 @@ _DOCKERFILE = re.compile(
     rf"LABEL org\.refactra\.python-lock-cache={_HEX}\n"
     r"USER root\n"
     r"COPY requirements\.lock /tmp/refactra-requirements\.lock\n"
-    r"RUN uv --no-config pip install --python /app/\.venv/bin/python --target /locked-deps "
-    r"--no-deps --only-binary :all: --require-hashes --default-index https://pypi\.org/simple "
-    r"-r /tmp/refactra-requirements\.lock\n"
+    r"RUN timeout 110 uv --no-config --no-cache pip install "
+    r"--python /app/\.venv/bin/python --target /locked-deps --no-deps --only-binary :all: "
+    r"--require-hashes --default-index https://pypi\.org/simple "
+    r"-r /tmp/refactra-requirements\.lock & "
+    # The limits on what an install may write (repository_validation._locked_python_dockerfile).
+    r"while kill -0 \$! 2>/dev/null; do sleep 0\.2; "
+    r'\[ "\$\(df -k --output=avail / \| tail -n 1\)" -gt 4194304 \] \|\| exit 91; '
+    r'\[ "\$\(du -sck /locked-deps /tmp 2>/dev/null \| tail -n 1 \| cut -f 1\)" '
+    r"-lt 1572864 \] \|\| exit 90; "
+    r'\[ "\$\(du -sc --inodes /locked-deps /tmp 2>/dev/null \| tail -n 1 \| cut -f 1\)" '
+    r"-lt 60000 \] \|\| exit 90; done; wait \$!\n"
     r"USER 10001:10001\n"
 )
 _SECURITY_OPTIONS = re.compile(r"no-new-privileges(?::true)?|seccomp=builtin")

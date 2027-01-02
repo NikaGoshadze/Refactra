@@ -420,13 +420,18 @@ def test_python_cache_reuses_only_identical_lock_and_runner(monkeypatch):
         if args[0] == "build":
             root = Path(args[-1])
             assert {path.name for path in root.iterdir()} == {"Dockerfile", "requirements.lock"}
-            assert "--only-binary :all: --require-hashes" in (root / "Dockerfile").read_text()
+            dockerfile = (root / "Dockerfile").read_text()
+            assert "--only-binary :all: --require-hashes" in dockerfile
+            # Neither uv's cache nor a failed build's container may stay on the disk.
+            assert "--no-cache" in dockerfile and "--force-rm" in args
             built.append(args)
             key = args[-2].split(":")[1]
             images[args[-2]] = f"{key} {cached_id}"
         return ""
 
     monkeypatch.setattr(validation, "_docker", docker)
+    now = [20_000 * 86400]
+    monkeypatch.setattr(validation, "time", lambda: now[0])
     base = "sha256:" + "a" * 64
     assert validation._locked_python_image(lock_for(), base) == cached_id
     assert validation._locked_python_image(lock_for(), base) == cached_id
@@ -434,6 +439,80 @@ def test_python_cache_reuses_only_identical_lock_and_runner(monkeypatch):
     validation._locked_python_image(lock_for("2.0"), base)
     validation._locked_python_image(lock_for(), "sha256:" + "b" * 64)
     assert len(built) == 3
+    # The hourly cleanup removes images by age, so one from an earlier day is not used again.
+    now[0] += 86400
+    validation._locked_python_image(lock_for(), base)
+    assert len(built) == 4
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "reason"),
+    [
+        (90, "are too large: installing them may take at most 1.5 GB and 60,000 files"),
+        (91, "short of disk space at the moment"),
+        (1, "Could not prepare the locked Python wheels."),
+    ],
+)
+def test_a_stopped_install_says_why(tmp_path, monkeypatch, exit_code, reason):
+    def run(command, **_):
+        if command[1] == "build":
+            raise subprocess.CalledProcessError(exit_code, command)
+        if command[1:3] == ["image", "inspect"] and command[-1].startswith("refactra-python"):
+            raise subprocess.CalledProcessError(1, command)
+        return subprocess.CompletedProcess(command, 0, "sha256:" + "a" * 64, "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    (tmp_path / "test_app.py").write_text("def test_example(): pass\n")
+    change = ProposedChange(path="test_app.py", action="CREATE", intent="Add a test.")
+    check = ValidationCheck(
+        check_id="python.pytest", paths=["test_app.py"], required=True, criteria_ids=["AC1"]
+    )
+    workspace = ApprovedWorkspace(
+        tmp_path, "a" * 40, 1, "b" * 64, 1, (change,), (check,), lock_for()
+    )
+    checks = validation.validate_candidate(workspace)
+    assert checks[0].status == "UNAVAILABLE" and reason in checks[0].reason
+    assert not validation.blocks_candidate(checks)
+
+
+@pytest.mark.skipif(os.getenv("REFACTRA_TEST_PYTHON_DOCKER") != "1", reason="Requires Docker.")
+def test_a_real_locked_install_stops_at_its_limits_and_leaves_nothing(monkeypatch):
+    digest = "9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7"
+    lock = f"iniconfig==2.3.1 --hash=sha256:{digest}\n".encode()
+    base = validation._docker("image", "inspect", "--format", "{{.Id}}", validation.CHECK_IMAGE)
+    # A day of its own, so that the images here are not ones a worker uses.
+    monkeypatch.setattr(validation, "time", lambda: 86400.0)
+    dockerfile = validation._locked_python_dockerfile
+    keys = set()
+
+    def recorded(base_tag, key):
+        keys.add(key)
+        return dockerfile(base_tag, key)
+
+    monkeypatch.setattr(validation, "_locked_python_dockerfile", recorded)
+
+    def containers():
+        [key] = keys
+        label = f"label={validation._CACHE_LABEL}={key}"
+        return validation._docker("ps", "--all", "--quiet", "--filter", label)
+
+    for name, limit, reason in [
+        ("INSTALL_MAX_KB", 8, "too large"),
+        ("INSTALL_MAX_FILES", 3, "too large"),
+        ("INSTALL_MIN_FREE_KB", 10**12, "short of disk space"),
+    ]:
+        with monkeypatch.context() as limited:
+            limited.setattr(validation, name, limit)
+            with pytest.raises(validation.RepositoryValidationError, match=reason):
+                validation._locked_python_image(lock, base)
+        assert containers() == ""
+    image = validation._locked_python_image(lock, base)
+    try:
+        assert containers() == ""
+        listing = ("run", "--rm", "--network", "none", "--entrypoint", "sh", image, "-c")
+        assert "iniconfig" in validation._docker(*listing, "ls /locked-deps")
+    finally:
+        validation._docker("rmi", image)
 
 
 def test_failed_lock_preparation_leaves_patch_review_available(tmp_path, monkeypatch):
