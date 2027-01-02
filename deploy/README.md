@@ -15,7 +15,7 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
 | `postgres/Dockerfile` | official PostgreSQL 17 image with Alpine BusyBox and Kerberos security updates |
 | `database-roles.sql` | one-time creation of database logins and transfer of the Refactra schema |
 | `deploy.sh` | deploys the checked-out commit: backup, new images (pulled or built), smoke test, automatic rollback |
-| `Caddyfile` | HTTPS for the domain; request bodies capped at 256 KiB (1 MiB for webhooks, which go straight to the API) |
+| `Caddyfile` | HTTPS for the domain; request bodies capped at 256 KiB (1 MiB for webhooks, which go straight to the API). Gives the API the visitor's address in `X-Refactra-Client-IP`, used only to limit requests and not logged or stored |
 | `caddy/` | Stock Caddy command built with the pinned Go toolchain and dependencies in `go.mod` and `go.sum` |
 | `refactra-worker.service` | systemd unit for the host worker |
 | `refactra-docker-proxy.service` | the Docker policy proxy the worker uses instead of the Docker socket |
