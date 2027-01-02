@@ -13,6 +13,9 @@
 # Next.js can copy loaded environment files into the standalone server.
 apps/web/.env
 apps/web/.env.*
+# The AI quality test is a developer tool and never part of an image.
+services/backend/quality
+services/backend/tests/test_quality.py
 docs/architecture
 docs/contracts
 docs/adr
