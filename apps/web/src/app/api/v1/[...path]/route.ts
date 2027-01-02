@@ -118,6 +118,9 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     const headers = new Headers({ "Content-Type": "application/json" });
     const key = request.headers.get("Idempotency-Key");
     if (key) headers.set("Idempotency-Key", key);
+    // Caddy overwrites this one; X-Forwarded-For may hold what the visitor made up. Only the API's request limits use it.
+    const address = request.headers.get("X-Refactra-Client-IP");
+    if (address) headers.set("X-Refactra-Client-IP", address);
     if (isAuth || sessionOnly) {
       const allowedCookies = isAuth ? AUTH_COOKIES : SESSION_COOKIES;
       const cookies = (request.headers.get("cookie") ?? "").split(";").map((item) => item.trim())
@@ -140,7 +143,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
       signal: AbortSignal.timeout(timeoutMs),
     });
     const responseHeaders = new Headers({ "Cache-Control": "no-store", ...(isAuth ? NO_REFERRER : {}) });
-    for (const name of ["Content-Type", "Location"]) {
+    for (const name of ["Content-Type", "Location", "Retry-After"]) {
       const value = upstream.headers.get(name);
       if (value !== null) responseHeaders.set(name, value);
     }
