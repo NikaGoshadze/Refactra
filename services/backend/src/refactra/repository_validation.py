@@ -61,6 +61,26 @@ IMAGE = "refactra-backend:local"
 CHECK_IMAGE = "refactra-validation:local"
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 _CACHE_LABEL = "org.refactra.python-lock-cache"
+# What one lockfile's packages may take on the server's disk while they are installed. uv holds
+# each package twice for a moment, unpacked and then copied: NumPy, pandas, SciPy, scikit-learn,
+# Matplotlib, Flask and SQLAlchemy together reach 0.9 GB and 24,000 files.
+INSTALL_MAX_KB = 1536 * 1024
+INSTALL_MAX_FILES = 60_000
+# Space that stays free for the database and its backups. On the recommended 40 GB server the
+# monitor already warns at 6 GB (monitoring.DISK_ALERT_FRACTION).
+INSTALL_MIN_FREE_KB = 4 * 1024 * 1024
+INSTALL_SECONDS = 110  # Less than the build's own limit, which does not stop Docker itself.
+_INSTALL_TOO_LARGE, _DISK_TOO_FULL = 90, 91  # Exit codes that uv does not use.
+_INSTALL_FAILURES = {
+    _INSTALL_TOO_LARGE: (
+        "The packages in requirements.lock are too large: installing them may take at most "
+        f"{INSTALL_MAX_KB / 1024**2:g} GB and {INSTALL_MAX_FILES:,} files."
+    ),
+    _DISK_TOO_FULL: (
+        "The server is short of disk space at the moment, so the packages in requirements.lock "
+        "were not installed. Your repository did not cause this. Try again later."
+    ),
+}
 USER = "10001:10001"
 TMPFS = "rw,noexec,nosuid,nodev,size=64m"
 SECURITY_OPTIONS = ["no-new-privileges", "seccomp=builtin"]
@@ -79,6 +99,8 @@ OPERATOR_COMMAND = "operator"
 
 class RepositoryValidationError(ValueError):
     """Safe message about unavailable or invalid validation setup."""
+
+    exit_code: int | None = None  # The failed Docker command's, if it ran.
 
 
 class DockerUnavailableError(RepositoryValidationError):
@@ -266,17 +288,52 @@ def _docker(*args: str, timeout: int = 30) -> str:
             encoding="utf-8",
             env=env,
         ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        raise RepositoryValidationError(
+    except (OSError, subprocess.SubprocessError) as error:
+        failure = RepositoryValidationError(
             f"Docker {args[0]} failed during validation setup or cleanup."
-        ) from None
+        )
+        failure.exit_code = getattr(error, "returncode", None)
+        raise failure from None
+
+
+def _locked_python_dockerfile(base_tag: str, key: str) -> str:
+    """The build that installs the wheels. The Docker policy proxy allows only this exact text.
+
+    Neither uv nor Docker's classic builder can limit what an install writes, and a small wheel
+    can unpack to any size. So the shell measures while uv runs, and once more when it is done.
+    Ending the shell ends the container, and with it uv.
+    """
+    return (
+        f"FROM {base_tag}\n"
+        f"LABEL {_CACHE_LABEL}={key}\n"
+        "USER root\n"
+        "COPY requirements.lock /tmp/refactra-requirements.lock\n"
+        f"RUN timeout {INSTALL_SECONDS} uv --no-config --no-cache pip install "
+        "--python /app/.venv/bin/python --target /locked-deps --no-deps --only-binary :all: "
+        "--require-hashes --default-index https://pypi.org/simple "
+        "-r /tmp/refactra-requirements.lock & "
+        "while kill -0 $! 2>/dev/null; do sleep 0.2; "
+        f'[ "$(df -k --output=avail / | tail -n 1)" -gt {INSTALL_MIN_FREE_KB} ] '
+        f"|| exit {_DISK_TOO_FULL}; "
+        '[ "$(du -sck /locked-deps /tmp 2>/dev/null | tail -n 1 | cut -f 1)" '
+        f"-lt {INSTALL_MAX_KB} ] || exit {_INSTALL_TOO_LARGE}; "
+        '[ "$(du -sc --inodes /locked-deps /tmp 2>/dev/null | tail -n 1 | cut -f 1)" '
+        f"-lt {INSTALL_MAX_FILES} ] || exit {_INSTALL_TOO_LARGE}; "
+        "done; wait $!\n"
+        f"USER {USER}\n"
+    )
 
 
 def _locked_python_image(lock: bytes, base_id: str) -> str:
     requirements = pinned_python_requirements(lock)
     if not _IMAGE_ID.fullmatch(base_id):
         raise RepositoryValidationError("The offline runner has an invalid image identity.")
-    key = sha256(b"refactra-python-v1\0" + base_id.encode() + b"\0" + requirements).hexdigest()
+    # A new image every day (UTC), so that deploy/refactra-sandbox-cleanup.service can go by an
+    # image's age: no job still needs one that is over 25 hours old.
+    day = str(int(time() // 86400)).encode()
+    key = sha256(
+        b"refactra-python-v2\0" + day + b"\0" + base_id.encode() + b"\0" + requirements
+    ).hexdigest()
     tag = f"refactra-python-validation:{key}"
     template = '{{ index .Config.Labels "' + _CACHE_LABEL + '" }} {{ .Id }}'
 
@@ -299,19 +356,22 @@ def _locked_python_image(lock: bytes, base_id: str) -> str:
             context = Path(directory)
             (context / "requirements.lock").write_bytes(requirements)
             (context / "Dockerfile").write_text(
-                f"FROM {base_tag}\n"
-                f"LABEL {_CACHE_LABEL}={key}\n"
-                "USER root\n"
-                "COPY requirements.lock /tmp/refactra-requirements.lock\n"
-                "RUN uv --no-config pip install --python /app/.venv/bin/python "
-                "--target /locked-deps --no-deps --only-binary :all: --require-hashes "
-                "--default-index https://pypi.org/simple -r /tmp/refactra-requirements.lock\n"
-                f"USER {USER}\n",
-                encoding="ascii",
+                _locked_python_dockerfile(base_tag, key), encoding="ascii", newline="\n"
             )
-            _docker("build", "--pull=false", "--tag", tag, str(context), timeout=120)
-    except (RepositoryValidationError, OSError):
-        raise RepositoryValidationError("Could not prepare the locked Python wheels.") from None
+            # Without --force-rm a failed build leaves its container, with all that it wrote.
+            _docker("build", "--pull=false", "--force-rm", "--tag", tag, str(context), timeout=120)
+    except (RepositoryValidationError, OSError) as error:
+        exit_code = getattr(error, "exit_code", None)
+        workflow_log(
+            "python_dependency_cache",
+            warning=True,
+            status="failed",
+            cache_key=key,
+            exit_code=exit_code,
+        )
+        raise RepositoryValidationError(
+            _INSTALL_FAILURES.get(exit_code, "Could not prepare the locked Python wheels.")
+        ) from None
     if image := cached_image():
         workflow_log("python_dependency_cache", status="prepared", cache_key=key, image_id=image)
         return image
