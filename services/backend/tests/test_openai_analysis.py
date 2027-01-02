@@ -342,7 +342,8 @@ def test_an_answer_that_may_be_final_or_paid_is_not_asked_again(monkeypatch, sta
     provider = OpenAIAnalysisProvider("key", httpx.MockTransport(handle))
     with pytest.raises(AnalysisProviderError) as error:
         provider._generate(AnalysisModelInput(PRICING.model, "instructions", "{}", 3000))
-    assert (error.value.http_status, len(calls)) == (status, 1)
+    assert (error.value.http_status, error.value.provider_code) == (status, code)
+    assert len(calls) == 1
 
 
 MODEL_SETTINGS = (
