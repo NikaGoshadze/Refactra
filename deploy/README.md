@@ -22,18 +22,19 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
 | `backup.sh`, `refactra-backup.service`, `refactra-backup.timer`, `backup.env.example` | nightly database backup, encrypted and copied off the server, 14 days kept locally |
 | `refactra.env.example` | settings shared by the API and the worker, with no values |
 | `worker.env.example` | the OpenAI key, which only the worker reads |
+| `connection-limit.sh`, `refactra-connection-limit.service` | at most 200 open connections to the website from one address |
 | `refactra-monitor.service`, `refactra-monitor.timer`, `monitor.env.example` | health check every 5 minutes, with push alerts |
 
 ## 1. Server and domain
 
-1. Create the server with your SSH key. Point the domain's `A` record (and `AAAA` if the server has IPv6) at it.
+1. Create the server with your SSH key. Point the domain's `A` record at it. Leave out `AAAA`: the site is published on IPv4 only, because Docker would pass IPv6 visitors to Caddy under its own address and the limits per address could not tell them apart.
 
    Caddy sends a one-year HTTP Strict Transport Security (HSTS) policy for the configured Refactra hostname. Add `includeSubDomains` to the header in `Caddyfile` only if the domain is dedicated to Refactra and every subdomain can use HTTPS.
 
 2. Allow only SSH and web traffic:
 
    ```bash
-   sudo ufw allow OpenSSH && sudo ufw allow 80,443/tcp && sudo ufw allow 443/udp && sudo ufw enable
+   sudo ufw allow OpenSSH && sudo ufw allow 80,443/tcp && sudo ufw enable
    ```
 
    Ports that Docker publishes bypass UFW. The production Compose file publishes only 80 and 443, and keeps PostgreSQL on `127.0.0.1`. Don't add other `ports:` entries.
@@ -50,7 +51,7 @@ Recommended size: x86, Ubuntu 24.04, 2 vCPU, 4 GB RAM (for example Hetzner CX22)
    sudo dpkg-reconfigure -f noninteractive unattended-upgrades
    ```
 
-4. Add 2 GB of swap. The services are capped at about 3 GB together (PostgreSQL 1 GB, API and website 512 MB each, Caddy 128 MB, worker 1 GB), and each run's test container can use 2 GB more. Swap absorbs the rare moment when they peak together, instead of the kernel stopping a process:
+4. Add 2 GB of swap. The services are capped at about 3 GB together (PostgreSQL 1 GB, API and website 512 MB each, Caddy 256 MB, worker 1 GB), and each run's test container can use 2 GB more. Swap absorbs the rare moment when they peak together, instead of the kernel stopping a process:
 
    ```bash
    sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
@@ -190,11 +191,12 @@ cd /opt/refactra
 sudo install -d -o root -g root -m 0700 /var/backups/refactra
 sudo cp deploy/refactra-docker-proxy.service deploy/refactra-worker.service \
   deploy/refactra-backup.service deploy/refactra-backup.timer \
-  deploy/refactra-monitor.service deploy/refactra-monitor.timer /etc/systemd/system/
+  deploy/refactra-monitor.service deploy/refactra-monitor.timer \
+  deploy/refactra-connection-limit.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now refactra-docker-proxy
 sudo deploy/deploy.sh
-sudo systemctl enable --now refactra-worker refactra-backup.timer refactra-monitor.timer
+sudo systemctl enable --now refactra-connection-limit refactra-worker refactra-backup.timer refactra-monitor.timer
 ```
 
 `deploy/deploy.sh` starts the containers and the worker, then opens the site through Caddy as a smoke test
