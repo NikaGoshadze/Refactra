@@ -1,6 +1,8 @@
 import time
 from base64 import urlsafe_b64encode
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+from threading import Event, Semaphore
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -296,6 +298,46 @@ def test_failed_callback_clears_attempt_without_issuing_a_session(
         assert not calls
     with session_factory() as session:
         assert session.scalar(select(func.count()).select_from(AuthSession)) == 0
+
+
+def test_only_a_few_sign_ins_wait_for_github_at_once(callback, monkeypatch):
+    config, client, calls, _ = callback
+    _, query, cookie = start(client, config)
+    client.cookies.clear()
+    exchange, entered, answer = github_auth._github_identity, Semaphore(0), Event()
+
+    def slow_exchange(*args):
+        entered.release()
+        assert answer.wait(30)
+        return exchange(*args)
+
+    def finish(_=None):
+        return client.get(
+            CALLBACK_PATH,
+            params={"code": "fixture-code", "state": query["state"][0]},
+            headers={"Cookie": f"{config.cookie_name}={cookie}"},
+            follow_redirects=False,
+        )
+
+    monkeypatch.setattr(github_auth, "_github_identity", slow_exchange)
+    with ThreadPoolExecutor(6) as pool:
+        try:
+            waiting = [pool.submit(finish) for _ in range(5)]
+            assert all(entered.acquire(timeout=20) for _ in range(5))
+            refused = pool.submit(finish).result(timeout=20)
+        finally:
+            answer.set()
+        assert [job.result().status_code for job in waiting] == [302] * 5
+    assert refused.status_code == 429
+    assert refused.json()["error"]["code"] == "sign_in_busy"
+    assert refused.headers["retry-after"] == "5"
+    assert refused.headers["cache-control"] == "no-store"
+    assert len(calls) == 10  # Two requests for each of the five; none for the refused one.
+    # Finished exchanges make room again, failed ones included.
+    monkeypatch.setattr(github_auth, "_github_identity", exchange)
+    calls.clear()
+    callback[3]["problem"] = "code"
+    assert [finish().status_code for _ in range(6)] == [401] * 6
 
 
 def test_callback_requires_a_client_secret_before_contacting_github(oauth, monkeypatch):

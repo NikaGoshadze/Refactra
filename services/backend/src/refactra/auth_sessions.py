@@ -17,6 +17,9 @@ from refactra.github_user_tokens import GitHubUserToken, TokenCipher, store_user
 from refactra.models import AuthSession
 
 SESSION_TTL = timedelta(hours=8)
+# More devices than one person uses. Request limits count per session, so without a cap each
+# further sign-in would add another allowance.
+MAX_LIVE_SESSIONS = 10
 # Expired or revoked rows stay this long, so a request that resolved one just before can finish.
 PURGE_GRACE = timedelta(hours=1)
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -51,8 +54,21 @@ def issue_session(
 ) -> str:
     """Caller owns the transaction and must commit before returning the token to a browser.
 
-    The user's GitHub token is kept, encrypted, only when a cipher is configured.
+    The user's GitHub token is kept, encrypted, only when a cipher is configured. The oldest
+    sessions are revoked to stay within MAX_LIVE_SESSIONS; two sign-ins at the same moment may
+    leave one more until the next.
     """
+    others = (
+        select(AuthSession.token_hash)
+        .where(
+            AuthSession.github_user_id == identity.user_id,
+            AuthSession.revoked_at.is_(None),
+            AuthSession.expires_at > func.now(),
+        )
+        .order_by(AuthSession.created_at.desc())
+        .offset(MAX_LIVE_SESSIONS - 1)
+    )
+    _revoke(session, AuthSession.token_hash.in_(others))
     token = token_urlsafe(32)
     now = session.scalar(select(func.now()))
     row = AuthSession(
@@ -83,24 +99,25 @@ def resolve_session(session: Session, token: str | None) -> GitHubIdentity | Non
     return GitHubIdentity(user_id=stored.github_user_id, login=stored.github_login)
 
 
+def _revoke(session: Session, which) -> None:
+    session.execute(
+        update(AuthSession)
+        .where(which, AuthSession.revoked_at.is_(None))
+        .values(
+            revoked_at=func.now(),
+            github_token_ciphertext=None,
+            github_token_expires_at=None,
+            github_refresh_ciphertext=None,
+            github_refresh_expires_at=None,
+        )
+    )
+
+
 def revoke_session(session: Session, token: str | None) -> None:
     """Idempotent revocation that also wipes the stored GitHub token; the caller commits it in
     the same transaction as logout."""
     if token is not None and TOKEN_PATTERN.fullmatch(token) is not None:
-        session.execute(
-            update(AuthSession)
-            .where(
-                AuthSession.token_hash == _token_hash(token),
-                AuthSession.revoked_at.is_(None),
-            )
-            .values(
-                revoked_at=func.now(),
-                github_token_ciphertext=None,
-                github_token_expires_at=None,
-                github_refresh_ciphertext=None,
-                github_refresh_expires_at=None,
-            )
-        )
+        _revoke(session, AuthSession.token_hash == _token_hash(token))
 
 
 def purge_expired_sessions(session: Session) -> int:
