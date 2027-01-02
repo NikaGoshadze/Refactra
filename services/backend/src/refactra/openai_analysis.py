@@ -72,8 +72,11 @@ def pricing_from_env() -> ModelPricing:
     return ModelPricing(model, context, input_rate, output_rate)
 
 
-# Seconds to wait before each new try when the provider is busy.
+# Seconds to wait before each new try when the provider turned a request away unread and asks to
+# send it again later: no capacity (503), or requests coming too fast (429 with one of the codes).
+# Other errors are final, such as no credit left, or leave it open whether the call was paid.
 BUSY_WAITS = (2, 8, 20)
+BUSY_CODES = {"rate_limit_exceeded", "slow_down"}
 
 
 class _ProviderBusy(Exception):
@@ -82,21 +85,13 @@ class _ProviderBusy(Exception):
         self.seconds = min(int(retry_after), 30) if (retry_after or "").isdecimal() else 0
 
 
-def _refuse_if_busy(response: httpx.Response) -> None:
-    """Raise when the provider turned a request away unread and asks to send it again later: no
-    capacity (503), or requests coming too fast (429). Other errors, such as no credit left, a
-    gateway error or no answer, are final or leave it open whether the call was paid."""
-    if response.status_code not in {429, 503}:
-        return
-    if response.status_code == 429:
-        data = b"".join(islice(response.iter_bytes(4096), 4))
-        try:
-            code = json.loads(data)["error"]["code"]
-        except (ValueError, KeyError, TypeError, RecursionError):
-            return
-        if code not in {"rate_limit_exceeded", "slow_down"}:
-            return
-    raise _ProviderBusy(response.status_code, response.headers.get("retry-after"))
+def _error_code(response: httpx.Response) -> str | None:
+    """The provider's short name for an error, such as credit_balance_exhausted."""
+    data = b"".join(islice(response.iter_bytes(4096), 4))
+    try:
+        return diagnostic_id(json.loads(data)["error"]["code"])
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
 
 
 class AnalysisProviderError(RuntimeError):
@@ -106,10 +101,12 @@ class AnalysisProviderError(RuntimeError):
         *,
         reason: str = "invalid_response",
         http_status: int | None = None,
+        provider_code: str | None = None,
     ):
         self.usage = usage
         self.reason = reason
         self.http_status = http_status
+        self.provider_code = provider_code
         super().__init__("The model request failed.")
 
 
@@ -174,7 +171,13 @@ class OpenAIAnalysisProvider:
                     headers={"Authorization": f"Bearer {self.api_key}"},
                     json=body,
                 ) as response:
-                    _refuse_if_busy(response)
+                    if response.is_error:
+                        status, code = response.status_code, _error_code(response)
+                        if status == 503 or (status == 429 and code in BUSY_CODES):
+                            raise _ProviderBusy(status, response.headers.get("retry-after"))
+                        raise AnalysisProviderError(
+                            reason="http_error", http_status=status, provider_code=code
+                        )
                     response.raise_for_status()
                     data = bytearray()
                     for chunk in response.iter_bytes():
@@ -378,6 +381,7 @@ def execute_model_request(
             **trace,
             reason=error.reason,
             http_status=error.http_status,
+            provider_code=error.provider_code,
             duration_ms=round((monotonic() - start) * 1000),
         )
         raise
@@ -400,6 +404,7 @@ def execute_model_request(
             **trace,
             reason=error.reason,
             http_status=error.http_status,
+            provider_code=error.provider_code,
             usage=error.usage,
             duration_ms=round((monotonic() - start) * 1000),
         )
