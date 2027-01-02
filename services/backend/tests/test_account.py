@@ -108,6 +108,7 @@ def count(session, table, run_id):
 def test_deleting_an_account_removes_content_but_keeps_anonymous_costs(session_factory, proposal):
     mine = full_run(session_factory, proposal)
     with session_factory.begin() as session:
+        session.get(Run, mine).title = "Secret cart"
         token = issue_session(session, GitHubIdentity(OWNER, "owner"))
         session.add(UserAccess(github_user_id=OWNER, github_login="owner", status="invited"))
         month = session.scalar(select(ModelReservation.budget_month).limit(1))
@@ -123,6 +124,7 @@ def test_deleting_an_account_removes_content_but_keeps_anonymous_costs(session_f
             "Deleted by its owner.",
             "FAILED",
         )
+        assert run.title is None
         for table in (
             RunCandidateResult,
             RunPlanApproval,
@@ -193,6 +195,9 @@ def test_runs_without_activity_for_the_retention_period_are_cleared(session_fact
     queued = full_run(session_factory, proposal, task="Old but still queued")
     age(session_factory, old, 100)
     age(session_factory, queued, 100, finished=False)
+    with session_factory.begin() as session:
+        for run_id in (old, recent):
+            session.get(Run, run_id).title = "Secret title"
     with session_factory() as session:
         month = session.scalar(select(ModelReservation.budget_month).limit(1))
         before = monthly_cost(session, month)
@@ -211,12 +216,19 @@ def test_runs_without_activity_for_the_retention_period_are_cleared(session_fact
         # Costs stay, so the budget is unchanged; the run leaves its owner's history.
         assert monthly_cost(session, month) == before
         assert old not in {item.run_id for item in list_runs(session, OWNER).runs}
+        assert run.title is None
         # Recent runs and runs with queued work keep everything.
+        assert session.get(Run, recent).title == "Secret title"
         assert session.get(Run, recent).task_text == "Recent task"
         assert session.get(Run, queued).task_text == "Old but still queued"
         assert count(session, RunPlan, queued) == 1
     with session_factory.begin() as session:
+        session.get(Run, old).title = "Kept by an earlier release"
+    with session_factory.begin() as session:
         assert expire_inactive_runs(session, 90) == 0
+    with session_factory() as session:
+        assert session.get(Run, old).title is None
+        assert session.get(Run, recent).title == "Secret title"
 
 
 def test_the_retention_setting_has_a_safe_minimum(monkeypatch):
@@ -373,6 +385,16 @@ def test_deleting_and_signing_in_again_keeps_this_months_usage(session_factory):
     assert (stranger.runs_today, stranger.month_cost_usd) == (0, "0.00")
     # Only a fingerprint is kept, never the user ID itself.
     assert len(stored) == 1 and str(OWNER) not in stored[0].user_key
+    # It is kept until the month ends, and the daily clean-up removes it then.
+    with session_factory.begin() as session:
+        prune_cost_ledger(session, 12)
+        assert session.scalar(select(func.count()).select_from(DeletedUsage)) == 1
+        session.scalars(select(DeletedUsage)).one().budget_month = (
+            month - timedelta(days=1)
+        ).replace(day=1)
+    with session_factory.begin() as session:
+        prune_cost_ledger(session, 12)
+        assert session.scalar(select(func.count()).select_from(DeletedUsage)) == 0
 
 
 def test_worker_prunes_only_old_artifacts(tmp_path):
