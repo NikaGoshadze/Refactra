@@ -1,4 +1,4 @@
-"""Check statically resolvable imports and calls in the staged repository."""
+"""Check names, and statically resolvable imports and calls, in the staged repository."""
 
 import ast
 import os
@@ -97,13 +97,27 @@ def _dynamic_exports(nodes: tuple[ast.AST, ...], bindings: Counter) -> bool:
     )
 
 
+def _name_clashes(tree: ast.Module):
+    """Functions and classes that replace an earlier import or definition of the same name."""
+    seen = {}
+    for statement in tree.body:
+        if isinstance(statement, (ast.Import, ast.ImportFrom)):
+            seen |= dict.fromkeys(_bindings(statement.names), statement)
+        # Decorators can mean it, as overloads and replaced pytest fixtures do.
+        elif isinstance(statement, (*_DEFINITIONS, ast.ClassDef)) and not statement.decorator_list:
+            if statement.name in seen:
+                yield statement, seen[statement.name]
+            seen[statement.name] = statement
+
+
 def _issues(
     root: Path,
     paths: tuple[PurePosixPath, ...],
     overlay: dict[PurePosixPath, bytes | None],
     modules: set[PurePosixPath] | None = None,
 ):
-    """Yield unresolved imports and calls in paths, for all imported modules or only for some."""
+    """Yield name clashes and unresolved imports and calls in paths; with modules, only what
+    imports from those."""
     imported = set()
 
     @lru_cache(maxsize=MAX_IMPORTED_MODULES + 10)
@@ -144,6 +158,14 @@ def _issues(
         tree = read(path)
         if tree is None:
             continue
+        if modules is None:
+            for clash, earlier in _name_clashes(tree):
+                origin = "defined" if hasattr(earlier, "name") else "imported"
+                yield (
+                    (path, path, clash.name, "name_clash"),
+                    f"{path}:{clash.lineno} defines {clash.name}, which replaces the "
+                    f"{clash.name} {origin} on line {earlier.lineno}. Use another name.",
+                )
         bindings = _bindings(ast.walk(tree))
         calls = [
             call
