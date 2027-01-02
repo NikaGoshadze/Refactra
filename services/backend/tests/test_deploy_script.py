@@ -22,6 +22,8 @@ SANDBOX = "refactra-validation:local"
 CADDY = "refactra-caddy:production"
 POSTGRES = "refactra-postgres:production"
 IMAGES = (BACKEND, WEB, SANDBOX, CADDY, POSTGRES)
+# One command, so that systemd stops the worker before the proxy it still needs for its last job.
+RESTART = "systemctl restart refactra-docker-proxy refactra-worker"
 
 # Images are files named after their reference; the content stands for the image ID. A web
 # image whose ID contains "bad" fails the smoke test, and the worker of a backend image whose ID
@@ -171,7 +173,7 @@ def test_deploy_pulls_this_commit_keeps_the_old_release_and_checks_the_site(depl
     # Back up before anything changes, then start, restart the worker and check through Caddy.
     backup = log.index("systemctl start refactra-backup")
     up = next(i for i, line in enumerate(log) if starts_stack(line))
-    assert backup < up < log.index("systemctl restart refactra-worker")
+    assert backup < up < log.index(RESTART)
     assert "curl https://refactra.example/api/v1/capabilities" in log
     assert (deploy.state / "current-commit").read_text().strip() == "bbb"
     assert (deploy.state / "previous-commit").read_text().strip() == "aaa"
@@ -186,8 +188,9 @@ def test_a_failed_smoke_test_goes_back_to_the_previous_release(deploy, new_id):
     assert result.returncode == 1
     assert "Smoke test failed" in result.stdout
     assert all(image_id(deploy.tmp, ref) == "v1" for ref in IMAGES)
-    assert "git checkout --quiet --detach aaa" in log
-    assert log.count("systemctl restart refactra-worker") == 2
+    # Each release's worker gets the proxy of the same release.
+    restarts = [i for i, line in enumerate(log) if line == RESTART]
+    assert restarts[0] < log.index("git checkout --quiet --detach aaa") < restarts[1]
     assert (deploy.state / "current-commit").read_text().strip() == "aaa"
     assert "Back on aaa" in result.stdout
 
@@ -202,6 +205,18 @@ def test_the_worker_unit_lets_a_job_finish_and_owns_its_temp_folder():
     # worker_leftovers cleans a temp folder only if systemd made it for this unit.
     assert "StateDirectory=refactra refactra/tmp" in unit
     assert "Environment=TMPDIR=/var/lib/refactra/tmp" in unit
+
+
+def test_the_worker_stops_before_the_docker_proxy_and_starts_after_it():
+    if ROOT is None:
+        pytest.skip("Requires the repository deploy files.")
+    worker, proxy = (
+        (ROOT / "deploy" / f"refactra-{name}.service").read_text(encoding="utf-8")
+        for name in ("worker", "docker-proxy")
+    )
+    after = next(line for line in worker.splitlines() if line.startswith("After="))
+    assert "refactra-docker-proxy.service" in after
+    assert "/python -P -m refactra.docker_proxy" in proxy
 
 
 def test_rollback_from_first_patched_database_keeps_the_upstream_image(deploy):
