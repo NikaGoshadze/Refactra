@@ -3,6 +3,11 @@ export const PRIVACY_VERSION = "2026-12-23";
 /** Remembers the agreement in this browser. Its value is the version that was agreed to. */
 export const AGREED_COOKIE = "refactra_agreed";
 
+/** Where people can write to the owner. */
+export function ContactLink() {
+  return <a className="text-link" href="mailto:hello@refactra.dev">hello@refactra.dev</a>;
+}
+
 /** `retentionDays` is how long run content is kept, as this deployment is configured; null when unknown. */
 export function PrivacyFacts({ retentionDays }: { retentionDays: number | null }) {
   return (
@@ -27,6 +32,10 @@ export function PrivacyFacts({ retentionDays }: { retentionDays: number | null }
       <div>
         <dt>Shared with OpenAI</dt>
         <dd>Task instructions and selected repository content, to generate plans and code changes.</dd>
+      </div>
+      <div>
+        <dt>Contact</dt>
+        <dd>For questions about your data, or to report a problem, write to <ContactLink />.</dd>
       </div>
     </dl>
   );

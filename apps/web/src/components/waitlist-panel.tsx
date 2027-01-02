@@ -4,6 +4,7 @@ import { ClockIcon } from "@primer/octicons-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { ContactLink } from "@/components/privacy-text";
 import { useSession } from "@/components/site-shell";
 import { accessNotice } from "@/lib/api";
 
@@ -36,7 +37,7 @@ export function WaitlistPanel() {
             : <>Refactra is invite-only while it launches. <strong>{session.user.login}</strong> is on the
               list, and you will go straight to your workspace the next time you sign in after being invited.</>}
       </p>
-      <p>You can <Link href="/privacy">delete your account and data</Link> at any time.</p>
+      <p>You can <Link href="/privacy">delete your account and data</Link> at any time. Questions? Write to <ContactLink />.</p>
     </section>
   );
 }
